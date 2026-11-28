@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "base_judgment_sha256": "sha256:judgment-base",
+  "packet_sha256": "sha256:packet-financial",
+  "operations": [
+    {
+      "op": "replace",
+      "path": "/assumptions/0/value",
+      "value": 2.5,
+      "reason": "新季报显示增速下降",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    }
+  ],
+  "unchanged_sections": [
+    "cycle",
+    "position"
+  ],
+  "requires_full_rewrite": false
+}

@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-demo",
+  "status": "accepted",
+  "as_of": "2026-11-28",
+  "required_metric_codes": [
+    "quote.price_a"
+  ],
+  "reusable_fact_ids": [],
+  "accepted_fact_ids": [
+    "fact:quote-a"
+  ],
+  "attempt_ids": [
+    "attempt:quote-a-timeout",
+    "attempt:quote-a-fallback"
+  ],
+  "snapshot_ids": [
+    "snap:quote-a-sina"
+  ],
+  "used_fallbacks": [
+    {
+      "metric_code": "quote.price_a",
+      "primary": "tencent.quote",
+      "used": "sina.quote",
+      "reason": "source_timeout"
+    }
+  ],
+  "crosschecks": [
+    {
+      "metric_code": "quote.price_a",
+      "status": "passed",
+      "sources": [
+        "tencent.quote",
+        "sina.quote"
+      ],
+      "relative_diff_pct": 0.0
+    }
+  ],
+  "warnings": [
+    "primary_adapter_failed"
+  ],
+  "omissions": [],
+  "blocking_errors": [],
+  "collection_config_sha256": "sha256:collection-config",
+  "metric_collection_policy_sha256": "sha256:metric-policy",
+  "collection_result_sha256": "sha256:collection-fallback"
+}

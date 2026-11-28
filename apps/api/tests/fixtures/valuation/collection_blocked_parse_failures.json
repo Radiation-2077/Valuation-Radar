@@ -1,0 +1,79 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-parse-failure",
+  "status": "blocked",
+  "as_of": "2026-11-28",
+  "required_metric_codes": [
+    "quote.price_a",
+    "quote.price_h"
+  ],
+  "reusable_fact_ids": [],
+  "accepted_fact_ids": [],
+  "attempt_ids": [
+    "attempt:quote-empty",
+    "attempt:financials-html",
+    "attempt:quote-schema-change"
+  ],
+  "snapshot_ids": [
+    "snap:financials-html",
+    "snap:quote-schema-change"
+  ],
+  "used_fallbacks": [],
+  "crosschecks": [],
+  "warnings": [],
+  "omissions": [],
+  "blocking_errors": [
+    {
+      "error_code": "empty_response",
+      "stage": "collect",
+      "retryable": true,
+      "instrument_id": 101,
+      "market": "A",
+      "metric_codes": [
+        "quote.price_a"
+      ],
+      "attempt_ids": [
+        "attempt:quote-empty"
+      ],
+      "snapshot_ids": [],
+      "message": "HTTP 200 但响应为空"
+    },
+    {
+      "error_code": "html_error_page",
+      "stage": "normalize",
+      "retryable": false,
+      "instrument_id": 101,
+      "market": "A",
+      "metric_codes": [
+        "roe_weighted_ytd"
+      ],
+      "attempt_ids": [
+        "attempt:financials-html"
+      ],
+      "snapshot_ids": [
+        "snap:financials-html"
+      ],
+      "message": "财务接口返回 HTML 错误页"
+    },
+    {
+      "error_code": "response_schema_changed",
+      "stage": "normalize",
+      "retryable": false,
+      "instrument_id": 101,
+      "market": "H",
+      "metric_codes": [
+        "quote.price_h"
+      ],
+      "attempt_ids": [
+        "attempt:quote-schema-change"
+      ],
+      "snapshot_ids": [
+        "snap:quote-schema-change"
+      ],
+      "message": "行情字段位置与 adapter 契约不一致"
+    }
+  ],
+  "collection_config_sha256": "sha256:collection-config",
+  "metric_collection_policy_sha256": "sha256:metric-policy",
+  "collection_result_sha256": "sha256:collection-parse-failures"
+}

@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-conflict",
+  "status": "blocked",
+  "as_of": "2026-11-28",
+  "required_metric_codes": [
+    "roe_weighted_ytd"
+  ],
+  "reusable_fact_ids": [],
+  "accepted_fact_ids": [],
+  "attempt_ids": [
+    "attempt:sic-primary",
+    "attempt:sic-secondary"
+  ],
+  "snapshot_ids": [
+    "snap:sic-primary",
+    "snap:sic-secondary"
+  ],
+  "used_fallbacks": [],
+  "crosschecks": [
+    {
+      "metric_code": "roe_weighted_ytd",
+      "status": "failed",
+      "sources": [
+        "primary.financials",
+        "secondary.financials"
+      ],
+      "relative_diff_pct": 12.5
+    }
+  ],
+  "warnings": [],
+  "omissions": [],
+  "blocking_errors": [
+    {
+      "error_code": "source_conflict",
+      "stage": "normalize",
+      "retryable": false,
+      "instrument_id": 101,
+      "market": "A",
+      "metric_codes": [
+        "roe_weighted_ytd"
+      ],
+      "attempt_ids": [
+        "attempt:sic-primary",
+        "attempt:sic-secondary"
+      ],
+      "snapshot_ids": [
+        "snap:sic-primary",
+        "snap:sic-secondary"
+      ],
+      "message": "两个有效来源的 ROE 差异超过允许阈值"
+    }
+  ],
+  "collection_config_sha256": "sha256:collection-config",
+  "metric_collection_policy_sha256": "sha256:metric-policy",
+  "collection_result_sha256": "sha256:collection-conflict"
+}

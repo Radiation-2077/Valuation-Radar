@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "packet_sha256": "sha256:packet-financial",
+  "path_decision": {
+    "path": "financial",
+    "reason": "银行业适用 PB-ROE",
+    "evidence_refs": [
+      "fact:roe"
+    ]
+  },
+  "quality_judgment": {
+    "rating": 3,
+    "score": 86,
+    "moat": "中高",
+    "gate_pass": true,
+    "dimensions": [
+      {
+        "key": "moat",
+        "score": 8,
+        "assessment": "示例客户基础形成护城河",
+        "evidence_refs": [
+          "fact:roe"
+        ]
+      }
+    ]
+  },
+  "assumptions": [
+    {
+      "key": "long_term_growth",
+      "value": 3.0,
+      "unit": "%",
+      "reason": "结合历史增长和行业增速",
+      "evidence_refs": [
+        "metric:roe-normalized"
+      ]
+    }
+  ],
+  "model_selection": [
+    {
+      "model_id": "pb_roe",
+      "reason": "银行核心估值方法"
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/llm_task_blocked_v1.json",
+  "title": "LLM task blocked v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_type",
+    "packet_sha256",
+    "context_manifest_sha256",
+    "status",
+    "error_code",
+    "message",
+    "requested_refs",
+    "attempted_queries"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "task_type": {
+      "type": "string",
+      "enum": [
+        "judgment",
+        "narrative",
+        "explanation"
+      ]
+    },
+    "packet_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "context_manifest_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "const": "blocked"
+    },
+    "error_code": {
+      "type": "string",
+      "enum": [
+        "evidence_reference_unresolved",
+        "evidence_hash_mismatch",
+        "evidence_summary_conflict",
+        "context_budget_exceeded",
+        "request_out_of_scope"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requested_refs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "attempted_queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command",
+          "ref",
+          "error_code"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "error_code": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

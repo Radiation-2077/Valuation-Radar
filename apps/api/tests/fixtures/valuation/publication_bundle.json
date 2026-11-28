@@ -1,0 +1,81 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-demo",
+  "instrument_id": 101,
+  "analysis_date": "2026-11-28",
+  "created_at": "2026-11-28T09:35:00+08:00",
+  "files": {
+    "run_manifest": {
+      "path": "run_manifest.json",
+      "bytes": 1200,
+      "sha256": "sha256:run-manifest"
+    },
+    "collection_result": {
+      "path": "collection_result.json",
+      "bytes": 900,
+      "sha256": "sha256:collection-result"
+    },
+    "source_attempts": {
+      "path": "source_attempts.json",
+      "bytes": 1300,
+      "sha256": "sha256:source-attempts"
+    },
+    "source_snapshot_manifest": {
+      "path": "source_snapshot_manifest.json",
+      "bytes": 700,
+      "sha256": "sha256:snapshot-manifest"
+    },
+    "valuation_packet": {
+      "path": "valuation_packet.json",
+      "bytes": 4000,
+      "sha256": "sha256:packet-financial"
+    },
+    "valuation_packet_summary": {
+      "path": "valuation_packet_summary.json",
+      "bytes": 1200,
+      "sha256": "sha256:packet-summary-financial"
+    },
+    "change_set_pre_model": {
+      "path": "change_set.pre_model.json",
+      "bytes": 1200,
+      "sha256": "sha256:change-set-pre-model"
+    },
+    "change_set": {
+      "path": "change_set.json",
+      "bytes": 1200,
+      "sha256": "sha256:change-set-final"
+    },
+    "context_manifest": {
+      "path": "context_manifest.json",
+      "bytes": 800,
+      "sha256": "sha256:context-financial"
+    },
+    "llm_judgment": {
+      "path": "llm_judgment.json",
+      "bytes": 1000,
+      "sha256": "sha256:judgment"
+    },
+    "model_results": {
+      "path": "model_results.json",
+      "bytes": 900,
+      "sha256": "sha256:model-results"
+    },
+    "calculation_trace": {
+      "path": "calculation_trace.json",
+      "bytes": 1100,
+      "sha256": "sha256:calculation-trace"
+    },
+    "card": {
+      "path": "card.json",
+      "bytes": 8000,
+      "sha256": "sha256:card"
+    },
+    "validation_report": {
+      "path": "validation_report.json",
+      "bytes": 500,
+      "sha256": "sha256:validation-report"
+    }
+  },
+  "bundle_algorithm": "sha256-canonical-manifest-v1",
+  "bundle_sha256": "sha256:bundle-financial"
+}

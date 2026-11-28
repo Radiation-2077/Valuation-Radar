@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "task_type": "judgment",
+  "packet_sha256": "sha256:packet-financial",
+  "context_manifest_sha256": "sha256:context-financial",
+  "status": "blocked",
+  "error_code": "evidence_reference_unresolved",
+  "message": "所需的审计证据在此 run 中不存在",
+  "requested_refs": [
+    "fact:audit-opinion"
+  ],
+  "attempted_queries": [
+    {
+      "command": "evidence fact",
+      "ref": "fact:audit-opinion",
+      "error_code": "not_found"
+    }
+  ]
+}

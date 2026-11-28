@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/source_fetch_attempt_v1.json",
+  "title": "Source fetch attempt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "attempt_id",
+    "run_id",
+    "instrument_id",
+    "metric_group",
+    "market",
+    "provider",
+    "adapter_id",
+    "adapter_version",
+    "request",
+    "request_fingerprint",
+    "attempt_number",
+    "started_at",
+    "finished_at",
+    "http_status",
+    "outcome",
+    "error_code",
+    "error_message",
+    "retryable",
+    "snapshot_id"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "attempt_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instrument_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "metric_group": {
+      "type": "string",
+      "minLength": 1
+    },
+    "market": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "adapter_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "adapter_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "method"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST"
+          ]
+        },
+        "params": {
+          "type": "object"
+        },
+        "headers_safe": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "request_fingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attempt_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "http_status": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 100,
+      "maximum": 599
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "invalid_content",
+        "transport_error",
+        "blocked",
+        "skipped_degraded"
+      ]
+    },
+    "error_code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        null,
+        "network_unavailable",
+        "source_timeout",
+        "adapter_unavailable",
+        "adapter_execution_error",
+        "adapter_output_contract_error",
+        "http_4xx",
+        "http_5xx",
+        "rate_limited",
+        "empty_response",
+        "html_error_page",
+        "content_decode_error",
+        "response_schema_changed",
+        "incomplete_batch",
+        "invalid_observation_time",
+        "stale_data",
+        "crosscheck_missing",
+        "source_conflict",
+        "snapshot_integrity_error",
+        "response_too_large",
+        "skipped_degraded_adapter"
+      ]
+    },
+    "error_message": {
+      "type": "string"
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "snapshot_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "accepted"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "error_code": {
+            "const": null
+          },
+          "error_message": {
+            "const": "",
+            "maxLength": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "error_code": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ]
+}

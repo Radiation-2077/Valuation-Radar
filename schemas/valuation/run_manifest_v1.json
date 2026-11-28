@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/run_manifest_v1.json",
+  "title": "Valuation run manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "instrument_id",
+    "analysis_date",
+    "as_of",
+    "status",
+    "stage",
+    "started_at",
+    "finished_at",
+    "previous_published_run_id",
+    "code_commit",
+    "registry_version",
+    "collection_config_sha256",
+    "metric_collection_policy_sha256",
+    "collection_result_sha256",
+    "packet_sha256",
+    "model_registry_sha256",
+    "prompt_sha256",
+    "bundle_sha256",
+    "blocking_error"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instrument_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "analysis_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "initialized",
+        "collecting",
+        "normalizing",
+        "building_packet",
+        "running_models",
+        "awaiting_llm",
+        "awaiting_review",
+        "published",
+        "blocked",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "stage": {
+      "type": "string",
+      "minLength": 1
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "previous_published_run_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "code_commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "registry_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "collection_config_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "metric_collection_policy_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "collection_result_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "packet_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model_registry_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "prompt_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "bundle_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "blocking_error": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/error"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "error_code",
+        "retryable",
+        "message"
+      ],
+      "properties": {
+        "error_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "blocked",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "blocking_error": {
+            "type": "object"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "blocking_error": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

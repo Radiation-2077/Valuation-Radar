@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-stale",
+  "status": "blocked",
+  "as_of": "2026-11-28",
+  "required_metric_codes": [
+    "quote.price_a"
+  ],
+  "reusable_fact_ids": [],
+  "accepted_fact_ids": [],
+  "attempt_ids": [
+    "attempt:quote-a-timeout",
+    "attempt:quote-a-fallback-timeout"
+  ],
+  "snapshot_ids": [],
+  "used_fallbacks": [],
+  "crosschecks": [],
+  "warnings": [],
+  "omissions": [],
+  "blocking_errors": [
+    {
+      "error_code": "source_timeout",
+      "stage": "collect",
+      "retryable": true,
+      "instrument_id": 101,
+      "market": "A",
+      "metric_codes": [
+        "quote.price_a"
+      ],
+      "attempt_ids": [
+        "attempt:quote-a-timeout",
+        "attempt:quote-a-fallback-timeout"
+      ],
+      "snapshot_ids": [],
+      "message": "有历史行情，但本次必需行情未取得，禁止使用旧行情"
+    }
+  ],
+  "collection_config_sha256": "sha256:collection-config",
+  "metric_collection_policy_sha256": "sha256:metric-policy",
+  "collection_result_sha256": "sha256:collection-stale"
+}

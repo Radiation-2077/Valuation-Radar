@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-conflict",
+  "subject": "run",
+  "status": "failed",
+  "checks": [
+    {
+      "check_id": "required_crosscheck",
+      "status": "failed",
+      "refs": [
+        "snap:sic-primary",
+        "snap:sic-secondary"
+      ],
+      "message": "Cross-source difference exceeded the configured threshold"
+    }
+  ]
+}

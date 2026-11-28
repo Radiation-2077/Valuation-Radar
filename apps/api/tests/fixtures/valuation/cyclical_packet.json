@@ -1,0 +1,111 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:cyclical-demo",
+  "instrument": {
+    "id": 102,
+    "name": "示例化工",
+    "asset_type": "stock"
+  },
+  "as_of": "2026-11-28",
+  "analysis_date": "2026-11-28",
+  "timezone": "Asia/Shanghai",
+  "codes": {
+    "A": "600001.SH"
+  },
+  "facts": [
+    {
+      "fact_id": "fact:quote-cyclical",
+      "metric_code": "quote.price_a",
+      "period_start": null,
+      "period_end": "2026-11-27",
+      "period_type": "point_in_time",
+      "value": 8.0,
+      "unit": "CNY/share",
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "available_at_basis": "fetched_at",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:quote-cyclical",
+      "source_attempt_id": "attempt:quote-cyclical",
+      "quality_status": "crosschecked"
+    },
+    {
+      "fact_id": "fact:normalized-profit",
+      "metric_code": "normalized_net_profit",
+      "period_start": "2021-01-01",
+      "period_end": "2025-12-31",
+      "period_type": "annual",
+      "value": 8000000000,
+      "unit": "CNY",
+      "observed_at": "2025-12-31",
+      "available_at": "2026-03-20",
+      "available_at_basis": "notice_date",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:financials-cyclical",
+      "source_attempt_id": "attempt:financials-cyclical",
+      "quality_status": "verified"
+    }
+  ],
+  "derived_metrics": [
+    {
+      "metric_id": "metric:normalized-pe",
+      "metric_code": "normalized_pe",
+      "value": 10.0,
+      "unit": "x",
+      "as_of": "2026-11-27",
+      "formula_id": "normalized_pe.v1",
+      "input_refs": [
+        "fact:quote-cyclical",
+        "fact:normalized-profit"
+      ],
+      "parameters": {
+        "share_count": 10000000000
+      },
+      "formula_version": "1.0.0",
+      "output_hash": "sha256:metric-normalized-pe"
+    }
+  ],
+  "source_snapshots": [
+    {
+      "snapshot_id": "snap:quote-cyclical",
+      "provider": "tencent",
+      "validation_passed": true,
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "content_sha256": "sha256:quote-cyclical"
+    },
+    {
+      "snapshot_id": "snap:financials-cyclical",
+      "provider": "eastmoney",
+      "validation_passed": true,
+      "observed_at": "2025-12-31",
+      "available_at": "2026-03-20",
+      "content_sha256": "sha256:financials-cyclical"
+    }
+  ],
+  "path_candidates": [
+    {
+      "path": "cyclical",
+      "score": 91,
+      "reasons": [
+        "利润波动高且行业具有明显周期"
+      ],
+      "evidence_refs": [
+        "fact:normalized-profit"
+      ]
+    }
+  ],
+  "model_inputs": {
+    "normalized_pe": "metric:normalized-pe"
+  },
+  "data_quality": {
+    "status": "complete",
+    "missing": [],
+    "warnings": [],
+    "crosscheck_failures": [],
+    "omissions": []
+  },
+  "collection_result_sha256": "sha256:collection-cyclical",
+  "packet_sha256": "sha256:packet-cyclical",
+  "fixture_provenance": "synthetic"
+}

@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/valuation_packet_v1.json",
+  "title": "Valuation packet v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "instrument",
+    "as_of",
+    "analysis_date",
+    "timezone",
+    "codes",
+    "facts",
+    "derived_metrics",
+    "source_snapshots",
+    "path_candidates",
+    "model_inputs",
+    "data_quality",
+    "collection_result_sha256",
+    "packet_sha256",
+    "fixture_provenance"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instrument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "asset_type"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "asset_type": {
+          "type": "string",
+          "enum": [
+            "stock",
+            "etf"
+          ]
+        }
+      }
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date"
+    },
+    "analysis_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1
+    },
+    "codes": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(A|H|US|CN)$": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "facts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/fact"
+      }
+    },
+    "derived_metrics": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/metric"
+      }
+    },
+    "source_snapshots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/snapshot"
+      }
+    },
+    "path_candidates": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/pathCandidate"
+      }
+    },
+    "model_inputs": {
+      "type": "object"
+    },
+    "data_quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "missing",
+        "warnings",
+        "crosscheck_failures",
+        "omissions"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "complete_with_optional_warnings"
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "crosscheck_failures": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "type": "string"
+          }
+        },
+        "omissions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "collection_result_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "packet_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "fixture_provenance": {
+      "type": "string",
+      "enum": [
+        "approved_card",
+        "synthetic",
+        "live_run"
+      ]
+    }
+  },
+  "$defs": {
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fact_id",
+        "metric_code",
+        "period_start",
+        "period_end",
+        "period_type",
+        "value",
+        "unit",
+        "observed_at",
+        "available_at",
+        "available_at_basis",
+        "backtest_eligible",
+        "source_snapshot_id",
+        "source_attempt_id",
+        "quality_status"
+      ],
+      "properties": {
+        "fact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metric_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "period_start": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date"
+        },
+        "period_type": {
+          "type": "string",
+          "enum": [
+            "point_in_time",
+            "annual",
+            "ytd",
+            "quarter_single",
+            "ttm"
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "available_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "available_at_basis": {
+          "type": "string",
+          "enum": [
+            "provider_published_at",
+            "notice_date",
+            "fetched_at",
+            "inferred"
+          ]
+        },
+        "backtest_eligible": {
+          "type": "boolean"
+        },
+        "source_snapshot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_attempt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quality_status": {
+          "type": "string",
+          "enum": [
+            "single_source",
+            "verified",
+            "crosschecked"
+          ]
+        }
+      }
+    },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "metric_id",
+        "metric_code",
+        "value",
+        "unit",
+        "as_of",
+        "formula_id",
+        "input_refs",
+        "parameters",
+        "formula_version",
+        "output_hash"
+      ],
+      "properties": {
+        "metric_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metric_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date"
+        },
+        "formula_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_refs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "parameters": {
+          "type": "object"
+        },
+        "formula_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "output_hash": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "snapshot_id",
+        "provider",
+        "validation_passed",
+        "observed_at",
+        "available_at",
+        "content_sha256"
+      ],
+      "properties": {
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "validation_passed": {
+          "const": true
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "available_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "content_sha256": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "pathCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "score",
+        "reasons",
+        "evidence_refs"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "enum": [
+            "stable",
+            "cyclical",
+            "financial",
+            "etf"
+          ]
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

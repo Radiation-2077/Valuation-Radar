@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:etf-demo",
+  "instrument": {
+    "id": 103,
+    "name": "示例宽基ETF",
+    "asset_type": "etf"
+  },
+  "as_of": "2026-11-28",
+  "analysis_date": "2026-11-28",
+  "timezone": "Asia/Shanghai",
+  "codes": {
+    "CN": "510000"
+  },
+  "facts": [
+    {
+      "fact_id": "fact:etf-price",
+      "metric_code": "quote.price_cn",
+      "period_start": null,
+      "period_end": "2026-11-27",
+      "period_type": "point_in_time",
+      "value": 4.25,
+      "unit": "CNY/share",
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "available_at_basis": "fetched_at",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:etf-quote",
+      "source_attempt_id": "attempt:etf-quote",
+      "quality_status": "crosschecked"
+    },
+    {
+      "fact_id": "fact:etf-nav",
+      "metric_code": "etf.nav",
+      "period_start": null,
+      "period_end": "2026-11-27",
+      "period_type": "point_in_time",
+      "value": 4.24,
+      "unit": "CNY/share",
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "available_at_basis": "provider_published_at",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:etf-nav",
+      "source_attempt_id": "attempt:etf-nav",
+      "quality_status": "verified"
+    }
+  ],
+  "derived_metrics": [
+    {
+      "metric_id": "metric:etf-premium",
+      "metric_code": "etf.premium_discount_pct",
+      "value": 0.24,
+      "unit": "%",
+      "as_of": "2026-11-27",
+      "formula_id": "etf_premium_discount.v1",
+      "input_refs": [
+        "fact:etf-price",
+        "fact:etf-nav"
+      ],
+      "parameters": {},
+      "formula_version": "1.0.0",
+      "output_hash": "sha256:metric-etf-premium"
+    }
+  ],
+  "source_snapshots": [
+    {
+      "snapshot_id": "snap:etf-quote",
+      "provider": "tencent",
+      "validation_passed": true,
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "content_sha256": "sha256:etf-quote"
+    },
+    {
+      "snapshot_id": "snap:etf-nav",
+      "provider": "fund-provider",
+      "validation_passed": true,
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "content_sha256": "sha256:etf-nav"
+    }
+  ],
+  "path_candidates": [
+    {
+      "path": "etf",
+      "score": 100,
+      "reasons": [
+        "资产类型为 ETF"
+      ],
+      "evidence_refs": [
+        "fact:etf-nav"
+      ]
+    }
+  ],
+  "model_inputs": {
+    "premium_discount_pct": "metric:etf-premium"
+  },
+  "data_quality": {
+    "status": "complete",
+    "missing": [],
+    "warnings": [],
+    "crosscheck_failures": [],
+    "omissions": []
+  },
+  "collection_result_sha256": "sha256:collection-etf",
+  "packet_sha256": "sha256:packet-etf",
+  "fixture_provenance": "synthetic"
+}

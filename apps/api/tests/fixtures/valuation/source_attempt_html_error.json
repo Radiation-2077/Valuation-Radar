@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "attempt_id": "attempt:financials-html",
+  "run_id": "run:financial-demo",
+  "instrument_id": 101,
+  "metric_group": "financials",
+  "market": "A",
+  "provider": "eastmoney",
+  "adapter_id": "eastmoney.financials",
+  "adapter_version": "1.0.0",
+  "request": {
+    "url": "https://datacenter-web.eastmoney.com/api/data/v1/get",
+    "method": "GET",
+    "params": {
+      "security_code": "600000"
+    },
+    "headers_safe": {
+      "User-Agent": "ValuationRadar/0.1"
+    }
+  },
+  "request_fingerprint": "sha256:request-financials",
+  "attempt_number": 1,
+  "started_at": "2026-11-28T09:31:00+08:00",
+  "finished_at": "2026-11-28T09:31:01+08:00",
+  "http_status": 200,
+  "outcome": "invalid_content",
+  "error_code": "html_error_page",
+  "error_message": "Expected JSON API response but received an HTML challenge page",
+  "retryable": false,
+  "snapshot_id": "snap:financials-html"
+}

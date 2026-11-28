@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:ah-partial",
+  "status": "blocked",
+  "as_of": "2026-11-28",
+  "required_metric_codes": [
+    "quote.price_a",
+    "quote.price_h"
+  ],
+  "reusable_fact_ids": [],
+  "accepted_fact_ids": [
+    "fact:ah-price-a"
+  ],
+  "attempt_ids": [
+    "attempt:ah-batch"
+  ],
+  "snapshot_ids": [
+    "snap:ah-batch"
+  ],
+  "used_fallbacks": [],
+  "crosschecks": [],
+  "warnings": [],
+  "omissions": [],
+  "blocking_errors": [
+    {
+      "error_code": "incomplete_batch",
+      "stage": "collect",
+      "retryable": true,
+      "instrument_id": 104,
+      "market": "H",
+      "metric_codes": [
+        "quote.price_h"
+      ],
+      "attempt_ids": [
+        "attempt:ah-batch"
+      ],
+      "snapshot_ids": [
+        "snap:ah-batch"
+      ],
+      "message": "A 股记录成功，但 H 股必需记录缺失，拒绝组装不完整 A+H 包"
+    }
+  ],
+  "collection_config_sha256": "sha256:collection-config",
+  "metric_collection_policy_sha256": "sha256:metric-policy",
+  "collection_result_sha256": "sha256:collection-partial"
+}

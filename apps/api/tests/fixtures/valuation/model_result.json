@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-demo",
+  "model_id": "pb_roe",
+  "model_version": "1.0.0",
+  "input_hash": "sha256:model-input",
+  "parameters": {
+    "long_term_growth": 3.0,
+    "required_return": 9.0
+  },
+  "outputs": {
+    "fair_pb": 1.04,
+    "fair_price_cny": 26.0
+  },
+  "nodes": [
+    {
+      "node_id": "pb_roe.fair_pb",
+      "kind": "formula",
+      "formula_id": "pb_roe.v1",
+      "inputs": {
+        "roe": "metric:roe-normalized",
+        "g": "assumption:long_term_growth",
+        "r": "assumption:required_return"
+      },
+      "output": 1.04,
+      "output_hash": "sha256:node-fair-pb"
+    },
+    {
+      "node_id": "pb_roe.fair_price_cny",
+      "kind": "formula",
+      "formula_id": "pb_roe.v1",
+      "inputs": {
+        "fair_pb": "node:pb_roe.fair_pb",
+        "book_value_per_share": "fact:book-value"
+      },
+      "output": 26.0,
+      "output_hash": "sha256:node-fair-price"
+    }
+  ]
+}

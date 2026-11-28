@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-demo",
+  "instrument_id": 101,
+  "analysis_date": "2026-11-28",
+  "as_of": "2026-11-28",
+  "status": "awaiting_review",
+  "stage": "awaiting_review",
+  "started_at": "2026-11-28T09:30:00+08:00",
+  "finished_at": "2026-11-28T09:35:00+08:00",
+  "previous_published_run_id": null,
+  "code_commit": "test-commit",
+  "registry_version": "1.0.0",
+  "collection_config_sha256": "sha256:collection-config",
+  "metric_collection_policy_sha256": "sha256:metric-policy",
+  "collection_result_sha256": "sha256:collection-financial",
+  "packet_sha256": "sha256:packet-financial",
+  "model_registry_sha256": "sha256:model-registry",
+  "prompt_sha256": "sha256:prompt-financial",
+  "bundle_sha256": "sha256:bundle-financial",
+  "blocking_error": null
+}

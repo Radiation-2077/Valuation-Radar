@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "attempt_id": "attempt:quote-a-success",
+  "run_id": "run:financial-demo",
+  "instrument_id": 101,
+  "metric_group": "quote",
+  "market": "A",
+  "provider": "tencent",
+  "adapter_id": "tencent.quote",
+  "adapter_version": "1.0.0",
+  "request": {
+    "url": "https://qt.gtimg.cn/q=sh600000",
+    "method": "GET",
+    "params": {},
+    "headers_safe": {
+      "User-Agent": "ValuationRadar/0.1"
+    }
+  },
+  "request_fingerprint": "sha256:request-quote-a",
+  "attempt_number": 1,
+  "started_at": "2026-11-28T09:30:00+08:00",
+  "finished_at": "2026-11-28T09:30:01+08:00",
+  "http_status": 200,
+  "outcome": "accepted",
+  "error_code": null,
+  "error_message": "",
+  "retryable": false,
+  "snapshot_id": "snap:quote-a"
+}

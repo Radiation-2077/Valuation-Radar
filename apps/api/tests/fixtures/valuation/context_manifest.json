@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "skill_name": "valuation-judgment",
+  "skill_version": "1.0.0",
+  "skill_sha256": "sha256:judgment-skill",
+  "prompt_version": "judgment.1.0.0",
+  "base_instruction_sha256": "sha256:base-instructions",
+  "model_registry_sha256": "sha256:model-registry",
+  "packet_summary_sha256": "sha256:packet-summary-financial",
+  "change_set_sha256": "sha256:change-set-pre-model",
+  "previous_judgment_sha256": null,
+  "selected_evidence_refs": [
+    "fact:roe",
+    "metric:pb",
+    "metric:roe-normalized"
+  ],
+  "allowed_tools_sha256": "sha256:allowed-tools",
+  "tool_trace_sha256": "sha256:tool-trace",
+  "estimated_input_tokens": 1800,
+  "max_input_tokens": 8000,
+  "cache_prefix_sha256": "sha256:cache-prefix"
+}

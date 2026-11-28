@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "attempt_id": "attempt:quote-schema-change",
+  "run_id": "run:financial-parse-failure",
+  "instrument_id": 101,
+  "metric_group": "quote",
+  "market": "H",
+  "provider": "tencent",
+  "adapter_id": "tencent.quote",
+  "adapter_version": "1.0.0",
+  "request": {
+    "url": "https://qt.gtimg.cn/q=hk00000",
+    "method": "GET",
+    "params": {},
+    "headers_safe": {}
+  },
+  "request_fingerprint": "sha256:request-quote-schema-change",
+  "attempt_number": 2,
+  "started_at": "2026-11-28T10:01:00+08:00",
+  "finished_at": "2026-11-28T10:01:01+08:00",
+  "http_status": 200,
+  "outcome": "invalid_content",
+  "error_code": "response_schema_changed",
+  "error_message": "H-share PE/PB fields moved from expected indexes 57/58",
+  "retryable": false,
+  "snapshot_id": "snap:quote-schema-change"
+}

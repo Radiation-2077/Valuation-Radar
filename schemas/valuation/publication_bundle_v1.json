@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/publication_bundle_v1.json",
+  "title": "Valuation publication bundle v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "instrument_id",
+    "analysis_date",
+    "created_at",
+    "files",
+    "bundle_algorithm",
+    "bundle_sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instrument_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "analysis_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_manifest",
+        "collection_result",
+        "source_attempts",
+        "source_snapshot_manifest",
+        "valuation_packet",
+        "valuation_packet_summary",
+        "change_set_pre_model",
+        "change_set",
+        "llm_judgment",
+        "model_results",
+        "calculation_trace",
+        "card",
+        "validation_report"
+      ],
+      "properties": {
+        "run_manifest": {
+          "$ref": "#/$defs/artifact"
+        },
+        "collection_result": {
+          "$ref": "#/$defs/artifact"
+        },
+        "source_attempts": {
+          "$ref": "#/$defs/artifact"
+        },
+        "source_snapshot_manifest": {
+          "$ref": "#/$defs/artifact"
+        },
+        "valuation_packet": {
+          "$ref": "#/$defs/artifact"
+        },
+        "valuation_packet_summary": {
+          "$ref": "#/$defs/artifact"
+        },
+        "change_set_pre_model": {
+          "$ref": "#/$defs/artifact"
+        },
+        "change_set": {
+          "$ref": "#/$defs/artifact"
+        },
+        "context_manifest": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/artifact"
+            }
+          ]
+        },
+        "llm_judgment": {
+          "$ref": "#/$defs/artifact"
+        },
+        "model_results": {
+          "$ref": "#/$defs/artifact"
+        },
+        "calculation_trace": {
+          "$ref": "#/$defs/artifact"
+        },
+        "card": {
+          "$ref": "#/$defs/artifact"
+        },
+        "validation_report": {
+          "$ref": "#/$defs/artifact"
+        }
+      }
+    },
+    "bundle_algorithm": {
+      "const": "sha256-canonical-manifest-v1"
+    },
+    "bundle_sha256": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

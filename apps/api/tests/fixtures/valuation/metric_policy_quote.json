@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0",
+  "metric_group": "quote",
+  "metric_codes": [
+    "quote.price_a"
+  ],
+  "required_for_paths": [
+    "financial"
+  ],
+  "required": true,
+  "freshness": {
+    "current_run_required": true,
+    "max_age_seconds": null,
+    "period_rule": "latest_available",
+    "available_at_basis": "fetched_at"
+  },
+  "sources": {
+    "primary": [
+      "tencent.quote"
+    ],
+    "fallback": [
+      "sina.quote"
+    ],
+    "fallback_on_adapter_error": false
+  },
+  "retry": {
+    "max_attempts_per_source": 2,
+    "backoff_seconds": [
+      0.5,
+      1.5
+    ]
+  },
+  "crosscheck": {
+    "min_independent_sources": 2,
+    "max_relative_diff_pct": 1.0,
+    "conflict_action": "block"
+  },
+  "batch_atomicity": "all_required_symbols",
+  "limits": {
+    "max_response_bytes": 65536,
+    "max_decompressed_bytes": 65536,
+    "max_total_run_snapshot_bytes": 2097152,
+    "snapshot_snippet_bytes": 8192,
+    "snapshot_retention_days": 365
+  }
+}

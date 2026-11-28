@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:financial-demo",
+  "instrument": {
+    "id": 101,
+    "name": "示例银行",
+    "asset_type": "stock"
+  },
+  "as_of": "2026-11-28",
+  "analysis_date": "2026-11-28",
+  "timezone": "Asia/Shanghai",
+  "codes": {
+    "A": "600000.SH"
+  },
+  "facts": [
+    {
+      "fact_id": "fact:quote-a",
+      "metric_code": "quote.price_a",
+      "period_start": null,
+      "period_end": "2026-11-27",
+      "period_type": "point_in_time",
+      "value": 10.5,
+      "unit": "CNY/share",
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "available_at_basis": "fetched_at",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:quote-a",
+      "source_attempt_id": "attempt:quote-a",
+      "quality_status": "crosschecked"
+    },
+    {
+      "fact_id": "fact:book-value",
+      "metric_code": "book_value_parent",
+      "period_start": "2026-01-01",
+      "period_end": "2026-09-30",
+      "period_type": "ytd",
+      "value": 25000000000,
+      "unit": "CNY",
+      "observed_at": "2026-09-30",
+      "available_at": "2026-10-31",
+      "available_at_basis": "notice_date",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:financials",
+      "source_attempt_id": "attempt:financials",
+      "quality_status": "verified"
+    },
+    {
+      "fact_id": "fact:roe",
+      "metric_code": "roe_weighted_ytd",
+      "period_start": "2026-01-01",
+      "period_end": "2026-09-30",
+      "period_type": "ytd",
+      "value": 12.0,
+      "unit": "%",
+      "observed_at": "2026-09-30",
+      "available_at": "2026-10-31",
+      "available_at_basis": "notice_date",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:financials",
+      "source_attempt_id": "attempt:financials",
+      "quality_status": "single_source"
+    }
+  ],
+  "derived_metrics": [
+    {
+      "metric_id": "metric:pb",
+      "metric_code": "pb",
+      "value": 0.92,
+      "unit": "x",
+      "as_of": "2026-11-27",
+      "formula_id": "pb.v1",
+      "input_refs": [
+        "fact:quote-a",
+        "fact:book-value"
+      ],
+      "parameters": {},
+      "formula_version": "1.0.0",
+      "output_hash": "sha256:metric-pb"
+    },
+    {
+      "metric_id": "metric:roe-normalized",
+      "metric_code": "roe_normalized",
+      "value": 11.5,
+      "unit": "%",
+      "as_of": "2026-09-30",
+      "formula_id": "roe_normalized.v1",
+      "input_refs": [
+        "fact:roe"
+      ],
+      "parameters": {
+        "annualization": 1.0
+      },
+      "formula_version": "1.0.0",
+      "output_hash": "sha256:metric-roe"
+    }
+  ],
+  "source_snapshots": [
+    {
+      "snapshot_id": "snap:quote-a",
+      "provider": "tencent",
+      "validation_passed": true,
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "content_sha256": "sha256:quote-a"
+    },
+    {
+      "snapshot_id": "snap:financials",
+      "provider": "eastmoney",
+      "validation_passed": true,
+      "observed_at": "2026-09-30",
+      "available_at": "2026-10-31",
+      "content_sha256": "sha256:financials"
+    }
+  ],
+  "path_candidates": [
+    {
+      "path": "financial",
+      "score": 95,
+      "reasons": [
+        "银行业适用 PB-ROE"
+      ],
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    }
+  ],
+  "model_inputs": {
+    "pb": "metric:pb",
+    "roe_normalized": "metric:roe-normalized"
+  },
+  "data_quality": {
+    "status": "complete",
+    "missing": [],
+    "warnings": [],
+    "crosscheck_failures": [],
+    "omissions": []
+  },
+  "collection_result_sha256": "sha256:collection-financial",
+  "packet_sha256": "sha256:packet-financial",
+  "fixture_provenance": "synthetic"
+}

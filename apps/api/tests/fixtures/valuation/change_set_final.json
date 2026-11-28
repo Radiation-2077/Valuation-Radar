@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0",
+  "phase": "final",
+  "base_bundle_sha256": "sha256:bundle-previous",
+  "current_packet_sha256": "sha256:packet-financial",
+  "changes": [
+    {
+      "change_type": "price_changed",
+      "node_refs": [
+        "fact:quote-a"
+      ],
+      "affected_metrics": [
+        "safety_margin",
+        "expected_return"
+      ],
+      "affected_models": [
+        "outcomes"
+      ],
+      "affected_sections": [
+        "dashboard-a",
+        "valuation-a"
+      ],
+      "materiality": "low",
+      "requires_judgment_llm": false,
+      "requires_narrative_refresh": false,
+      "reason": "仅现价变化，结论未跨档"
+    },
+    {
+      "change_type": "new_financial_period",
+      "node_refs": [
+        "fact:roe"
+      ],
+      "affected_metrics": [
+        "roe_normalized"
+      ],
+      "affected_models": [
+        "pb_roe"
+      ],
+      "affected_sections": [
+        "quality",
+        "valuation-a"
+      ],
+      "materiality": "high",
+      "requires_judgment_llm": true,
+      "requires_narrative_refresh": true,
+      "reason": "新报告期改变质量判断"
+    },
+    {
+      "change_type": "model_version_changed",
+      "node_refs": [
+        "model:pb_roe"
+      ],
+      "affected_metrics": [
+        "fair_value"
+      ],
+      "affected_models": [
+        "pb_roe"
+      ],
+      "affected_sections": [
+        "valuation-a"
+      ],
+      "materiality": "medium",
+      "requires_judgment_llm": false,
+      "requires_narrative_refresh": false,
+      "reason": "模型版本升级但结论未跨档"
+    }
+  ],
+  "affected_sections": [
+    "dashboard-a",
+    "valuation-a",
+    "quality"
+  ],
+  "requires_judgment_llm": true,
+  "requires_narrative_refresh": true
+}

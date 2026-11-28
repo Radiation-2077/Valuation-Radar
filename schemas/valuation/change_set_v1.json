@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/change_set_v1.json",
+  "title": "Valuation change set v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "phase",
+    "base_bundle_sha256",
+    "current_packet_sha256",
+    "changes",
+    "affected_sections",
+    "requires_judgment_llm",
+    "requires_narrative_refresh"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "pre_model",
+        "final"
+      ]
+    },
+    "base_bundle_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "current_packet_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "changes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change_type",
+          "node_refs",
+          "affected_metrics",
+          "affected_models",
+          "affected_sections",
+          "materiality",
+          "requires_judgment_llm",
+          "requires_narrative_refresh",
+          "reason"
+        ],
+        "properties": {
+          "change_type": {
+            "type": "string",
+            "enum": [
+              "price_changed",
+              "fx_changed",
+              "rate_changed",
+              "new_financial_period",
+              "financial_restatement",
+              "dividend_changed",
+              "industry_evidence_changed",
+              "valuation_history_changed",
+              "index_weight_changed",
+              "model_version_changed",
+              "assumption_overridden",
+              "classification_changed",
+              "copy_only"
+            ]
+          },
+          "node_refs": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "affected_metrics": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "affected_models": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "affected_sections": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "materiality": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "requires_judgment_llm": {
+            "type": "boolean"
+          },
+          "requires_narrative_refresh": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "affected_sections": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "requires_judgment_llm": {
+      "type": "boolean"
+    },
+    "requires_narrative_refresh": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "const": "pre_model"
+          }
+        },
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "properties": {
+          "requires_narrative_refresh": {
+            "const": null
+          },
+          "changes": {
+            "items": {
+              "properties": {
+                "requires_narrative_refresh": {
+                  "const": null
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "requires_narrative_refresh": {
+            "type": "boolean"
+          },
+          "changes": {
+            "items": {
+              "properties": {
+                "requires_narrative_refresh": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

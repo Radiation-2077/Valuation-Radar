@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/context_manifest_v1.json",
+  "title": "LLM context manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "skill_name",
+    "skill_version",
+    "skill_sha256",
+    "prompt_version",
+    "base_instruction_sha256",
+    "model_registry_sha256",
+    "packet_summary_sha256",
+    "change_set_sha256",
+    "previous_judgment_sha256",
+    "selected_evidence_refs",
+    "allowed_tools_sha256",
+    "tool_trace_sha256",
+    "estimated_input_tokens",
+    "max_input_tokens",
+    "cache_prefix_sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "skill_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "skill_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "skill_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "prompt_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "base_instruction_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_registry_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "packet_summary_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "change_set_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "previous_judgment_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "selected_evidence_refs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "allowed_tools_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool_trace_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "estimated_input_tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_input_tokens": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "cache_prefix_sha256": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

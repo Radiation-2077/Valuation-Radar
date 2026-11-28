@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run:ah-demo",
+  "instrument": {
+    "id": 104,
+    "name": "示例A+H公司",
+    "asset_type": "stock"
+  },
+  "as_of": "2026-11-28",
+  "analysis_date": "2026-11-28",
+  "timezone": "Asia/Shanghai",
+  "codes": {
+    "A": "600002.SH",
+    "H": "00002.HK"
+  },
+  "facts": [
+    {
+      "fact_id": "fact:ah-price-a",
+      "metric_code": "quote.price_a",
+      "period_start": null,
+      "period_end": "2026-11-27",
+      "period_type": "point_in_time",
+      "value": 20.0,
+      "unit": "CNY/share",
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "available_at_basis": "fetched_at",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:ah-quote",
+      "source_attempt_id": "attempt:ah-quote",
+      "quality_status": "crosschecked"
+    },
+    {
+      "fact_id": "fact:ah-price-h",
+      "metric_code": "quote.price_h",
+      "period_start": null,
+      "period_end": "2026-11-27",
+      "period_type": "point_in_time",
+      "value": 21.0,
+      "unit": "HKD/share",
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "available_at_basis": "fetched_at",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:ah-quote",
+      "source_attempt_id": "attempt:ah-quote",
+      "quality_status": "crosschecked"
+    },
+    {
+      "fact_id": "fact:ah-fx",
+      "metric_code": "fx.hkd_cny",
+      "period_start": null,
+      "period_end": "2026-11-27",
+      "period_type": "point_in_time",
+      "value": 0.91,
+      "unit": "CNY/HKD",
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "available_at_basis": "provider_published_at",
+      "backtest_eligible": true,
+      "source_snapshot_id": "snap:ah-fx",
+      "source_attempt_id": "attempt:ah-fx",
+      "quality_status": "verified"
+    }
+  ],
+  "derived_metrics": [
+    {
+      "metric_id": "metric:ah-premium",
+      "metric_code": "ah.nominal_premium_pct",
+      "value": 4.64,
+      "unit": "%",
+      "as_of": "2026-11-27",
+      "formula_id": "ah_nominal_premium.v1",
+      "input_refs": [
+        "fact:ah-price-a",
+        "fact:ah-price-h",
+        "fact:ah-fx"
+      ],
+      "parameters": {},
+      "formula_version": "1.0.0",
+      "output_hash": "sha256:metric-ah-premium"
+    }
+  ],
+  "source_snapshots": [
+    {
+      "snapshot_id": "snap:ah-quote",
+      "provider": "tencent",
+      "validation_passed": true,
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "content_sha256": "sha256:ah-quote"
+    },
+    {
+      "snapshot_id": "snap:ah-fx",
+      "provider": "macro-provider",
+      "validation_passed": true,
+      "observed_at": "2026-11-27",
+      "available_at": "2026-11-27",
+      "content_sha256": "sha256:ah-fx"
+    }
+  ],
+  "path_candidates": [
+    {
+      "path": "financial",
+      "score": 88,
+      "reasons": [
+        "同时存在 A 股和 H 股上市单元"
+      ],
+      "evidence_refs": [
+        "fact:ah-price-a",
+        "fact:ah-price-h"
+      ]
+    }
+  ],
+  "model_inputs": {
+    "nominal_premium_pct": "metric:ah-premium"
+  },
+  "data_quality": {
+    "status": "complete",
+    "missing": [],
+    "warnings": [],
+    "crosscheck_failures": [],
+    "omissions": []
+  },
+  "collection_result_sha256": "sha256:collection-ah",
+  "packet_sha256": "sha256:packet-ah",
+  "fixture_provenance": "synthetic"
+}

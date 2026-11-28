@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/collection_result_v1.json",
+  "title": "Collection result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "status",
+    "as_of",
+    "required_metric_codes",
+    "reusable_fact_ids",
+    "accepted_fact_ids",
+    "attempt_ids",
+    "snapshot_ids",
+    "used_fallbacks",
+    "crosschecks",
+    "warnings",
+    "omissions",
+    "blocking_errors",
+    "collection_config_sha256",
+    "metric_collection_policy_sha256",
+    "collection_result_sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "blocked"
+      ]
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date"
+    },
+    "required_metric_codes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "reusable_fact_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "accepted_fact_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "attempt_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "snapshot_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "used_fallbacks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric_code",
+          "primary",
+          "used",
+          "reason"
+        ],
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "primary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "used": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "crosschecks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric_code",
+          "status",
+          "sources",
+          "relative_diff_pct"
+        ],
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "not_required"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "relative_diff_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "omissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric_code",
+          "reason"
+        ],
+        "properties": {
+          "metric_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "blocking_errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/blockingError"
+      }
+    },
+    "collection_config_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "metric_collection_policy_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "collection_result_sha256": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "blockingError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "error_code",
+        "stage",
+        "retryable",
+        "instrument_id",
+        "market",
+        "metric_codes",
+        "attempt_ids",
+        "snapshot_ids",
+        "message"
+      ],
+      "properties": {
+        "error_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "instrument_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "market": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metric_codes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "attempt_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "snapshot_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "accepted"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "blocking_errors": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "blocking_errors": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ]
+}
