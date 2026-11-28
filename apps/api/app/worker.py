@@ -18,6 +18,7 @@ from app.services.job_lifecycle import (
 )
 from app.services.refresh import RefreshSummary, refresh_market_data
 from app.services.revaluation import (
+    ValuationBlocked,
     ValuationPaused,
     ValuationStopped,
     run_valuation_refresh,
@@ -60,6 +61,7 @@ def process_next_job() -> bool:
                     session,
                     get_settings(),
                     on_phase=update_phase,
+                    run_id=f"market-refresh:{job_id}",
                 )
                 details = _market_refresh_details(summary)
                 if summary.quotes_fetched == 0:
@@ -102,6 +104,30 @@ def process_next_job() -> bool:
                 stopped.finished_at = datetime.now(UTC).replace(tzinfo=None)
                 session.commit()
             print(f"job {job_id} stopped: {exc}", flush=True)
+        except ValuationBlocked as exc:
+            session.rollback()
+            blocked = session.get(JobRun, job_id)
+            if blocked is not None:
+                blocked.status = "blocked"
+                blocked.phase = "blocked"
+                blocked.error = str(exc)
+                blocked.error_code = exc.error_code
+                blocked.error_json = {
+                    "error_code": exc.error_code,
+                    "message": str(exc),
+                    **exc.details,
+                }
+                blocked.details = {
+                    **blocked.details,
+                    **exc.details,
+                    "failed_phase": current_phase,
+                    "error_code": exc.error_code,
+                }
+                append_job_event(blocked, "blocked", f"任务受阻：{exc}")
+                blocked.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                accumulate_execution_seconds(blocked, blocked.finished_at)
+                session.commit()
+            print(f"job {job_id} blocked: {exc}", flush=True)
         except Exception as exc:
             session.rollback()
             failed = session.get(JobRun, job_id)
@@ -109,6 +135,11 @@ def process_next_job() -> bool:
                 failed.status = "failed"
                 failed.phase = current_phase
                 failed.error = str(exc)
+                failed.error_code = "internal_error"
+                failed.error_json = {
+                    "error_code": "internal_error",
+                    "message": str(exc),
+                }
                 errors = details.get("errors")
                 detail_errors = list(errors) if isinstance(errors, list) else []
                 if str(exc) not in detail_errors:
@@ -140,6 +171,9 @@ def _market_refresh_details(summary: RefreshSummary) -> dict[str, Any]:
             summary.latest_quote_at.isoformat() if summary.latest_quote_at else None
         ),
         "errors": summary.quote_errors,
+        "quote_warnings": summary.quote_warnings,
+        "macro_warnings": summary.macro_warnings,
+        "attempt_ids": summary.attempt_ids,
     }
 
 

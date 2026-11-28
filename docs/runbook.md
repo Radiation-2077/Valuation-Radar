@@ -58,6 +58,14 @@ curl -X POST http://127.0.0.1:8000/api/v1/jobs \
 
 刷新任务依赖 worker。只启动 `pnpm dev:web` 时任务会一直排队。
 
+每次行情请求会写入 `source_fetch_attempts`，响应内容保存到：
+
+```text
+storage/source_snapshots/
+```
+
+腾讯不可用时，worker 只会为缺失标的尝试新浪价格备用源。备用源不补齐未取得的 PE/PB。任务详情中的 `attempt_ids` 可用于定位每次重试和换源。
+
 ## Codex 重新估值
 
 在估值详情点击“请求 Codex 重新估值”。任务完成后候选版本出现在“更新中心 → 待复核 Codex 估值”。
@@ -114,6 +122,9 @@ pnpm test:e2e
 |---|---|
 | 任务一直排队 | worker 是否运行，查看 `jobs` 状态 |
 | 页面显示旧排名 | 检查任务失败原因与腾讯行情源连通性 |
+| 估值任务显示“更新受阻” | 检查 `error_code`、`attempt_ids` 和行情源；旧行情不会用于本次估值 |
+| 响应错误 `response_too_large` | 检查 `SNAPSHOT_MAX_*_BYTES`，不要关闭上限后直接解析异常响应 |
+| 宏观数据未更新 | 检查 `common/` 文件的 `updated_at` 和 `ttl_hours`；过期文件只用于诊断 |
 | Codex 退出码非零 | 查看 `codex.stderr.log`、`ai_runs` 和 `codex login status` |
 | Codex 提示找不到 Skill | 按 [Codex Skill 安装](CODEX_SKILLS.md) 检查全局链接 |
 | API 不可达 | 检查 `127.0.0.1:8000/health` 和 `pnpm dev:api` 日志 |

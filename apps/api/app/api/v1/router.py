@@ -571,6 +571,8 @@ def _job_out(job: JobRun, session: Session | None = None) -> JobOut:
         started_at=job.started_at,
         finished_at=job.finished_at,
         error=job.error,
+        error_code=job.error_code,
+        error_json=job.error_json,
         details=details,
         created_at=job.created_at,
     )

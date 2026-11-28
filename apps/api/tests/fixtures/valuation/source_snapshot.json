@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "snapshot_id": "snap:quote-a",
+  "instrument_id": 101,
+  "provider": "tencent",
+  "adapter_id": "tencent.quote",
+  "adapter_version": "1.0.0",
+  "retrieved_at": "2026-11-28T09:30:01+08:00",
+  "observed_at": "2026-11-27",
+  "available_at": "2026-11-27",
+  "available_at_basis": "fetched_at",
+  "content_type": "text/plain",
+  "content_encoding": "gbk",
+  "content_bytes": 523,
+  "content_complete": true,
+  "content_sha256": "sha256:quote-a",
+  "storage_path": "ab/cd/abcdef.json",
+  "validation_passed": true,
+  "validation_errors": [],
+  "parser_version": "tencent.quote.1.0.0"
+}

@@ -265,6 +265,7 @@ function jobLabel(status: string): string {
     running: "执行中",
     succeeded: "已完成",
     partial: "部分完成",
+    blocked: "更新受阻",
     failed: "失败",
     cancelled: "已取消",
     interrupted: "已中断",
@@ -277,6 +278,7 @@ function jobLabel(status: string): string {
 function statusType(status: string): "default" | "success" | "warning" | "error" | "info" {
   if (status === "succeeded") return "success";
   if (status === "partial") return "warning";
+  if (status === "blocked") return "warning";
   if (status === "failed") return "error";
   if (["interrupted", "paused", "cancelling"].includes(status)) return "warning";
   if (["running", "queued"].includes(status)) return "info";
@@ -310,6 +312,7 @@ function phaseLabel(value: string): string {
     review_approved: "已同意",
     review_rejected: "已拒绝",
     completed: "完成",
+    blocked: "受阻",
     failed: "失败",
     cancelled: "取消",
     interrupted: "中断",
@@ -334,6 +337,7 @@ function legacyExecutionSeconds(job: Job): number | null {
   const terminalPhases = new Set([
     "awaiting_review",
     "cancelled",
+    "blocked",
     "completed",
     "failed",
     "interrupted",
@@ -505,7 +509,11 @@ const jobColumns = computed<DataTableColumns<Job>>(() => {
           { default: () => "暂停" },
         );
       }
-      if (!["failed", "cancelled", "interrupted", "paused"].includes(job.status)) {
+      if (
+        !["failed", "blocked", "cancelled", "interrupted", "paused"].includes(
+          job.status,
+        )
+      ) {
         return h("span", { class: "job-action-empty" }, "—");
       }
       return h(
@@ -574,6 +582,18 @@ const workflowNotice = computed<WorkflowNotice | null>(() => {
       message: detail || "任务执行失败，请查看任务日志。",
     };
   }
+  if (job.status === "blocked") {
+    return {
+      type: "warning",
+      title: "本次更新受阻",
+      message:
+        (typeof job.error_json?.message === "string"
+          ? job.error_json.message
+          : "") ||
+        detail ||
+        "必需数据未满足获取、时效或校验条件，上一版本保持可读。",
+    };
+  }
   if (job.status === "interrupted") {
     const phase = job.details.failed_phase;
     const phaseText = typeof phase === "string" ? phaseLabel(phase) : "执行";
@@ -631,7 +651,9 @@ const workflowSteps = computed<WorkflowStep[]>(() => {
       ? valuationStepDescriptions(job)
       : marketStepDescriptions(job);
   const currentIndex = workflowIndex(job);
-  const failed = ["failed", "cancelled", "interrupted"].includes(job.status);
+  const failed = ["failed", "blocked", "cancelled", "interrupted"].includes(
+    job.status,
+  );
   const paused = job.status === "paused";
   const completed = ["succeeded", "partial"].includes(job.status);
 

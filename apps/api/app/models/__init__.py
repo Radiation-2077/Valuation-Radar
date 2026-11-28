@@ -1,4 +1,5 @@
 from app.models.entities import (
+    AdapterHealth,
     AiRun,
     Instrument,
     JobRun,
@@ -8,11 +9,14 @@ from app.models.entities import (
     RankingEntry,
     RankingRun,
     ScheduleSetting,
+    SourceFetchAttempt,
+    SourceSnapshot,
     ValuationMarket,
     ValuationReport,
 )
 
 __all__ = [
+    "AdapterHealth",
     "AiRun",
     "Instrument",
     "JobRun",
@@ -22,6 +26,8 @@ __all__ = [
     "RankingEntry",
     "RankingRun",
     "ScheduleSetting",
+    "SourceFetchAttempt",
+    "SourceSnapshot",
     "ValuationMarket",
     "ValuationReport",
 ]

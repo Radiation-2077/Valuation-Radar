@@ -182,6 +182,46 @@ test("explains an interruption with its actual phase", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("shows blocked updates as recoverable data failures", async ({ page }) => {
+  await page.route("**/api/v1/jobs?limit=20", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 904,
+            job_type: "valuation_refresh",
+            trigger: "manual",
+            scope: "instrument:4",
+            status: "blocked",
+            phase: "blocked",
+            scheduled_for: null,
+            started_at: "2026-10-25T01:00:00",
+            finished_at: "2026-10-25T01:02:05",
+            error: "本次必需行情未取得",
+            error_code: "incomplete_batch",
+            error_json: {
+              error_code: "incomplete_batch",
+              message: "本次必需行情未取得",
+              attempt_ids: [11, 12],
+            },
+            details: {
+              instrument: "香港证券ETF",
+              failed_phase: "valuing",
+              attempt_ids: [11, 12],
+            },
+            created_at: "2026-10-25T01:00:00",
+          },
+        ],
+      },
+    }),
+  );
+
+  await page.goto("/updates");
+  await expect(page.getByText("本次更新受阻", { exact: true })).toBeVisible();
+  await expect(page.getByText("本次必需行情未取得")).toBeVisible();
+  await expect(page.getByRole("button", { name: "恢复任务 #904" })).toBeVisible();
+});
+
 test("allows a rejected candidate to request a new Codex valuation", async ({ page }) => {
   let requestedInstrument = 0;
   let deletedReview = 0;

@@ -8,6 +8,7 @@ from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
 from app.models import (  # noqa: F401
+    AdapterHealth,
     AiRun,
     Instrument,
     JobRun,
@@ -17,6 +18,8 @@ from app.models import (  # noqa: F401
     RankingEntry,
     RankingRun,
     ScheduleSetting,
+    SourceFetchAttempt,
+    SourceSnapshot,
     ValuationMarket,
     ValuationReport,
 )

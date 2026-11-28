@@ -24,7 +24,7 @@ from app.models import (
 from app.providers.tencent import ListingRef, QuoteBatch, QuoteData
 from app.services.importer import import_legacy_cards
 from app.services.queries import get_ranking, get_valuation_detail
-from app.services.revaluation import ValuationPaused, run_valuation_refresh
+from app.services.revaluation import ValuationBlocked, ValuationPaused, run_valuation_refresh
 from app.services.reviews import (
     approve_review,
     list_rejected_reports,
@@ -498,7 +498,58 @@ def test_valuation_stops_before_codex_when_quote_refresh_fails(tmp_path: Path) -
         session.add(job)
         session.commit()
 
-        with pytest.raises(RuntimeError, match="自动行情刷新失败"):
+        with pytest.raises(ValuationBlocked, match="自动行情刷新失败"):
+            run_valuation_refresh(
+                session,
+                job,
+                settings,
+                executor=FakeCodexExecutor(settings),
+                quote_provider=FailingRevaluationQuoteProvider(),
+            )
+        assert session.query(AiRun).filter_by(job_id=job.id).count() == 0
+
+
+def test_valuation_does_not_reuse_historical_quote_after_refresh_failure(
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'stale-quote-failure.db'}")
+    Base.metadata.create_all(engine)
+    settings = Settings(
+        storage_root=tmp_path / "storage",
+        timezone="Asia/Shanghai",
+    )
+    with Session(engine, autoflush=False) as session:
+        instrument = seed_published_contract(session, tmp_path, settings)
+        listing = instrument.listings[0]
+        session.add(
+            QuoteObservation(
+                listing_id=listing.id,
+                observed_at=datetime(2026, 10, 25, 8, 0, tzinfo=UTC).replace(
+                    tzinfo=None
+                ),
+                quote_date=date(2026, 10, 25),
+                price=9.0,
+                previous_close=9.0,
+                change_pct=0.0,
+                pe=8.0,
+                pb=1.0,
+                source="tencent",
+                source_name="历史行情",
+                raw={},
+            )
+        )
+        job = JobRun(
+            job_type="valuation_refresh",
+            trigger="manual",
+            scope=f"instrument:{instrument.id}",
+            status="running",
+            phase="valuing",
+            idempotency_key="stale-quote-failure",
+        )
+        session.add(job)
+        session.commit()
+
+        with pytest.raises(ValuationBlocked, match="缺少 .* 个必需市场"):
             run_valuation_refresh(
                 session,
                 job,

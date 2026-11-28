@@ -15,6 +15,7 @@ from app.db.base import Base
 from app.models import Instrument, JobRun, Listing, QuoteObservation
 from app.providers.tencent import ListingRef, QuoteBatch, QuoteData
 from app.services.refresh import RefreshSummary, refresh_market_data
+from app.services.revaluation import ValuationBlocked
 
 OBSERVED_AT = datetime(2026, 10, 21, 8, 0, tzinfo=UTC).replace(tzinfo=None)
 
@@ -107,8 +108,9 @@ def test_worker_treats_unchanged_quotes_as_success(
         session: Session,
         settings: Settings,
         on_phase: Callable[[str], None] | None = None,
+        run_id: str | None = None,
     ) -> RefreshSummary:
-        del session, settings
+        del session, settings, run_id
         if on_phase:
             on_phase("finalizing")
         return RefreshSummary(
@@ -147,6 +149,9 @@ def test_worker_treats_unchanged_quotes_as_success(
             "ranking_reused": True,
             "latest_quote_at": "2026-10-21T08:00:00",
             "errors": [],
+            "quote_warnings": [],
+            "macro_warnings": [],
+            "attempt_ids": [],
         }
         assert [event["phase"] for event in events] == [
             "fetching",
@@ -172,8 +177,9 @@ def test_worker_fails_only_when_no_valid_quote_is_fetched(
         session: Session,
         settings: Settings,
         on_phase: Callable[[str], None] | None = None,
+        run_id: str | None = None,
     ) -> RefreshSummary:
-        del session, settings
+        del session, settings, run_id
         if on_phase:
             on_phase("finalizing")
         return RefreshSummary(
@@ -221,8 +227,9 @@ def test_worker_marks_partial_when_some_quotes_are_valid(
         session: Session,
         settings: Settings,
         on_phase: Callable[[str], None] | None = None,
+        run_id: str | None = None,
     ) -> RefreshSummary:
-        del session, settings, on_phase
+        del session, settings, on_phase, run_id
         return RefreshSummary(
             listings=29,
             quotes_fetched=20,
@@ -246,6 +253,51 @@ def test_worker_marks_partial_when_some_quotes_are_valid(
         assert job.status == "partial"
         assert job.details["quotes_saved"] == 5
         assert job.details["errors"] == [provider_error]
+
+
+def test_worker_marks_valuation_data_failure_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'worker-blocked.db'}")
+    Base.metadata.create_all(engine)
+    session_factory = worker_session_factory(engine)
+    with session_factory() as session:
+        session.add(
+            JobRun(
+                job_type="valuation_refresh",
+                trigger="manual",
+                scope="instrument:1",
+                status="queued",
+                phase="queued",
+                idempotency_key="worker-blocked",
+            )
+        )
+        session.commit()
+
+    def fail_with_block(_: object, __: object, ___: object) -> None:
+        raise ValuationBlocked(
+            "本次行情未取得",
+            error_code="incomplete_batch",
+            details={"attempt_ids": [11, 12]},
+        )
+
+    monkeypatch.setattr(worker, "SessionLocal", session_factory)
+    monkeypatch.setattr(worker, "run_valuation_refresh", fail_with_block)
+    monkeypatch.setattr(worker, "get_settings", lambda: Settings())
+
+    assert worker.process_next_job() is True
+
+    with session_factory() as session:
+        job = session.query(JobRun).one()
+        assert job.status == "blocked"
+        assert job.phase == "blocked"
+        assert job.error == "本次行情未取得"
+        assert job.error_code == "incomplete_batch"
+        assert job.error_json["error_code"] == "incomplete_batch"
+        assert job.details["error_code"] == "incomplete_batch"
+        assert job.details["attempt_ids"] == [11, 12]
+        assert job.details["debug_events"][-1]["phase"] == "blocked"
 
 
 def worker_session_factory(engine: Engine) -> sessionmaker[Session]:

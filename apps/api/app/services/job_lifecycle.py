@@ -10,7 +10,7 @@ from app.models import AiRun, Instrument, JobRun
 from app.services.job_events import append_job_event
 
 RESUMABLE_VALUATION_STATUSES = frozenset(
-    {"failed", "cancelled", "interrupted", "paused"}
+    {"failed", "blocked", "cancelled", "interrupted", "paused"}
 )
 TERMINAL_EXECUTION_PHASES = frozenset(
     {
@@ -177,6 +177,8 @@ def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
     details = dict(job.details or {})
     for key in (
         "errors",
+        "error_code",
+        "error_json",
         "failed_phase",
         "interrupted_at",
         "paused_from_phase",
@@ -192,6 +194,8 @@ def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
     job.started_at = None
     job.finished_at = None
     job.error = ""
+    job.error_code = None
+    job.error_json = None
     job.details = details
     append_job_event(job, "queued", "任务已恢复，等待 worker 重新执行")
     session.commit()

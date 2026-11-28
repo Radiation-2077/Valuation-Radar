@@ -331,7 +331,7 @@ copy_only
 
 #### 2.7.3 请求记录、快照和事实的三层关系
 
-每次外部请求都创建一个 `source_fetch_attempt`，包括成功请求、重试、换源、超时、非 2xx、空响应和解析失败。attempt 记录：
+每次外部请求都创建一个 `source_fetch_attempt`，包括成功请求、重试、换源、超时、非 2xx、空响应和解析失败。批量跨标的请求的 `instrument_id`/`market` 可以为空，单标的事实阻塞结果仍必须带明确标的。attempt 记录：
 
 ```text
 attempt_id
@@ -665,6 +665,7 @@ apps/api/app/
     store.py                  # 预留：对话与消息独立持久化
     executor.py               # 预留：调用 valuation-explain skill
   schemas/
+    source_snapshot_v1.json
     source_fetch_attempt_v1.json
     collection_result_v1.json
     metric_collection_policy_v1.json
@@ -2388,21 +2389,22 @@ Prompt 必须明确：
 
 任务：
 
-1. 新增 `schemas/valuation/source_fetch_attempt_v1.json`。
-2. 新增 `schemas/valuation/collection_result_v1.json`。
-3. 新增 `schemas/valuation/metric_collection_policy_v1.json`。
-4. 新增 `schemas/valuation/run_manifest_v1.json`。
-5. 新增 `schemas/valuation/validation_report_v1.json`。
-6. 新增 `schemas/valuation/llm_task_blocked_v1.json`。
-7. 新增 `valuation_packet_v1`、`valuation_packet_summary_v1` 和 `change_set_v1`。
-8. 新增 `context_manifest_v1`、`llm_judgment_v1` 和 `llm_judgment_patch_v1`。
-9. 新增 `model_result_v1`、`calculation_trace_v1` 和 `publication_bundle_v1`。
-10. 冻结第 2.7 节的 `freshness_policy`、`crosscheck_policy`、`fallback_policy` 和错误码枚举。
-11. 写 ADR 风格的 `docs/decisions/valuation-lineage.md`，说明数据边界、失败边界、三个接口边界和状态转换。
-12. 在 ADR 中明确首次分析、无可复用事实、主源成功、重试成功、备用源成功、部分失败、冲突、解析失败、阻塞和恢复的决策树。
-13. 建立 `apps/api/tests/fixtures/valuation/`。
-14. 黄金 fixture 至少覆盖金融型、周期型、ETF 和 A+H。优先使用仓库中已批准的真实卡片；缺失的路径使用带 `fixture_provenance=synthetic` 的合成 fixture 和手算 oracle，不能把合成样本冒充历史卡。
-15. 为 `change_set` 冻结 `requires_judgment_llm` 与 `requires_narrative_refresh` 两阶段语义。
+1. 新增 `schemas/valuation/source_snapshot_v1.json`。
+2. 新增 `schemas/valuation/source_fetch_attempt_v1.json`。
+3. 新增 `schemas/valuation/collection_result_v1.json`。
+4. 新增 `schemas/valuation/metric_collection_policy_v1.json`。
+5. 新增 `schemas/valuation/run_manifest_v1.json`。
+6. 新增 `schemas/valuation/validation_report_v1.json`。
+7. 新增 `schemas/valuation/llm_task_blocked_v1.json`。
+8. 新增 `valuation_packet_v1`、`valuation_packet_summary_v1` 和 `change_set_v1`。
+9. 新增 `context_manifest_v1`、`llm_judgment_v1` 和 `llm_judgment_patch_v1`。
+10. 新增 `model_result_v1`、`calculation_trace_v1` 和 `publication_bundle_v1`。
+11. 冻结第 2.7 节的 `freshness_policy`、`crosscheck_policy`、`fallback_policy` 和错误码枚举。
+12. 写 ADR 风格的 `docs/decisions/valuation-lineage.md`，说明数据边界、失败边界、三个接口边界和状态转换。
+13. 在 ADR 中明确首次分析、无可复用事实、主源成功、重试成功、备用源成功、部分失败、冲突、解析失败、阻塞和恢复的决策树。
+14. 建立 `apps/api/tests/fixtures/valuation/`。
+15. 黄金 fixture 至少覆盖金融型、周期型、ETF 和 A+H。优先使用仓库中已批准的真实卡片；缺失的路径使用带 `fixture_provenance=synthetic` 的合成 fixture 和手算 oracle，不能把合成样本冒充历史卡。
+16. 为 `change_set` 冻结 `requires_judgment_llm` 与 `requires_narrative_refresh` 两阶段语义。
 
 验收：
 

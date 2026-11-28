@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/source_snapshot_v1.json",
+  "title": "Source snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "snapshot_id",
+    "instrument_id",
+    "provider",
+    "adapter_id",
+    "adapter_version",
+    "retrieved_at",
+    "observed_at",
+    "available_at",
+    "available_at_basis",
+    "content_type",
+    "content_encoding",
+    "content_bytes",
+    "content_complete",
+    "content_sha256",
+    "storage_path",
+    "validation_passed",
+    "validation_errors",
+    "parser_version"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "snapshot_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instrument_id": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "adapter_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "adapter_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "retrieved_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "observed_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date"
+    },
+    "available_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date"
+    },
+    "available_at_basis": {
+      "type": "string",
+      "enum": [
+        "provider_published_at",
+        "notice_date",
+        "fetched_at",
+        "inferred"
+      ]
+    },
+    "content_type": {
+      "type": "string"
+    },
+    "content_encoding": {
+      "type": "string"
+    },
+    "content_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "content_complete": {
+      "type": "boolean"
+    },
+    "content_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "storage_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+    },
+    "validation_passed": {
+      "type": "boolean"
+    },
+    "validation_errors": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "parser_version": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "validation_passed": {
+            "const": true
+          }
+        },
+        "required": [
+          "validation_passed"
+        ]
+      },
+      "then": {
+        "properties": {
+          "content_complete": {
+            "const": true
+          },
+          "validation_errors": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

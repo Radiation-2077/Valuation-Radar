@@ -264,6 +264,8 @@ class JobOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     error: str
+    error_code: str | None = None
+    error_json: dict[str, Any] | None = None
     details: dict[str, Any]
     created_at: datetime
 

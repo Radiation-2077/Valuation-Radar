@@ -3,8 +3,10 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.data.policies import RetryPolicy, SnapshotLimits
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -29,6 +31,15 @@ class Settings(BaseSettings):
     codex_model: str | None = None
     codex_debug: bool = False
     codex_trace: bool = False
+    snapshot_max_response_bytes: int = Field(default=65_536, gt=0)
+    snapshot_max_decompressed_bytes: int = Field(default=65_536, gt=0)
+    snapshot_max_total_run_bytes: int = Field(default=2_097_152, gt=0)
+    snapshot_snippet_bytes: int = Field(default=8_192, ge=0)
+    snapshot_retention_days: int = Field(default=365, gt=0)
+    quote_retry_max_attempts: int = Field(default=2, ge=1, le=5)
+    quote_retry_backoff_seconds: list[float] = Field(
+        default_factory=lambda: [0.5, 1.5]
+    )
     frontend_dist: Path = PROJECT_ROOT / "apps" / "web" / "dist"
     storage_root: Path = PROJECT_ROOT / "storage"
 
@@ -48,6 +59,23 @@ class Settings(BaseSettings):
     def common_dir(self) -> Path:
         return self.legacy_common_dir or self.storage_root / "common"
 
+    @property
+    def snapshot_limits(self) -> SnapshotLimits:
+        return SnapshotLimits(
+            max_response_bytes=self.snapshot_max_response_bytes,
+            max_decompressed_bytes=self.snapshot_max_decompressed_bytes,
+            max_total_run_snapshot_bytes=self.snapshot_max_total_run_bytes,
+            snapshot_snippet_bytes=self.snapshot_snippet_bytes,
+            snapshot_retention_days=self.snapshot_retention_days,
+        )
+
+    @property
+    def quote_retry_policy(self) -> RetryPolicy:
+        return RetryPolicy(
+            max_attempts=self.quote_retry_max_attempts,
+            backoff_seconds=tuple(self.quote_retry_backoff_seconds),
+        )
+
     def ensure_storage(self) -> None:
         for path in (
             self.storage_root,
@@ -55,6 +83,7 @@ class Settings(BaseSettings):
             self.storage_root / "backups",
             self.storage_root / "common",
             self.storage_root / "logs",
+            self.storage_root / "source_snapshots",
         ):
             path.mkdir(parents=True, exist_ok=True)
 

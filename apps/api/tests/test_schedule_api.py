@@ -119,6 +119,61 @@ def test_resume_interrupted_valuation_job(tmp_path: Path) -> None:
         app.dependency_overrides.clear()
 
 
+def test_resume_blocked_valuation_job(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'resume-blocked-job.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as setup:
+        instrument = Instrument(name="阻断恢复标的")
+        setup.add(instrument)
+        setup.flush()
+        job = JobRun(
+            job_type="valuation_refresh",
+            trigger="manual",
+            scope=f"instrument:{instrument.id}",
+            status="blocked",
+            phase="blocked",
+            idempotency_key="resume-blocked-job",
+            error="本次行情未取得",
+            error_code="incomplete_batch",
+            error_json={
+                "error_code": "incomplete_batch",
+                "message": "本次行情未取得",
+                "attempt_ids": [1, 2],
+            },
+            details={
+                "instrument": instrument.name,
+                "error_code": "incomplete_batch",
+                "attempt_ids": [1, 2],
+            },
+        )
+        setup.add(job)
+        setup.commit()
+        job_id = job.id
+
+    def override_db() -> Generator[Session, None, None]:
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        client = TestClient(app)
+        blocked = client.get(f"/api/v1/jobs/{job_id}")
+        assert blocked.status_code == 200
+        assert blocked.json()["error_code"] == "incomplete_batch"
+        assert blocked.json()["error_json"]["attempt_ids"] == [1, 2]
+
+        resumed = client.post(f"/api/v1/jobs/{job_id}/resume")
+        assert resumed.status_code == 202
+        payload = resumed.json()
+        assert payload["status"] == "queued"
+        assert payload["phase"] == "queued"
+        assert payload["error"] == ""
+        assert payload["details"]["resume_count"] == 1
+        assert "error_code" not in payload["details"]
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_pause_and_resume_running_valuation_job(tmp_path: Path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'pause-job.db'}")
     Base.metadata.create_all(engine)

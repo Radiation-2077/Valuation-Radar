@@ -122,6 +122,7 @@ LLM 输出 patch，脚本只更新受影响章节。
 第一批需要冻结的契约：
 
 - `source_fetch_attempt_v1`
+- `source_snapshot_v1`
 - `collection_result_v1`
 - `metric_collection_policy_v1`
 - `run_manifest_v1`

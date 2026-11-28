@@ -87,6 +87,7 @@ async function refreshDebug() {
 
 function eventType(status: string): "default" | "success" | "error" | "info" | "warning" {
   if (status === "failed" || status === "rejected" || status === "error") return "error";
+  if (status === "blocked") return "warning";
   if (status === "cancelled") return "warning";
   if (status === "succeeded" || status === "completed") return "success";
   if (status === "running" || status === "running_step") return "info";

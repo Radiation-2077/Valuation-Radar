@@ -30,6 +30,7 @@
   storage/app.db
 
 不可变产物
+  storage/source_snapshots/（按内容 SHA-256 寻址的原始响应）
   storage/staging/
 ```
 
@@ -44,6 +45,9 @@
 | `valuation_markets` | 分市场合理区间、收益、回撤与仓位 |
 | `quote_observations` | 行情快照 |
 | `macro_observations` | 利率、汇率和 AH 溢价等事实 |
+| `source_fetch_attempts` | 每次外部请求、重试、换源和失败审计 |
+| `source_snapshots` | 原始响应内容、哈希、时效和验证状态 |
+| `adapter_health` | provider adapter 的连续失败与冷却状态 |
 | `ranking_runs` / `ranking_entries` | 每轮排名及四维评分快照 |
 | `schedule_settings` | 自动更新计划 |
 | `job_runs` | 任务状态、幂等键和结构化结果 |
@@ -57,19 +61,26 @@
 4. 按现有 `investment-ranking` 口径计算三套排名。
 5. 固化 `ranking_run`，不修改历史估值报告。
 
+行情刷新发生部分失败时，可以保留已成功入库的报价，但默认不发布混合新旧价格的新排名。必需行情或宏观数据不满足时效时，保留上一版完整排名并显示更新受阻。
+
 ## Codex 估值
 
 1. API 创建 `valuation_refresh` 任务。
 2. worker 建立 `storage/staging/job-{id}/`。
-3. 复制 `common/`，写入上一版数据卡、最新行情证据和 prompt。
-4. `codex exec` 在隔离目录运行，提示其调用 `value-investing` skill；Codex 运行环境必须能看到该项目级或全局 Skill，见 [Codex Skill 安装](CODEX_SKILLS.md)。
-5. Python 校验进程退出码、数据卡 schema、日期与标的名。
-6. 候选报告以 `needs_review` 状态写入数据库。
-7. 人工批准后才变为 `published`，随后重算排名。
+3. 刷新行情并记录每个请求 attempt 和原始 snapshot；腾讯不可用时只允许对缺失标的调用已批准的新浪价格备用源。
+4. 复制 `common/` 中的新鲜宏观缓存，写入上一版数据卡、最新行情证据和 prompt；过期缓存只用于诊断。
+5. `codex exec` 在隔离目录运行，提示其调用 `value-investing` skill；Codex 运行环境必须能看到该项目级或全局 Skill，见 [Codex Skill 安装](CODEX_SKILLS.md)。
+6. Python 校验进程退出码、数据卡 schema、日期与标的名。
+7. 候选报告以 `needs_review` 状态写入数据库。
+8. 人工批准后才变为 `published`，随后重算排名。
 
 ## 失败策略
 
-- 行情源部分失败：任务标记 `partial`，已取得的行情仍可入库。
+- 行情源部分失败：批处理任务标记 `partial`，已取得的行情仍可入库；单标的估值缺少任一必需市场时标记 `blocked`。
 - 整轮没有有效行情：任务失败，旧排名保持可读。
+- 存在历史行情但本次刷新失败：不得复用旧行情执行估值，任务标记 `blocked`。
+- 主源失败：只对缺失标的调用已批准备用源；备用价格不自动补齐 PE/PB 等未取得字段。
+- 原始响应超过体积限制：记录 `response_too_large`，不解析为 fact。
+- 宏观缓存过期：不从缓存导入当前值，保留缓存用于诊断。
 - Codex 超时、退出异常或产物非法：候选被拒绝，不进入排名。
 - 同步/调度重复触发：数据库幂等键阻止重复任务。

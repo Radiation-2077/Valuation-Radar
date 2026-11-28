@@ -30,6 +30,7 @@ runtime source of truth
   storage/app.db
 
 immutable artifacts
+  storage/source_snapshots/ (content-addressed raw responses)
   storage/staging/
 ```
 
@@ -44,6 +45,9 @@ The database is the source of truth for web queries. Valuation cards are an impo
 | `valuation_markets` | Per-market fair-value ranges, returns, drawdowns, and position sizing |
 | `quote_observations` | Market quote snapshots |
 | `macro_observations` | Facts such as interest rates, exchange rates, and A/H premiums |
+| `source_fetch_attempts` | Every request, retry, fallback, and failure |
+| `source_snapshots` | Raw response content, hashes, timing, and validation status |
+| `adapter_health` | Consecutive failures and cooldown state per provider adapter |
 | `ranking_runs` / `ranking_entries` | Ranking runs and four-dimensional score snapshots |
 | `schedule_settings` | Automatic update schedules |
 | `job_runs` | Job states, idempotency keys, and structured results |
@@ -57,19 +61,26 @@ The database is the source of truth for web queries. Valuation cards are an impo
 4. Calculate all three rankings using the existing `investment-ranking` methodology.
 5. Persist a `ranking_run` without modifying historical valuation reports.
 
+When a market refresh is partial, retrieved quotes may still be stored, but a new ranking is not published by default from a mix of fresh and stale inputs. If required quotes or macro data are not fresh, the previous complete ranking remains active with an update-blocked indicator.
+
 ## Codex valuation
 
 1. The API creates a `valuation_refresh` job.
 2. The worker creates `storage/staging/job-{id}/`.
-3. It copies `common/`, writes the previous valuation card, latest quote evidence, and the prompt.
-4. `codex exec` runs in the isolated directory and is instructed to invoke the `value-investing` Skill. The Codex runtime must be able to see the project-level or global Skill; see [Codex Skill setup](CODEX_SKILLS.md).
-5. Python validates the exit code, valuation-card schema, dates, and instrument name.
-6. The candidate report is stored with `needs_review` status.
-7. Only a manual approval changes it to `published` and triggers ranking recalculation.
+3. The worker refreshes quotes and records every fetch attempt and raw snapshot. If Tencent is unavailable, only missing listings may use the approved Sina price fallback.
+4. It copies fresh macro entries from `common/`, writes the previous valuation card, latest quote evidence, and the prompt. Expired cache entries are diagnostic only.
+5. `codex exec` runs in the isolated directory and is instructed to invoke the `value-investing` Skill. The Codex runtime must be able to see the project-level or global Skill; see [Codex Skill setup](CODEX_SKILLS.md).
+6. Python validates the exit code, valuation-card schema, dates, and instrument name.
+7. The candidate report is stored with `needs_review` status.
+8. Only a manual approval changes it to `published` and triggers ranking recalculation.
 
 ## Failure policy
 
-- A partial quote-source failure marks the job `partial`; quotes that were retrieved can still be stored.
+- A partial batch refresh marks the job `partial`; retrieved quotes can still be stored. A single-instrument valuation missing any required market is marked `blocked`.
 - If no valid quotes are retrieved for the whole run, the job fails and the previous rankings remain readable.
+- A prior historical quote is never reused when the current refresh fails; the valuation job is marked `blocked`.
+- Fallback adapters are called only for missing listings. A fallback price does not invent unavailable PE/PB fields.
+- Responses over the configured size limit fail with `response_too_large` and are not parsed into facts.
+- Expired macro cache entries are not imported as current values.
 - A Codex timeout, abnormal exit, or invalid artifact rejects the candidate and keeps it out of rankings.
 - Database idempotency keys prevent duplicate jobs from synchronized or repeated scheduler triggers.

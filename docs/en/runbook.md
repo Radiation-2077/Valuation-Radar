@@ -58,6 +58,14 @@ curl -X POST http://127.0.0.1:8000/api/v1/jobs \
 
 Refresh jobs require the worker. When only `pnpm dev:web` is running, jobs remain queued.
 
+Every quote request is recorded in `source_fetch_attempts`, and raw responses are stored under:
+
+```text
+storage/source_snapshots/
+```
+
+If Tencent is unavailable, the worker tries the approved Sina price fallback only for missing listings. The fallback does not invent PE/PB fields. Use `attempt_ids` in the job details to trace retries and fallback decisions.
+
 ## Re-value with Codex
 
 Select **Request Codex re-valuation** in the valuation details. When the job completes, the candidate version appears under **Update Center → Codex valuations awaiting review**.
@@ -114,6 +122,9 @@ pnpm test:e2e
 |---|---|
 | Jobs remain queued | Confirm the worker is running and inspect the `jobs` status |
 | The page shows stale rankings | Check the job failure reason and connectivity to the Tencent quote source |
+| A valuation shows `blocked` | Inspect `error_code` and `attempt_ids`; historical quotes are never reused for the failed valuation |
+| The response error is `response_too_large` | Review the `SNAPSHOT_MAX_*_BYTES` settings instead of disabling limits and parsing malformed responses |
+| Macro data did not update | Check `updated_at` and `ttl_hours` in `common/`; expired files are diagnostic only |
 | Codex exits with a non-zero code | Inspect `codex.stderr.log`, `ai_runs`, and `codex login status` |
 | Codex reports that a Skill cannot be found | Check global links using [Codex Skill setup](CODEX_SKILLS.md) |
 | The API is unreachable | Check `127.0.0.1:8000/health` and the `pnpm dev:api` logs |

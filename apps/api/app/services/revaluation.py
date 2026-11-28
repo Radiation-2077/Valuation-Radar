@@ -35,6 +35,13 @@ class ValuationStopped(RuntimeError):
     pass
 
 
+class ValuationBlocked(RuntimeError):
+    def __init__(self, message: str, *, error_code: str, details: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.error_code = error_code
+        self.details = dict(details or {})
+
+
 class RevaluationExecutor(Protocol):
     def run(
         self,
@@ -65,19 +72,28 @@ def run_valuation_refresh(
         session,
         instrument.id,
         provider=quote_provider,
+        run_id=f"valuation-job:{job.id}",
+        settings=settings,
     )
+    if quote_refresh.attempt_ids or quote_refresh.quote_warnings:
+        job.details = {
+            **(job.details or {}),
+            "quote_attempt_ids": list(quote_refresh.attempt_ids),
+            "quote_warnings": list(quote_refresh.quote_warnings),
+        }
     session.commit()
-    has_existing_quote = bool(
-        session.scalar(
-            select(QuoteObservation.id)
-            .join(Listing, Listing.id == QuoteObservation.listing_id)
-            .where(Listing.instrument_id == instrument.id)
-            .limit(1)
-        )
-    )
-    if quote_refresh.listings and not quote_refresh.quotes_fetched and not has_existing_quote:
+    if quote_refresh.listings and quote_refresh.quotes_fetched < quote_refresh.listings:
+        missing_count = quote_refresh.listings - quote_refresh.quotes_fetched
         detail = "；".join(quote_refresh.quote_errors) or "行情源未返回有效报价"
-        raise RuntimeError(f"估值前自动行情刷新失败：{detail}")
+        raise ValuationBlocked(
+            f"估值前自动行情刷新失败：缺少 {missing_count} 个必需市场，{detail}",
+            error_code="incomplete_batch",
+            details={
+                "required_listings": quote_refresh.listings,
+                "fetched_quotes": quote_refresh.quotes_fetched,
+                "attempt_ids": quote_refresh.attempt_ids,
+            },
+        )
     if quote_refresh.listings:
         _record_job_event(
             session,
@@ -254,7 +270,7 @@ def run_valuation_refresh(
         }
         session.commit()
         return report
-    except (ValuationPaused, ValuationStopped):
+    except (ValuationPaused, ValuationStopped, ValuationBlocked):
         raise
     except Exception as exc:
         session.rollback()
@@ -263,6 +279,11 @@ def run_valuation_refresh(
             failed.status = "rejected"
             failed.finished_at = datetime.now(UTC).replace(tzinfo=None)
             failed.stderr = f"{failed.stderr}\n{exc}".strip()
+            failed.error_code = "valuation_pipeline_error"
+            failed.error_json = {
+                "error_code": "valuation_pipeline_error",
+                "message": str(exc),
+            }
         failed_job = session.get(JobRun, job.id)
         if failed_job is not None:
             append_job_event(failed_job, failed_job.phase, f"重估失败：{exc}")
@@ -387,7 +408,7 @@ def _build_evidence(session: Session, instrument: Instrument) -> dict[str, Any]:
                         "quote_date": latest_quotes[listing.id].quote_date.isoformat(),
                         "pe": latest_quotes[listing.id].pe,
                         "pb": latest_quotes[listing.id].pb,
-                        "source": "tencent",
+                        "source": latest_quotes[listing.id].source,
                     }
                     if listing.id in latest_quotes
                     else None

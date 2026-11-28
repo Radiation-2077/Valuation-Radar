@@ -291,6 +291,8 @@ export interface Job {
   started_at: string | null;
   finished_at: string | null;
   error: string;
+  error_code: string | null;
+  error_json: Record<string, unknown> | null;
   details: Record<string, unknown>;
   created_at: string;
 }

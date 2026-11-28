@@ -40,8 +40,9 @@ Valuation Radar is built around long-term value investing: buy good companies at
 
 - Vue 3 ranking dashboard with conservative, balanced, and aggressive rankings, top-three picks, a scatter chart, filters, and the full ranking table.
 - Complete in-page valuation details: selecting a ranking entry opens fair-value range, current margin of safety, return breakdown, four-dimensional scoring, position sizing, risks, and A/H comparison.
-- SQLite data layer for historical valuation versions, market snapshots, quotes, macro data, ranking snapshots, jobs, and AI run records.
-- Automatic post-close updates with a trading calendar, configurable scheduling, quote retrieval, idempotent jobs, and ranking recalculation.
+- SQLite data layer for historical valuation versions, market snapshots, quotes, macro data, ranking snapshots, jobs, AI run records, and raw-response audit trails.
+- Automatic post-close updates with a trading calendar, configurable scheduling, quote retrieval, bounded retries and price fallback, idempotent jobs, and ranking recalculation.
+- Data-failure isolation: stale or missing required data marks the valuation `blocked` instead of reusing old quotes; raw responses are hashed and size-limited per response and run.
 - Persistent Codex sessions: the first run stores a `thread_id`; paused, interrupted, or restarted jobs continue through `codex exec resume` with the original session and working directory, avoiding repeated research and calculations.
 - Job lifecycle management: valuation jobs can be paused, resumed, deleted individually, and tracked by cumulative runtime. Deleting a running job terminates its Codex process group before cleaning up records and staging data.
 - End-to-end Codex valuation workflow: an isolated staging directory invokes the `value-investing` skill, Python validates the output, and the result enters a manual review queue. Multiple runs of the same job appear as one logical session in Debug while preserving per-run audit details.
@@ -133,10 +134,11 @@ Latest quotes only update the current margin of safety and rankings; they never 
 ## Data and security
 
 - The web development server listens on `0.0.0.0`, allowing access from the local network. The API still listens only on `127.0.0.1`, and browser requests are forwarded through Vite's `/api` proxy.
-- Databases, logs, archives, and staging directories are excluded from Git.
+- Databases, logs, archives, raw response snapshots, and staging directories are excluded from Git.
 - Model runs execute in the isolated `storage/staging/` directory with the `workspace-write` sandbox.
 - Codex sessions are persisted by the local Codex CLI. Deleting a job terminates its process group and removes the job's staging directory.
 - A new valuation stops immediately when required data is missing; no candidate card is generated or published. Historical cards receive read-only compatibility handling.
+- Collection records every request, retry, fallback, and failure. Responses above the configured byte limit are rejected before parsing.
 - The application has no built-in authentication and should be used only in a local development environment. Do not expose it to the public internet.
 - Quotes, macro data, and model output depend on external service availability, account permissions, and terms of service.
 - All analysis is for research only and does not constitute investment advice.

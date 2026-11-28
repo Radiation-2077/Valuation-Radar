@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
+from app.data.attempts import AttemptRecorder
+from app.data.collection import collect_quote_batch
+from app.data.collectors.base import HttpCapture
 from app.models import Instrument, Listing, QuoteObservation
+from app.providers.quotes import FallbackQuoteProvider
+from app.providers.sina import SinaQuoteProvider
 from app.providers.tencent import ListingRef, QuoteBatch, QuoteData, TencentQuoteProvider
-from app.services.macro import load_common_macro
+from app.services.macro import load_common_macro_report
 from app.services.ranking import RankingService
 
 
@@ -26,6 +32,9 @@ class RefreshSummary:
     ranking_runs: int
     ranking_reused: bool
     latest_quote_at: datetime | None
+    quote_warnings: list[str] = field(default_factory=list)
+    macro_warnings: list[str] = field(default_factory=list)
+    attempt_ids: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -35,6 +44,8 @@ class InstrumentQuoteRefresh:
     quotes_saved: int
     quotes_unchanged: int
     quote_errors: list[str]
+    quote_warnings: list[str] = field(default_factory=list)
+    attempt_ids: list[int] = field(default_factory=list)
 
 
 class QuoteProvider(Protocol):
@@ -46,6 +57,7 @@ def refresh_market_data(
     settings: Settings,
     provider: QuoteProvider | None = None,
     on_phase: Callable[[str], None] | None = None,
+    run_id: str | None = None,
 ) -> RefreshSummary:
     listings = session.scalars(
         select(Listing)
@@ -62,8 +74,17 @@ def refresh_market_data(
         ListingRef(listing_id=listing.id, market=listing.market, code=listing.code)
         for listing in listings
     ]
-    quote_provider = provider or TencentQuoteProvider()
-    batch = quote_provider.fetch(refs)
+    quote_provider = provider or _default_quote_provider(settings)
+    resolved_run_id = run_id or f"market-refresh:{uuid4()}"
+    collection = collect_quote_batch(
+        session,
+        settings.storage_root,
+        provider=quote_provider,
+        listings=refs,
+        run_id=resolved_run_id,
+        limits=settings.snapshot_limits,
+    )
+    batch = collection.batch
     if on_phase:
         on_phase("saving_quotes")
     saved = 0
@@ -76,7 +97,14 @@ def refresh_market_data(
 
     if on_phase:
         on_phase("loading_macro")
-    macro_count = load_common_macro(session, settings.common_dir)
+    macro_report = load_common_macro_report(session, settings.common_dir)
+    macro_attempts = _record_macro_captures(
+        session,
+        settings,
+        macro_report.captures,
+        run_id=resolved_run_id,
+    )
+    macro_count = macro_report.imported
     session.flush()
     ranking_runs = 0
     data_changed = saved > 0 or macro_count > 0
@@ -92,6 +120,9 @@ def refresh_market_data(
         quotes_saved=saved,
         quotes_unchanged=unchanged,
         quote_errors=batch.errors,
+        quote_warnings=batch.warnings,
+        macro_warnings=macro_report.errors,
+        attempt_ids=[*collection.attempt_ids, *macro_attempts],
         macro_observations=macro_count,
         ranking_runs=ranking_runs,
         ranking_reused=not data_changed,
@@ -106,6 +137,8 @@ def refresh_instrument_quotes(
     session: Session,
     instrument_id: int,
     provider: QuoteProvider | None = None,
+    run_id: str | None = None,
+    settings: Settings | None = None,
 ) -> InstrumentQuoteRefresh:
     listings = session.scalars(
         select(Listing)
@@ -122,7 +155,19 @@ def refresh_instrument_quotes(
         ListingRef(listing_id=listing.id, market=listing.market, code=listing.code)
         for listing in listings
     ]
-    batch = (provider or TencentQuoteProvider()).fetch(refs)
+    resolved_settings = settings or get_settings()
+    markets = {listing.market for listing in listings}
+    collection = collect_quote_batch(
+        session,
+        resolved_settings.storage_root,
+        provider=provider or _default_quote_provider(resolved_settings),
+        listings=refs,
+        run_id=run_id or f"instrument-quotes:{instrument_id}:{uuid4()}",
+        instrument_id=instrument_id,
+        market=next(iter(markets)) if len(markets) == 1 else None,
+        limits=resolved_settings.snapshot_limits,
+    )
+    batch = collection.batch
     saved = 0
     unchanged = 0
     for quote in batch.quotes:
@@ -137,6 +182,8 @@ def refresh_instrument_quotes(
         quotes_saved=saved,
         quotes_unchanged=unchanged,
         quote_errors=batch.errors,
+        quote_warnings=batch.warnings,
+        attempt_ids=collection.attempt_ids,
     )
 
 
@@ -144,7 +191,7 @@ def _save_quote(session: Session, quote: QuoteData) -> bool:
     existing = session.scalar(
         select(QuoteObservation).where(
             QuoteObservation.listing_id == quote.listing_id,
-            QuoteObservation.source == "tencent",
+            QuoteObservation.source == quote.source,
             QuoteObservation.observed_at == quote.observed_at,
         )
     )
@@ -160,9 +207,44 @@ def _save_quote(session: Session, quote: QuoteData) -> bool:
             change_pct=quote.change_pct,
             pe=quote.pe,
             pb=quote.pb,
-            source="tencent",
+            source=quote.source,
             source_name=quote.source_name,
             raw=quote.raw,
         )
     )
     return True
+
+
+def _record_macro_captures(
+    session: Session,
+    settings: Settings,
+    captures: list[HttpCapture],
+    *,
+    run_id: str,
+) -> list[int]:
+    recorder = AttemptRecorder(
+        session,
+        settings.storage_root,
+        settings.snapshot_limits,
+    )
+    return [
+        recorder.record_capture(
+            capture,
+            run_id=run_id,
+            metric_group="macro",
+        ).id
+        for capture in captures
+    ]
+
+
+def _default_quote_provider(settings: Settings) -> FallbackQuoteProvider:
+    return FallbackQuoteProvider(
+        primary=TencentQuoteProvider(
+            limits=settings.snapshot_limits,
+            retry_policy=settings.quote_retry_policy,
+        ),
+        fallback=SinaQuoteProvider(
+            limits=settings.snapshot_limits,
+            retry_policy=settings.quote_retry_policy,
+        ),
+    )

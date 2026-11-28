@@ -13,6 +13,7 @@ SCHEMA_DIR = PROJECT_ROOT / "schemas" / "valuation"
 FIXTURE_DIR = PROJECT_ROOT / "apps" / "api" / "tests" / "fixtures" / "valuation"
 
 SCHEMA_NAMES = {
+    "source_snapshot_v1",
     "source_fetch_attempt_v1",
     "collection_result_v1",
     "metric_collection_policy_v1",
@@ -31,6 +32,7 @@ SCHEMA_NAMES = {
 }
 
 FIXTURE_SCHEMAS = {
+    "source_snapshot": "source_snapshot_v1",
     "source_attempt_accepted": "source_fetch_attempt_v1",
     "source_attempt_html_error": "source_fetch_attempt_v1",
     "source_attempt_empty_response": "source_fetch_attempt_v1",

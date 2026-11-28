@@ -220,6 +220,89 @@ class MacroObservation(Base):
     raw: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
+class SourceSnapshot(Base):
+    __tablename__ = "source_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider",
+            "adapter_id",
+            "adapter_version",
+            "content_sha256",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    instrument_id: Mapped[int | None] = mapped_column(
+        ForeignKey("instruments.id", ondelete="SET NULL"),
+        index=True,
+    )
+    provider: Mapped[str] = mapped_column(String(50), index=True)
+    adapter_id: Mapped[str] = mapped_column(String(100), index=True)
+    adapter_version: Mapped[str] = mapped_column(String(30))
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    observed_at: Mapped[date | None] = mapped_column(Date, index=True)
+    available_at: Mapped[date | None] = mapped_column(Date, index=True)
+    available_at_basis: Mapped[str] = mapped_column(String(30), default="fetched_at")
+    content_type: Mapped[str] = mapped_column(String(100), default="")
+    content_encoding: Mapped[str] = mapped_column(String(30), default="")
+    content_bytes: Mapped[int] = mapped_column(Integer)
+    content_complete: Mapped[bool] = mapped_column(Boolean, default=True)
+    content_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    storage_path: Mapped[str] = mapped_column(String(500))
+    validation_passed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    validation_errors_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    parser_version: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class SourceFetchAttempt(Base):
+    __tablename__ = "source_fetch_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(100), index=True)
+    instrument_id: Mapped[int | None] = mapped_column(
+        ForeignKey("instruments.id", ondelete="SET NULL"),
+        index=True,
+    )
+    metric_group: Mapped[str] = mapped_column(String(50), index=True)
+    market: Mapped[str | None] = mapped_column(String(10))
+    provider: Mapped[str] = mapped_column(String(50), index=True)
+    adapter_id: Mapped[str] = mapped_column(String(100))
+    adapter_version: Mapped[str] = mapped_column(String(30))
+    request_fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    request_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    attempt_number: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    outcome: Mapped[str] = mapped_column(String(30), index=True)
+    error_code: Mapped[str | None] = mapped_column(String(50), index=True)
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    retryable: Mapped[bool] = mapped_column(Boolean, default=False)
+    snapshot_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_snapshots.id", ondelete="SET NULL"),
+        index=True,
+    )
+
+
+class AdapterHealth(Base):
+    __tablename__ = "adapter_health"
+    __table_args__ = (
+        UniqueConstraint("provider", "adapter_id", "adapter_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(50), index=True)
+    adapter_id: Mapped[str] = mapped_column(String(100), index=True)
+    adapter_version: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(20), default="healthy", index=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_error_code: Mapped[str | None] = mapped_column(String(50))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
+
+
 class ScheduleSetting(TimestampMixin, Base):
     __tablename__ = "schedule_settings"
 
@@ -250,6 +333,9 @@ class JobRun(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
     error: Mapped[str] = mapped_column(Text, default="")
+    error_code: Mapped[str | None] = mapped_column(String(50), index=True)
+    error_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    related_valuation_run_id: Mapped[int | None] = mapped_column(Integer, index=True)
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
@@ -270,6 +356,8 @@ class AiRun(Base):
     output_path: Mapped[str] = mapped_column(String(500), default="")
     exit_code: Mapped[int | None] = mapped_column(Integer)
     stderr: Mapped[str] = mapped_column(Text, default="")
+    error_code: Mapped[str | None] = mapped_column(String(50), index=True)
+    error_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
