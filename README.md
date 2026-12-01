@@ -54,6 +54,7 @@
 - 影子估值接入：`VALUATION_PIPELINE_MODE=shadow` 可并行验证新 packet、变更检测、可选 judgment、模型、卡片和可 replay bundle，并以审计 run 索引历史，不创建候选或修改排名。
 - 影子单次试点：`python -m app.cli valuation shadow --instrument-id <id> --llm --supplemental` 可对单标的执行并诊断新链路。
 - A/H 市场级模型：同一模型可按 `A/H` 分别计算，使用当地价格、汇率、EPS、BPS、DPS 和税率，不会跨市场复用数值。
+- 港股历史分位：用未复权 H 股月收盘价、历史 HKD/CNY 和公告日已可见的 BPS 派生 PB 序列，至少 36 个月才计算分位，并保留三路来源快照和完整公式输入。
 - 宏观来源：自动采集中国 10Y、美国 10Y、USD/CNY 与 HKD/CNY；成功、重试失败和解析失败均保存 attempt，有响应体时同时保存原始快照，仅复用 10 天时效内的完整值且显式标记 `reused_keys`。
 - 增量判断边界：变更检测分 pre-model 与 post-model 两阶段，按输入哈希和模型版本复用章节，并支持受基准哈希保护的 judgment patch 与只读 evidence 查询。
 - 无网络判断执行：Codex judgment 使用独立执行器并禁用网络，只接受完整 judgment、增量 patch 或结构化 blocked envelope。

@@ -4,7 +4,7 @@ import json
 import shutil
 import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.data.financial_ingest import ingest_eastmoney_financials
+from app.data.hk_pb_history import ingest_hk_pb_history
 from app.data.macro_sources import refresh_macro_observations
 from app.data.packet.builder import build_valuation_packet
 from app.data.supplemental_ingest import (
@@ -120,6 +121,7 @@ def run_shadow_audit(
         settings=settings,
         instrument_id=instrument_id,
         run_id=shadow_id,
+        as_of=as_of,
     )
     try:
         packet_result = build_valuation_packet(
@@ -840,6 +842,7 @@ def _refresh_shadow_supplemental(
     settings: Settings,
     instrument_id: int,
     run_id: str,
+    as_of: date,
 ) -> dict[str, Any]:
     if not settings.shadow_supplemental_refresh_enabled:
         return {"enabled": False, "status": "disabled", "sources": []}
@@ -869,13 +872,15 @@ def _refresh_shadow_supplemental(
         security_code: str,
         limits: Any,
         scope_metric_codes: bool = False,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         try:
-            extra = (
+            call_extra = (
                 {"scope_metric_codes": True}
                 if scope_metric_codes
                 else {}
             )
+            call_extra.update(extra or {})
             result = ingest(
                 session,
                 storage_root=settings.storage_root,
@@ -885,7 +890,7 @@ def _refresh_shadow_supplemental(
                 market=market,
                 limits=limits,
                 retry_policy=settings.quote_retry_policy,
-                **extra,
+                **call_extra,
             )
             attempt_ids = [
                 attempt_id
@@ -933,6 +938,19 @@ def _refresh_shadow_supplemental(
     for listing in listings:
         if listing.market not in {"A", "H"}:
             continue
+        if listing.market == "H":
+            run_source(
+                "hk_pb_history:H",
+                ingest_hk_pb_history,
+                market="H",
+                security_code=listing.code.split(".", 1)[0],
+                limits=settings.snapshot_limits,
+                extra={
+                    "as_of": as_of,
+                    "bps_security_code": a_listing.code.split(".", 1)[0],
+                },
+            )
+            continue
         run_source(
             f"valuation_history:{listing.market}",
             ingest_eastmoney_valuation_history,
@@ -945,7 +963,7 @@ def _refresh_shadow_supplemental(
         session,
         storage_root=settings.storage_root,
         run_id=run_id,
-        as_of=datetime.now(ZoneInfo(settings.timezone)).date(),
+        as_of=as_of,
         limits=settings.snapshot_limits,
         retry_policy=settings.quote_retry_policy,
     )

@@ -112,9 +112,9 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 当前 A/H 卡已支持市场级模型结果：`model_result.market` 和 `model:id@A` / `model:id@H` 引用区分同一模型的不同市场计算。每个市场分别用当地价格、CNY 汇率、EPS、BPS、DPS 和税率计算 PE/PB/税后股息率；H 股合理区间由版本化汇率转换模型生成，跨市场章节使用名义 A/H 溢价模型。A/H 不会复用同一个市场数值。
 
-真实招商银行试点仍受数据源限制：东方财富 `RPT_VALUEANALYSIS_DET` 对 H 股代码返回空数据，因此 H 股 PB 历史分位尚无可信来源；宏观 `rf_cny/rf_usd/usd_cny/hkd_cny` 也尚未进入正式采集主链。A/H 模型和卡片可用 fixture 完整验证，但真实 H 股卡仍会诚实阻塞到这些来源补齐。
+东方财富 `RPT_VALUEANALYSIS_DET` 仍不覆盖 H 股，因此 H 股 PB 分位改为可重算的派生事实：Tencent 提供最多 60 个月未复权 H 股月收盘价，Frankfurter 提供对应历史 HKD/CNY，东方财富财务指标提供 `REPORT_DATE/NOTICE_DATE/BPS`。每个观测日只使用公告日已经到达的 BPS，按 `H 收盘价 × HKD/CNY ÷ BPS` 计算 PB，再对可见历史计算分位；至少需要 36 个月、最新价格不超过 7 天，且三路来源都保存独立 attempt 和原始快照。该事实标记 `available_at_basis=inferred`、`backtest_eligible=false`，metadata 保存样本量、汇率日期、BPS 报告期与公告日、三路 snapshot/attempt 和序列哈希。它与 A/H 模型使用同一 A 股报表 BPS 口径，不借用 A 股 PB 分位。
 
-宏观采集现已可从中国债券信息网读取中国 10Y 国债即期收益率，从 FRED `DGS10` 读取美国 10Y，从 Frankfurter 读取 USD/CNY 和 USD/HKD 并派生 HKD/CNY。成功、同源重试失败和解析失败都会写入 `source_fetch_attempts`；存在响应体时同时保存原始快照，HTTP、网络、空数据和 schema 漂移使用稳定错误码。仅瞬时错误执行有限同源重试，不可重试错误直接形成结构化 issue。当前源失败时，同一指标只有 10 天时效内的完整旧值可以复用，并通过 `supplemental_refresh.reused_keys` 明确标记；超期值、未来日期和部分指标都不会进入新 packet，也不使用评分层默认利率。当前尚未接入语义等价的独立备用 provider，因此超出缓存时效后仍会诚实阻塞。
+宏观采集现已可从中国债券信息网读取中国 10Y 国债即期收益率，从 FRED `DGS10` 读取美国 10Y，从 Frankfurter 读取 USD/CNY 和 USD/HKD 并派生 HKD/CNY。成功、同源重试失败和解析失败都会写入 `source_fetch_attempts`；存在响应体时同时保存原始快照，HTTP、网络、空数据和 schema 漂移使用稳定错误码。仅瞬时错误执行有限同源重试，不可重试错误直接形成结构化 issue。当前源失败时，同一指标只有 10 天时效内的完整旧值可以复用，并通过 `supplemental_refresh.reused_keys` 明确标记；超期值、未来日期和部分指标都不会进入新 packet，也不使用评分层默认利率。当前尚未接入语义等价的独立备用 provider，因此超出缓存时效后仍会诚实阻塞。真实招商银行补充采集现已生成完整 A/H 卡片和可重放 bundle，H 股 PB 分位为 40%，bundle replay 与 trace 校验均通过。
 
 证据查询同时兼容完整 packet 和 packet summary 的 `key_metrics`；快照读取优先使用 `Content-Type` charset，并只在检测到 gzip magic bytes 时解压，避免把已经由 HTTP 客户端解压的正文再次按 gzip 解码。
 
