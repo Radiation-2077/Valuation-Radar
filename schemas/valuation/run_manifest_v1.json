@@ -56,6 +56,7 @@
         "running_models",
         "awaiting_llm",
         "awaiting_review",
+        "shadow_completed",
         "published",
         "blocked",
         "failed",

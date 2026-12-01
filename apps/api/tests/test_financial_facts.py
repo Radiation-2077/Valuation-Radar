@@ -436,6 +436,14 @@ def test_valuation_history_and_component_normalization(tmp_path: Path) -> None:
             )
         )
         assert pb is not None
+        percentile = session.scalar(
+            select(FactObservation).where(
+                FactObservation.metric_code == "valuation.pb_percentile",
+                FactObservation.period_end == date(2026, 12, 1),
+            )
+        )
+        assert percentile is not None
+        assert percentile.numeric_value == pytest.approx(200 / 3)
         assert pb.backtest_eligible is False
         assert pb.available_at_basis == "fetched_at"
 

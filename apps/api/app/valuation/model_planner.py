@@ -199,6 +199,37 @@ def plan_shadow_card_models(
                 ),
             )
         )
+    pretax_dividend = _first_fact(facts, ("dividend.yield_reported",))
+    after_tax_dividend = _first_fact(
+        facts,
+        ("dividend.yield_after_tax",),
+    )
+    dividend_tax_rate = _assumption(
+        assumptions,
+        "dividend_tax_rate",
+        [],
+        "after_tax_dividend_yield",
+    )
+    if (
+        after_tax_dividend is None
+        and pretax_dividend is not None
+        and dividend_tax_rate is not None
+    ):
+        planned.append(
+            PlannedModel(
+                definition=get_model("after_tax_dividend_yield"),
+                inputs=ModelInputs(
+                    values={
+                        "yield_pretax": float(pretax_dividend["value"]),
+                        "tax_rate": dividend_tax_rate / 100,
+                    },
+                    refs={
+                        "yield_pretax": str(pretax_dividend["fact_id"]),
+                        "tax_rate": "assumption:dividend_tax_rate",
+                    },
+                ),
+            )
+        )
     expected_values = {
         "dividend": _assumption_or_fact(
             assumptions,

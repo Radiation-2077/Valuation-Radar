@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.valuation.contracts import ModelDefinition
 from app.valuation.models.common import (
+    AFTER_TAX_DIVIDEND_DEFINITION,
     EXPECTED_RETURN_DEFINITION,
     FAIR_VALUE_RANGE_DEFINITION,
     MAX_DRAWDOWN_DEFINITION,
@@ -31,6 +32,7 @@ MODEL_REGISTRY: dict[str, ModelDefinition] = {
     definition.model_id: definition
     for definition in (
         SAFETY_MARGIN_DEFINITION,
+        AFTER_TAX_DIVIDEND_DEFINITION,
         EXPECTED_RETURN_DEFINITION,
         POSITION_TRANCHES_DEFINITION,
         POSITION_PRICE_LADDER_DEFINITION,

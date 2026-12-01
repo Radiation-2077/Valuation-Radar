@@ -80,6 +80,7 @@ def build_shadow_card(
     pb_fact = _first_fact(facts, ("valuation.pb_mrq",))
     pb_metric = metrics.get("metric:pb")
     dividend = _first_fact(facts, ("dividend.yield_after_tax",))
+    after_tax_dividend_result = results.get("after_tax_dividend_yield")
     percentile = _first_fact(facts, ("valuation.pb_percentile",))
     macro = {
         key: _first_fact(facts, (f"macro.{key}",))
@@ -89,7 +90,7 @@ def build_shadow_card(
         "price": price,
         "pe": pe,
         "pb": pb_fact or pb_metric,
-        "dividend_yield_after_tax": dividend,
+        "dividend_yield_after_tax": dividend or after_tax_dividend_result,
         "percentile": percentile,
         **macro,
     }
@@ -105,7 +106,6 @@ def build_shadow_card(
         )
     assert price is not None
     assert pe is not None
-    assert dividend is not None
     assert percentile is not None
     range_id = str(range_result["model_id"])
     safety = results["safety_margin"]["outputs"]
@@ -117,6 +117,11 @@ def build_shadow_card(
         str(pb_fact["fact_id"])
         if pb_fact is not None
         else "metric:pb"
+    )
+    dividend_ref = (
+        str(dividend["fact_id"])
+        if dividend is not None
+        else "model:after_tax_dividend_yield.outputs.dividend_yield_after_tax"
     )
     macro_refs = {
         key: str(fact["fact_id"])
@@ -134,7 +139,7 @@ def build_shadow_card(
         "fair_high_ref": f"model:{range_id}.outputs.fair_price_high",
         "pe_ref": str(pe["fact_id"]),
         "pb_ref": pb_ref,
-        "dividend_yield_after_tax_ref": str(dividend["fact_id"]),
+        "dividend_yield_after_tax_ref": dividend_ref,
         "percentile_ref": str(percentile["fact_id"]),
         "safety_margin_ref": "model:safety_margin.outputs.safety_margin",
         "downside_ref": "model:maximum_drawdown.outputs.max_drawdown_pct",

@@ -37,6 +37,7 @@ DEFAULT_ASSUMPTION_RANGES = {
     "expected_growth": (-20.0, 30.0),
     "expected_fx": (-30.0, 30.0),
     "expected_valuation": (-80.0, 80.0),
+    "dividend_tax_rate": (0.0, 50.0),
 }
 
 

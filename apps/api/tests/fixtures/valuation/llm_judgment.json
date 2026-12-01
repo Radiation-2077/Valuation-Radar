@@ -182,6 +182,15 @@
       "evidence_refs": [
         "fact:roe"
       ]
+    },
+    {
+      "key": "dividend_tax_rate",
+      "value": 20.0,
+      "unit": "%",
+      "reason": "按长期个人投资者股息税假设",
+      "evidence_refs": [
+        "fact:roe"
+      ]
     }
   ],
   "model_selection": [

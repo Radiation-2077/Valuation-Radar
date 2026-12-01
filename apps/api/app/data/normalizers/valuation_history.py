@@ -30,7 +30,12 @@ def normalize_valuation_history_rows(
     fetched_at: date,
 ) -> list[FactDraft]:
     drafts: list[FactDraft] = []
-    for index, row in enumerate(rows):
+    ordered_rows = sorted(
+        enumerate(rows),
+        key=lambda item: (_date(item[1].get("TRADE_DATE")), item[0]),
+    )
+    pb_history: list[float] = []
+    for index, row in ordered_rows:
         trade_date = _date(row.get("TRADE_DATE"))
         for field_name, metric_code, unit in VALUATION_FIELDS:
             value = _number(row.get(field_name))
@@ -63,6 +68,44 @@ def normalize_valuation_history_rows(
                     metadata={
                         "report_name": "RPT_VALUEANALYSIS_DET",
                         "raw_field": field_name,
+                    },
+                )
+            )
+        pb_value = _number(row.get("PB_MRQ"))
+        if pb_value is not None:
+            pb_history.append(pb_value)
+            percentile = (
+                sum(item <= pb_value for item in pb_history)
+                / len(pb_history)
+                * 100
+            )
+            drafts.append(
+                FactDraft(
+                    instrument_id=instrument_id,
+                    provider="eastmoney",
+                    adapter_id="eastmoney.valuation_history",
+                    metric_code="valuation.pb_percentile",
+                    period_start=None,
+                    period_end=trade_date,
+                    period_type="point_in_time",
+                    frequency="daily",
+                    basis="reported",
+                    currency="CNY",
+                    unit="%",
+                    numeric_value=percentile,
+                    text_value=None,
+                    observed_at=trade_date,
+                    available_at=fetched_at,
+                    available_at_basis="fetched_at",
+                    backtest_eligible=False,
+                    source_snapshot_id=source_snapshot_id,
+                    source_attempt_id=source_attempt_id,
+                    source_locator=f"result.data[{index}].PB_MRQ",
+                    parser_version=VALUATION_PARSER_VERSION,
+                    quality_status="single_source",
+                    metadata={
+                        "report_name": "RPT_VALUEANALYSIS_DET",
+                        "derived_from": "PB_MRQ history",
                     },
                 )
             )

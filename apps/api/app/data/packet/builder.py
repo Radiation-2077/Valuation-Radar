@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ from app.models import (
     FactObservation,
     Instrument,
     Listing,
+    MacroObservation,
     SourceSnapshot,
 )
 
@@ -83,6 +84,16 @@ def build_valuation_packet(
 
     snapshots = _snapshots(session, quality.selected_snapshot_ids)
     packet_facts = _packet_facts(quality)
+    packet_facts.extend(
+        _macro_packet_facts(
+            session,
+            as_of=as_of,
+            existing_codes={
+                str(fact["metric_code"])
+                for fact in packet_facts
+            },
+        )
+    )
     derived_metrics = _derived_metrics(quality, packet_facts)
     path_candidate = _path_candidate(path, packet_facts)
     model_inputs = _model_inputs(quality, packet_facts)
@@ -426,6 +437,50 @@ def _path_candidate(path: str, facts: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _macro_packet_facts(
+    session: Session,
+    *,
+    as_of: date,
+    existing_codes: set[str],
+) -> list[dict[str, Any]]:
+    cutoff = datetime.combine(as_of, time.max)
+    rows = session.scalars(
+        select(MacroObservation)
+        .where(
+            MacroObservation.key.in_(
+                ("rf_cny", "rf_usd", "usd_cny", "hkd_cny")
+            ),
+            MacroObservation.observed_at <= cutoff,
+            MacroObservation.as_of <= as_of,
+        )
+        .order_by(
+            MacroObservation.observed_at.desc(),
+            MacroObservation.id.desc(),
+        )
+    ).all()
+    latest: dict[str, MacroObservation] = {}
+    for row in rows:
+        latest.setdefault(row.key, row)
+    return [
+        {
+            "fact_id": f"macro:{row.id}",
+            "metric_code": f"macro.{key}",
+            "period_start": None,
+            "period_end": row.as_of.isoformat(),
+            "period_type": "point_in_time",
+            "value": row.value,
+            "unit": row.unit,
+            "observed_at": row.observed_at.date().isoformat(),
+            "available_at": row.as_of.isoformat(),
+            "available_at_basis": "fetched_at",
+            "backtest_eligible": True,
+            "source_snapshot_id": f"macro:{row.id}",
+            "source_attempt_id": f"macro:{row.id}",
+            "quality_status": "single_source",
+        }
+        for key, row in sorted(latest.items())
+        if f"macro.{key}" not in existing_codes
+    ]
 def _model_inputs(
     quality: QualityReport,
     packet_facts: list[dict[str, Any]],

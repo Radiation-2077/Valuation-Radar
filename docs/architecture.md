@@ -102,6 +102,10 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 分析模型完成后，影子流程继续运行合理区间、安全边际、预期收益、仓位档位、仓位价格阶梯和最大回撤模型，并尝试组装 schema 1.2 卡片。卡片还需要可溯源的 PE、税后股息率、PB 历史分位、宏观利率/汇率和 stress price；任一缺失时状态为 `card_blocked`。成功时写入 `card_assembly_input.json`、`card.json` 和 `validation_report.json`，状态为 `card_completed`。无论成功或阻塞，都不会创建 ValuationReport 或重算排名。
 
+`SHADOW_SUPPLEMENTAL_REFRESH_ENABLED=true` 时，shadow 会在 packet 前显式刷新东方财富 A 股估值历史和分红数据；默认关闭，避免普通影子运行产生额外网络请求。估值历史 normalizer 会按当时已有 PB 序列计算 `valuation.pb_percentile`。税前股息率可通过版本化 `after_tax_dividend_yield` 模型按 judgment 税率换算。宏观 `rf_cny`、`rf_usd`、`usd_cny` 和 `hkd_cny` 从当时可用的 MacroObservation 注入 packet，并保留 observation 引用。
+
+状态为 `card_completed` 时，影子流程会生成完整 `publication_bundle.json` 到 `storage/shadow_bundles/`，包含 packet、change set、judgment、模型、trace、卡片、验证报告、上下文、token usage、attempt 和原始来源快照。该 bundle 可执行与正式发布包相同的 verify/replay，但仍不会写入正式 `valuation_runs`、ValuationReport 或排名。
+
 shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
 
 ## 确定性模型引擎

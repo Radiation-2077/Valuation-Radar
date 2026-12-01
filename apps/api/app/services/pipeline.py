@@ -14,12 +14,27 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.data.packet.builder import build_valuation_packet
-from app.llm.change_detector import detect_packet_changes
+from app.data.supplemental_ingest import (
+    ingest_eastmoney_dividends,
+    ingest_eastmoney_valuation_history,
+)
+from app.llm.change_detector import (
+    detect_packet_changes,
+    detect_post_model_changes,
+)
 from app.llm.context import build_judgment_context
 from app.llm.executor import CodexJudgmentExecutor, JudgmentExecutor
 from app.llm.judgment import carry_forward_judgment
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
-from app.models import Instrument, JobRun, ValuationReport, ValuationRun
+from app.models import (
+    Instrument,
+    JobRun,
+    Listing,
+    SourceFetchAttempt,
+    SourceSnapshot,
+    ValuationReport,
+    ValuationRun,
+)
 from app.services.job_events import append_job_event
 from app.services.revaluation import ValuationPaused, ValuationStopped
 from app.valuation.engine import (
@@ -33,8 +48,12 @@ from app.valuation.model_planner import (
     plan_selected_models,
     plan_shadow_card_models,
 )
-from app.valuation.publication import PublicationError, verify_publication_bundle
-from app.valuation.registry import REGISTRY_VERSION
+from app.valuation.publication import (
+    PublicationError,
+    publish_publication_bundle,
+    verify_publication_bundle,
+)
+from app.valuation.registry import MODEL_REGISTRY, REGISTRY_VERSION
 from app.valuation.shadow_card import ShadowCardBlocked, build_shadow_card
 
 LegacyRunner = Callable[..., ValuationReport]
@@ -94,6 +113,12 @@ def run_shadow_audit(
         )
     as_of = datetime.now(ZoneInfo(settings.timezone)).date()
     shadow_id = f"shadow:{job.id}:{uuid.uuid4().hex[:12]}"
+    supplemental = _refresh_shadow_supplemental(
+        session,
+        settings=settings,
+        instrument_id=instrument_id,
+        run_id=shadow_id,
+    )
     try:
         packet_result = build_valuation_packet(
             session,
@@ -110,6 +135,7 @@ def run_shadow_audit(
             error_code="shadow_packet_error",
             message=str(exc),
             instrument_id=instrument_id,
+            supplemental=supplemental,
         )
     previous = _previous_packet(session, settings.storage_root, instrument_id)
     change_set = (
@@ -182,6 +208,7 @@ def run_shadow_audit(
             ),
             "previous_bundle_sha256": previous["bundle_sha256"],
             "previous_packet_available": previous["packet"] is not None,
+            "supplemental_refresh": supplemental,
             **trace_fields,
             "artifacts": {
                 "collection_result": "collection_result.json",
@@ -233,6 +260,28 @@ def run_shadow_audit(
                 ),
             },
         }
+        if trace_fields.get("card_status") == "completed":
+            try:
+                result["bundle"] = _publish_shadow_bundle(
+                    session,
+                    settings=settings,
+                    job=job,
+                    staging=staging,
+                    shadow_id=shadow_id,
+                    packet_result=packet_result,
+                    previous=previous,
+                )
+                result["replayable"] = True
+            except Exception as exc:
+                result["status"] = "failed"
+                result["bundle"] = {
+                    "status": "failed",
+                    "error_code": "shadow_bundle_error",
+                    "message": str(exc),
+                }
+                result["replayable"] = False
+        else:
+            result["replayable"] = False
         _write_json(staging / "shadow_result.json", result)
         staging.replace(run_dir)
     except Exception as exc:
@@ -266,6 +315,11 @@ def _run_shadow_judgment_and_models(
             "judgment_status": "not_run",
             "model_status": "not_run",
             "llm_calls": 0,
+            "token_usage": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "output_tokens": 0,
+            },
             "model_cache": {"computed": [], "reused": []},
         }
     if change_set is None or packet_result.summary is None:
@@ -277,6 +331,11 @@ def _run_shadow_judgment_and_models(
             },
             "model_status": "not_run",
             "llm_calls": 0,
+            "token_usage": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "output_tokens": 0,
+            },
             "model_cache": {"computed": [], "reused": []},
         }
     previous_judgment = previous.get("judgment")
@@ -284,6 +343,11 @@ def _run_shadow_judgment_and_models(
     judgment_status = "not_run"
     judgment_error = None
     llm_calls = 0
+    token_usage = {
+        "input_tokens": 0,
+        "cached_input_tokens": 0,
+        "output_tokens": 0,
+    }
     if not change_set["requires_judgment_llm"] and previous_judgment is not None:
         judgment = carry_forward_judgment(
             previous_judgment,
@@ -316,6 +380,17 @@ def _run_shadow_judgment_and_models(
             judgment = result.judgment
             judgment_status = "completed"
             llm_calls = 1
+            token_usage = {
+                "input_tokens": result.token_usage.input_tokens,
+                "cached_input_tokens": result.token_usage.cached_input_tokens,
+                "output_tokens": result.token_usage.output_tokens,
+            }
+            judgment_context = staging / "judgment" / "context_manifest.json"
+            if judgment_context.is_file():
+                _write_json(
+                    staging / "context_manifest.json",
+                    json.loads(judgment_context.read_text(encoding="utf-8")),
+                )
         except JudgmentTaskBlocked as exc:
             judgment_status = "blocked"
             judgment_error = {
@@ -341,6 +416,7 @@ def _run_shadow_judgment_and_models(
             "judgment_error": judgment_error,
             "model_status": "not_run",
             "llm_calls": llm_calls,
+            "token_usage": token_usage,
             "model_cache": {"computed": [], "reused": []},
         }
     try:
@@ -377,6 +453,36 @@ def _run_shadow_judgment_and_models(
         }
     _write_json(staging / "model_results.json", model_results)
     _write_json(staging / "calculation_trace.json", trace)
+    final_change_set = detect_post_model_changes(
+        change_set,
+        previous_results=[],
+        current_results=model_results,
+        conclusion_crossed=False,
+        risk_logic_changed=False,
+    )
+    _write_json(staging / "change_set.json", final_change_set)
+    _write_json(
+        staging / "llm_usage.json",
+        {
+            "schema_version": "1.0",
+            "run_id": shadow_id,
+            "calls": (
+                [
+                    {
+                        "call_type": "judgment",
+                        "model_name": "codex",
+                        "model_version": settings.codex_model or "",
+                        "input_tokens": token_usage["input_tokens"],
+                        "cached_input_tokens": token_usage["cached_input_tokens"],
+                        "output_tokens": token_usage["output_tokens"],
+                        "affected_sections": change_set["affected_sections"],
+                    }
+                ]
+                if llm_calls
+                else []
+            ),
+        },
+    )
     try:
         card_models = plan_shadow_card_models(
             packet_result.packet,
@@ -437,6 +543,7 @@ def _run_shadow_judgment_and_models(
                 "reused": list(cache_stats.reused),
             },
             "llm_calls": llm_calls,
+            "token_usage": token_usage,
             "card_status": "blocked",
             "card_errors": errors,
         }
@@ -453,6 +560,7 @@ def _run_shadow_judgment_and_models(
                 "reused": list(cache_stats.reused),
             },
             "llm_calls": llm_calls,
+            "token_usage": token_usage,
             "card_status": "failed",
             "card_error": str(exc),
         }
@@ -477,6 +585,7 @@ def _run_shadow_judgment_and_models(
             "reused": list(cache_stats.reused),
         },
         "llm_calls": llm_calls,
+        "token_usage": token_usage,
         "card_status": (
             "completed"
             if shadow_card.validation_report["status"] == "passed"
@@ -484,6 +593,242 @@ def _run_shadow_judgment_and_models(
         ),
         "card_sha256": sha256_json(shadow_card.card),
     }
+
+
+def _publish_shadow_bundle(
+    session: Session,
+    *,
+    settings: Settings,
+    job: JobRun,
+    staging: Path,
+    shadow_id: str,
+    packet_result: Any,
+    previous: dict[str, Any],
+) -> dict[str, Any]:
+    if packet_result.packet is None or packet_result.summary is None:
+        raise ValueError("shadow bundle requires packet and summary")
+    if not (staging / "card.json").is_file():
+        raise ValueError("shadow bundle requires completed card")
+    packet = packet_result.packet
+    collection = packet_result.collection_result
+    attempts = _source_attempts(session, packet)
+    snapshot_files = _snapshot_files(session, settings.storage_root, packet)
+    context_manifest = (
+        _read_json(staging / "context_manifest.json")
+        if (staging / "context_manifest.json").is_file()
+        else None
+    )
+    run_manifest = {
+        "schema_version": "1.0",
+        "run_id": shadow_id,
+        "instrument_id": packet["instrument"]["id"],
+        "analysis_date": packet["analysis_date"],
+        "as_of": packet["as_of"],
+        "status": "shadow_completed",
+        "stage": "shadow_card_completed",
+        "started_at": (
+            job.started_at or datetime.now(ZoneInfo(settings.timezone)).replace(tzinfo=None)
+        ).isoformat(),
+        "finished_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+        "previous_published_run_id": previous.get("run_id"),
+        "code_commit": None,
+        "registry_version": REGISTRY_VERSION,
+        "collection_config_sha256": collection["collection_config_sha256"],
+        "metric_collection_policy_sha256": collection[
+            "metric_collection_policy_sha256"
+        ],
+        "collection_result_sha256": collection["collection_result_sha256"],
+        "packet_sha256": packet["packet_sha256"],
+        "model_registry_sha256": sha256_json(
+            {
+                model_id: definition.version
+                for model_id, definition in sorted(MODEL_REGISTRY.items())
+            }
+        ),
+        "prompt_sha256": (
+            context_manifest.get("prompt_sha256")
+            if isinstance(context_manifest, dict)
+            else None
+        ),
+        "bundle_sha256": None,
+        "blocking_error": None,
+    }
+    artifacts: dict[str, Any] = {
+        "run_manifest": run_manifest,
+        "collection_result": collection,
+        "source_attempts": attempts,
+        "valuation_packet": packet,
+        "valuation_packet_summary": packet_result.summary,
+        "change_set_pre_model": _read_json(staging / "change_set.pre_model.json"),
+        "change_set": _read_json(staging / "change_set.json"),
+        "llm_judgment": _read_json(staging / "llm_judgment.json"),
+        "model_results": _read_json(staging / "model_results.json"),
+        "calculation_trace": _read_json(staging / "calculation_trace.json"),
+        "card": _read_json(staging / "card.json"),
+        "validation_report": _read_json(staging / "validation_report.json"),
+        "assembly_input": _read_json(staging / "card_assembly_input.json"),
+        "llm_usage": _read_json(staging / "llm_usage.json"),
+    }
+    if isinstance(context_manifest, dict):
+        artifacts["context_manifest"] = context_manifest
+    publication = publish_publication_bundle(
+        output_root=settings.storage_root / "shadow_bundles",
+        run_id=shadow_id,
+        instrument_id=packet["instrument"]["id"],
+        analysis_date=packet["analysis_date"],
+        created_at=datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+        artifacts=artifacts,
+        snapshot_files=snapshot_files,
+    )
+    return {
+        "status": "completed",
+        "path": str(publication.path.relative_to(settings.storage_root)),
+        "sha256": publication.bundle_sha256,
+    }
+
+
+def _refresh_shadow_supplemental(
+    session: Session,
+    *,
+    settings: Settings,
+    instrument_id: int,
+    run_id: str,
+) -> dict[str, Any]:
+    if not settings.shadow_supplemental_refresh_enabled:
+        return {"enabled": False, "status": "disabled", "sources": []}
+    listing = session.scalar(
+        select(Listing)
+        .where(
+            Listing.instrument_id == instrument_id,
+            Listing.market == "A",
+        )
+        .order_by(Listing.id)
+        .limit(1)
+    )
+    if listing is None:
+        return {
+            "enabled": True,
+            "status": "skipped",
+            "sources": [],
+            "message": "no A-share listing",
+        }
+    security_code = listing.code.split(".", 1)[0]
+    sources: list[dict[str, Any]] = []
+    for source_name, ingest in (
+        ("dividends", ingest_eastmoney_dividends),
+        ("valuation_history", ingest_eastmoney_valuation_history),
+    ):
+        try:
+            result = ingest(
+                session,
+                storage_root=settings.storage_root,
+                instrument_id=instrument_id,
+                security_code=security_code,
+                run_id=run_id,
+                market="A",
+                limits=settings.snapshot_limits,
+                retry_policy=settings.quote_retry_policy,
+            )
+            sources.append(
+                {
+                    "source": source_name,
+                    "status": result.status,
+                    "fact_count": len(result.facts),
+                    "attempt_ids": [
+                        f"attempt:{attempt_id}"
+                        for attempt_id in result.attempt_ids
+                    ],
+                    "error_code": result.error_code,
+                }
+            )
+        except Exception as exc:
+            sources.append(
+                {
+                    "source": source_name,
+                    "status": "failed",
+                    "fact_count": 0,
+                    "attempt_ids": [],
+                    "error_code": "supplemental_refresh_error",
+                    "message": str(exc),
+                }
+            )
+    session.flush()
+    return {
+        "enabled": True,
+        "status": (
+            "accepted"
+            if all(source["status"] == "accepted" for source in sources)
+            else "partial"
+        ),
+        "sources": sources,
+    }
+
+
+def _source_attempts(
+    session: Session,
+    packet: dict[str, Any],
+) -> list[dict[str, Any]]:
+    attempt_ids = {
+        int(str(fact["source_attempt_id"]).removeprefix("attempt:"))
+        for fact in packet.get("facts", [])
+        if str(fact.get("source_attempt_id", "")).startswith("attempt:")
+        and str(fact["source_attempt_id"]).removeprefix("attempt:").isdigit()
+    }
+    if not attempt_ids:
+        return []
+    attempts = session.scalars(
+        select(SourceFetchAttempt)
+        .where(SourceFetchAttempt.id.in_(attempt_ids))
+        .order_by(SourceFetchAttempt.id)
+    ).all()
+    return [
+        {
+            "attempt_id": f"attempt:{attempt.id}",
+            "attempt_number": attempt.attempt_number,
+            "provider": attempt.provider,
+            "adapter_id": attempt.adapter_id,
+            "adapter_version": attempt.adapter_version,
+            "metric_group": attempt.metric_group,
+            "market": attempt.market,
+            "outcome": attempt.outcome,
+            "http_status": attempt.http_status,
+            "error_code": attempt.error_code,
+            "error_message": attempt.error_message,
+            "retryable": attempt.retryable,
+            "snapshot_id": (
+                f"snap:{attempt.snapshot_id}"
+                if attempt.snapshot_id is not None
+                else None
+            ),
+        }
+        for attempt in attempts
+    ]
+
+
+def _snapshot_files(
+    session: Session,
+    storage_root: Path,
+    packet: dict[str, Any],
+) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for snapshot in packet.get("source_snapshots", []):
+        snapshot_id = str(snapshot["snapshot_id"])
+        if not snapshot_id.startswith("snap:"):
+            continue
+        try:
+            numeric_id = int(snapshot_id.removeprefix("snap:"))
+        except ValueError:
+            continue
+        row = session.get(SourceSnapshot, numeric_id)
+        if row is None:
+            continue
+        path = storage_root / "source_snapshots" / row.storage_path
+        files[snapshot_id] = path.read_bytes()
+    return files
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _shadow_status(
@@ -573,22 +918,38 @@ def _previous_packet(
         .limit(1)
     )
     if previous_run is None or not previous_run.bundle_path:
-        return {"packet": None, "judgment": None, "bundle_sha256": None}
+        return {
+            "packet": None,
+            "judgment": None,
+            "bundle_sha256": None,
+            "run_id": None,
+        }
     bundle_path = (storage_root / previous_run.bundle_path).resolve()
     root = storage_root.resolve()
     if bundle_path != root and root not in bundle_path.parents:
-        return {"packet": None, "judgment": None, "bundle_sha256": None}
+        return {
+            "packet": None,
+            "judgment": None,
+            "bundle_sha256": None,
+            "run_id": None,
+        }
     try:
         verification = verify_publication_bundle(
             bundle_path,
             expected_sha256=previous_run.bundle_sha256,
         )
     except PublicationError:
-        return {"packet": None, "judgment": None, "bundle_sha256": None}
+        return {
+            "packet": None,
+            "judgment": None,
+            "bundle_sha256": None,
+            "run_id": None,
+        }
     return {
         "packet": verification.artifacts["valuation_packet"],
         "judgment": verification.artifacts["llm_judgment"],
         "bundle_sha256": verification.bundle_sha256,
+        "run_id": previous_run.run_id,
     }
 
 
@@ -599,6 +960,7 @@ def _shadow_failure(
     error_code: str,
     message: str,
     instrument_id: int | None = None,
+    supplemental: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     output_dir = settings.storage_root / "shadow_runs" / f"job-{job.id}"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -612,6 +974,7 @@ def _shadow_failure(
         "ranking_modified": False,
         "error_code": error_code,
         "message": message,
+        "supplemental_refresh": supplemental,
     }
     _write_json(output_dir / "shadow_failure.json", result)
     return result

@@ -313,6 +313,48 @@ FAIR_VALUE_RANGE_DEFINITION = ModelDefinition(
 )
 
 
+AFTER_TAX_DIVIDEND_FORMULA = _formula(
+    "after_tax_dividend_yield.v1",
+    r"$Y_{after}=Y_{pre}\times(1-t)$",
+    "税前股息率乘以税后留存比例得到税后股息率。",
+)
+
+
+def _after_tax_dividend_yield(inputs: ModelInputs) -> ModelCalculation:
+    pretax = _number(inputs, "yield_pretax")
+    tax_rate = _number(inputs, "tax_rate")
+    if pretax < 0:
+        raise ValueError("yield_pretax cannot be negative")
+    if not 0 <= tax_rate <= 1:
+        raise ValueError("tax_rate must be between 0 and 1")
+    after_tax = pretax * (1 - tax_rate)
+    return ModelCalculation(
+        outputs={"dividend_yield_after_tax": after_tax},
+        nodes=(
+            make_node(
+                AFTER_TAX_DIVIDEND_DEFINITION,
+                node_id="dividend.after_tax_yield",
+                inputs={
+                    "yield_pretax": _ref(inputs, "yield_pretax"),
+                    "tax_rate": _ref(inputs, "tax_rate"),
+                },
+                output=after_tax,
+            ),
+        ),
+    )
+
+
+AFTER_TAX_DIVIDEND_DEFINITION = ModelDefinition(
+    model_id="after_tax_dividend_yield",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=("yield_pretax", "tax_rate"),
+    output_keys=("dividend_yield_after_tax",),
+    formula=AFTER_TAX_DIVIDEND_FORMULA,
+    calculator=_after_tax_dividend_yield,
+)
+
+
 def _number(inputs: ModelInputs, key: str) -> float:
     value = inputs.values.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):

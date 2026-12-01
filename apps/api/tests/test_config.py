@@ -16,6 +16,7 @@ def test_relative_storage_root_resolves_from_project_root() -> None:
 def test_pipeline_mode_defaults_to_legacy_and_allows_shadow() -> None:
     assert Settings(_env_file=None).valuation_pipeline_mode == "legacy"
     assert Settings(_env_file=None).shadow_llm_enabled is False
+    assert Settings(_env_file=None).shadow_supplemental_refresh_enabled is False
     assert (
         Settings(
             _env_file=None,

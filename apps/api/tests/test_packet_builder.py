@@ -38,6 +38,7 @@ from app.models import (
     Instrument,
     JobRun,
     Listing,
+    MacroObservation,
     QuoteObservation,
     SourceSnapshot,
     ValuationReport,
@@ -45,6 +46,7 @@ from app.models import (
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.pipeline import run_valuation_with_shadow
 from app.services.revaluation import ValuationBlocked
+from app.valuation.replay import replay_publication
 
 EASTMONEY_FIXTURES = Path(__file__).parent / "fixtures" / "eastmoney"
 REPORT_FILES = {
@@ -528,6 +530,7 @@ def test_shadow_pipeline_writes_audit_without_candidate_or_ranking(
     assert shadow["model_status"] == "not_run"
     assert shadow["candidate_created"] is False
     assert shadow["ranking_modified"] is False
+    assert shadow["supplemental_refresh"]["enabled"] is False
     assert shadow["primary_report_id"] == 999
     assert (Path(shadow["artifact_dir"]) / "shadow_result.json").is_file()
     assert (Path(shadow["artifact_dir"]) / "valuation_packet.json").is_file()
@@ -644,10 +647,6 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
             ("valuation.pe_ttm", "x", 7.02),
             ("dividend.yield_after_tax", "%", 4.2),
             ("valuation.pb_percentile", "%", 30.0),
-            ("macro.rf_cny", "%", 1.65),
-            ("macro.rf_usd", "%", 4.2),
-            ("macro.usd_cny", "CNY/USD", 7.1),
-            ("macro.hkd_cny", "CNY/HKD", 0.91),
         ),
         start=1,
     ):
@@ -675,6 +674,23 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
                 source_locator=f"shadow.{metric_code}",
                 parser_version="shadow.card.1.0.0",
                 quality_status="verified",
+            )
+        )
+    for key, value, unit in (
+        ("rf_cny", 1.65, "%"),
+        ("rf_usd", 4.2, "%"),
+        ("usd_cny", 7.1, "CNY/USD"),
+        ("hkd_cny", 0.91, "CNY/HKD"),
+    ):
+        session.add(
+            MacroObservation(
+                key=key,
+                as_of=date(2026, 11, 27),
+                observed_at=datetime(2026, 11, 27, 8, 0),
+                value=value,
+                unit=unit,
+                source="test.macro",
+                raw={},
             )
         )
     job = JobRun(
@@ -707,6 +723,17 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
     assert (artifact_dir / "card_assembly_input.json").is_file()
     assert (artifact_dir / "card.json").is_file()
     assert (artifact_dir / "validation_report.json").is_file()
+    bundle = shadow["bundle"]
+    assert bundle["status"] == "completed"
+    replay = replay_publication(
+        tmp_path / bundle["path"],
+        output_dir=tmp_path / "shadow-replay",
+    )
+    assert replay.report["status"] == "passed"
+    assert replay.card == json.loads(
+        (artifact_dir / "card.json").read_text(encoding="utf-8")
+    )
+    assert shadow["replayable"] is True
     assert shadow["candidate_created"] is False
     assert shadow["ranking_modified"] is False
     assert session.query(ValuationReport).count() == 0

@@ -102,6 +102,10 @@ Shadow defaults to packet/change-set audit with `awaiting_judgment`, avoiding im
 
 After analysis models finish, shadow runs fair-range, safety-margin, expected-return, position-allocation, price-ladder, and maximum-drawdown models, then attempts schema 1.2 card assembly. Cards require traceable PE, after-tax dividend yield, PB percentile, macro rates/FX, and stress price inputs. Missing data yields `card_blocked`; success writes `card_assembly_input.json`, `card.json`, and `validation_report.json` with status `card_completed`. Neither path creates a ValuationReport or recalculates rankings.
 
+With `SHADOW_SUPPLEMENTAL_REFRESH_ENABLED=true`, shadow explicitly refreshes A-share valuation history and dividend data before the packet; this is disabled by default to avoid unexpected network calls. The valuation-history normalizer derives `valuation.pb_percentile` from the PB series available at that time. A versioned `after_tax_dividend_yield` model converts reported yield with the judgment tax assumption. Available `rf_cny`, `rf_usd`, `usd_cny`, and `hkd_cny` MacroObservations are injected into the packet with observation references.
+
+When status is `card_completed`, shadow produces a complete `publication_bundle.json` under `storage/shadow_bundles/`, including packet, change sets, judgment, models, trace, card, validation, context, token usage, attempts, and raw source snapshots. The bundle supports the same verify/replay path as production publications but still never writes a formal ValuationRun, ValuationReport, or ranking.
+
 Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, complete card-value sources, financial collection orchestration, and candidate publication still need to be wired to the worker.
 
 ## Deterministic model engine
