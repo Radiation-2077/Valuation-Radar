@@ -137,6 +137,51 @@
       "evidence_refs": [
         "fact:roe"
       ]
+    },
+    {
+      "key": "stress_price",
+      "value": 7.9,
+      "unit": "CNY/share",
+      "reason": "压力情景下的价格下沿",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    },
+    {
+      "key": "expected_dividend",
+      "value": 4.2,
+      "unit": "%",
+      "reason": "当前税后股息率作为年度现金回报假设",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    },
+    {
+      "key": "expected_growth",
+      "value": 3.0,
+      "unit": "%",
+      "reason": "长期增长假设",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    },
+    {
+      "key": "expected_fx",
+      "value": 0.0,
+      "unit": "%",
+      "reason": "本币估值不计汇率贡献",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    },
+    {
+      "key": "expected_valuation",
+      "value": 0.0,
+      "unit": "%",
+      "reason": "不把估值修复计入基准收益",
+      "evidence_refs": [
+        "fact:roe"
+      ]
     }
   ],
   "model_selection": [

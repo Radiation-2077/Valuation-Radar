@@ -478,14 +478,24 @@ const jobColumns = computed<DataTableColumns<Job>>(() => {
         return h("span", { class: "job-action-empty" }, "—");
       }
       const status = String(shadow.status);
+      const succeeded = [
+        "accepted",
+        "model_completed",
+        "card_completed",
+      ].includes(status);
+      const waitingOrBlocked = [
+        "awaiting_judgment",
+        "blocked",
+        "card_blocked",
+      ].includes(status);
       return h(
         NTag,
         {
           size: "small",
           type:
-            status === "accepted"
+            succeeded
               ? "success"
-              : status === "blocked"
+              : waitingOrBlocked
                 ? "warning"
                 : "error",
           bordered: false,

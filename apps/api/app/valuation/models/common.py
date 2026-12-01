@@ -262,6 +262,57 @@ POSITION_PRICE_LADDER_DEFINITION = ModelDefinition(
 )
 
 
+FAIR_RANGE_FORMULA = _formula(
+    "fair_value_range.v1",
+    r"$FV_{low}=FV(1-d_{low}),\quad FV_{high}=FV(1+d_{high})$",
+    "当分析方法只给出单一合理价值时，按版本化场景间距生成低中高展示区间。",
+)
+
+
+def _fair_value_range(inputs: ModelInputs) -> ModelCalculation:
+    fair_value = _positive(inputs, "fair_value")
+    low_factor = float(inputs.parameters["low_factor"])
+    high_factor = float(inputs.parameters["high_factor"])
+    if not 0 < low_factor <= 1 <= high_factor:
+        raise ValueError("fair range factors must satisfy 0 < low <= 1 <= high")
+    outputs = {
+        "fair_price_low": fair_value * low_factor,
+        "fair_price_mid": fair_value,
+        "fair_price_high": fair_value * high_factor,
+    }
+    return ModelCalculation(
+        outputs=outputs,
+        nodes=tuple(
+            make_node(
+                FAIR_VALUE_RANGE_DEFINITION,
+                node_id=f"range.fair_price_{level}",
+                inputs={
+                    "fair_value": _ref(inputs, "fair_value"),
+                    "factor": f"parameter:{level}_factor",
+                },
+                output=outputs[f"fair_price_{level}"],
+            )
+            for level in ("low", "mid", "high")
+        ),
+    )
+
+
+FAIR_VALUE_RANGE_DEFINITION = ModelDefinition(
+    model_id="fair_value_range",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=("fair_value",),
+    output_keys=(
+        "fair_price_low",
+        "fair_price_mid",
+        "fair_price_high",
+    ),
+    formula=FAIR_RANGE_FORMULA,
+    calculator=_fair_value_range,
+    parameter_defaults={"low_factor": 0.85, "high_factor": 1.15},
+)
+
+
 def _number(inputs: ModelInputs, key: str) -> float:
     value = inputs.values.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):

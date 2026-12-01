@@ -100,6 +100,8 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 
 shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，不会自动消耗 Codex token。设置 `SHADOW_LLM_ENABLED=true` 后，才运行无网络 judgment；判断完成后按模型 registry 计划并执行所选模型，写入 `llm_judgment.json`、`model_results.json` 和 `calculation_trace.json`。模型输入必须来自 packet 事实或 judgment 假设，缺值形成结构化 blocked，不允许猜测。当前已为 PB-ROE、P/EV、正常化盈利 PE、Gordon 和 PEG 提供 point-in-time 输入计划。
 
+分析模型完成后，影子流程继续运行合理区间、安全边际、预期收益、仓位档位、仓位价格阶梯和最大回撤模型，并尝试组装 schema 1.2 卡片。卡片还需要可溯源的 PE、税后股息率、PB 历史分位、宏观利率/汇率和 stress price；任一缺失时状态为 `card_blocked`。成功时写入 `card_assembly_input.json`、`card.json` 和 `validation_report.json`，状态为 `card_completed`。无论成功或阻塞，都不会创建 ValuationReport 或重算排名。
+
 shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
 
 ## 确定性模型引擎

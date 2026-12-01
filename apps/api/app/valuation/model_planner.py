@@ -76,6 +76,244 @@ def plan_selected_models(
     return planned
 
 
+def plan_shadow_card_models(
+    packet: dict[str, Any],
+    judgment: dict[str, Any],
+    analysis_results: list[dict[str, Any]],
+) -> list[PlannedModel]:
+    facts = _latest_facts(packet)
+    assumptions = {
+        str(item["key"]): item
+        for item in judgment.get("assumptions", [])
+    }
+    current_price = _first_fact(
+        facts,
+        ("quote.price_cn", "quote.price_a", "quote.price_h", "quote.price_us"),
+    )
+    errors: list[dict[str, str]] = []
+    planned: list[PlannedModel] = []
+    range_result = next(
+        (
+            result
+            for result in analysis_results
+            if {
+                "fair_price_low",
+                "fair_price_mid",
+                "fair_price_high",
+            }.issubset(result.get("outputs", {}))
+        ),
+        None,
+    )
+    if range_result is None:
+        fair_result = next(
+            (
+                result
+                for result in analysis_results
+                if isinstance(
+                    result.get("outputs", {}).get("fair_price"),
+                    (int, float),
+                )
+                or isinstance(
+                    result.get("outputs", {}).get("fair_value"),
+                    (int, float),
+                )
+            ),
+            None,
+        )
+        if fair_result is None:
+            errors.append(
+                _error(
+                    "fair_value_range",
+                    "fair_value",
+                    "selected analysis models produced no fair value",
+                )
+            )
+            raise ModelPlanningError(errors)
+        fair_value = fair_result["outputs"].get(
+            "fair_price",
+            fair_result["outputs"].get("fair_value"),
+        )
+        fair_ref = (
+            f"model:{fair_result['model_id']}.outputs."
+            + (
+                "fair_price"
+                if "fair_price" in fair_result["outputs"]
+                else "fair_value"
+            )
+        )
+        range_definition = get_model("fair_value_range")
+        planned.append(
+            PlannedModel(
+                definition=range_definition,
+                inputs=ModelInputs(
+                    values={"fair_value": fair_value},
+                    refs={"fair_value": fair_ref},
+                ),
+            )
+        )
+        range_refs = {
+            key: f"model:fair_value_range.outputs.{key}"
+            for key in (
+                "fair_price_low",
+                "fair_price_mid",
+                "fair_price_high",
+            )
+        }
+        range_values = {
+            "fair_price_low": float(fair_value) * 0.85,
+            "fair_price_mid": float(fair_value),
+            "fair_price_high": float(fair_value) * 1.15,
+        }
+        range_id = "fair_value_range"
+    else:
+        range_id = str(range_result["model_id"])
+        range_refs = {
+            key: f"model:{range_id}.outputs.{key}"
+            for key in (
+                "fair_price_low",
+                "fair_price_mid",
+                "fair_price_high",
+            )
+        }
+        range_values = {
+            key: float(range_result["outputs"][key])
+            for key in range_refs
+        }
+    if current_price is None:
+        errors.append(
+            _error("safety_margin", "current_price", "missing current price")
+        )
+    else:
+        planned.append(
+            PlannedModel(
+                definition=get_model("safety_margin"),
+                inputs=ModelInputs(
+                    values={
+                        "fair_value": range_values["fair_price_mid"],
+                        "current_price": float(current_price["value"]),
+                    },
+                    refs={
+                        "fair_value": range_refs["fair_price_mid"],
+                        "current_price": str(current_price["fact_id"]),
+                    },
+                ),
+            )
+        )
+    expected_values = {
+        "dividend": _assumption_or_fact(
+            assumptions,
+            facts,
+            "expected_dividend",
+            ("dividend.yield_after_tax", "dividend.yield_reported"),
+            errors,
+            "expected_return_total",
+        ),
+        "growth": _assumption_or_fact(
+            assumptions,
+            facts,
+            "expected_growth",
+            (),
+            errors,
+            "expected_return_total",
+        ),
+        "fx": _assumption_or_fact(
+            assumptions,
+            facts,
+            "expected_fx",
+            (),
+            errors,
+            "expected_return_total",
+        ),
+        "valuation": _assumption_or_fact(
+            assumptions,
+            facts,
+            "expected_valuation",
+            (),
+            errors,
+            "expected_return_total",
+        ),
+    }
+    expected_refs = {
+        "dividend": (
+            "assumption:expected_dividend"
+            if "expected_dividend" in assumptions
+            else _fact_ref_for_any(
+                facts,
+                ("dividend.yield_after_tax", "dividend.yield_reported"),
+            )
+        ),
+        "growth": "assumption:expected_growth",
+        "fx": "assumption:expected_fx",
+        "valuation": "assumption:expected_valuation",
+    }
+    if not errors:
+        planned.append(
+            PlannedModel(
+                definition=get_model("expected_return_total"),
+                inputs=ModelInputs(
+                    values=expected_values,
+                    refs=expected_refs,
+                ),
+            )
+        )
+    planned.append(
+        PlannedModel(
+            definition=get_model("position_tranches"),
+            inputs=ModelInputs(values={}),
+        )
+    )
+    planned.append(
+        PlannedModel(
+            definition=get_model("position_price_ladder"),
+            inputs=ModelInputs(
+                values={
+                    "current_price": (
+                        float(current_price["value"])
+                        if current_price is not None
+                        else 0.0
+                    ),
+                    "fair_low": range_values["fair_price_low"],
+                },
+                refs={
+                    "current_price": (
+                        str(current_price["fact_id"])
+                        if current_price is not None
+                        else ""
+                    ),
+                    "fair_low": range_refs["fair_price_low"],
+                },
+            ),
+        )
+    )
+    stress_price = _assumption(
+        assumptions,
+        "stress_price",
+        errors,
+        "maximum_drawdown",
+    )
+    if current_price is not None:
+        planned.append(
+            PlannedModel(
+                definition=get_model("maximum_drawdown"),
+                inputs=ModelInputs(
+                    values={
+                        "stress_value": (
+                            stress_price if stress_price is not None else 0.0
+                        ),
+                        "current_price": float(current_price["value"]),
+                    },
+                    refs={
+                        "stress_value": "assumption:stress_price",
+                        "current_price": str(current_price["fact_id"]),
+                    },
+                ),
+            )
+        )
+    if errors:
+        raise ModelPlanningError(errors)
+    return planned
+
+
 def _build_pb_roe(
     *,
     packet: dict[str, Any],
@@ -349,6 +587,43 @@ def _assumption(
         )
         return None
     return float(value)
+
+
+def _assumption_or_fact(
+    assumptions: dict[str, dict[str, Any]],
+    facts: dict[str, dict[str, Any]],
+    key: str,
+    fallback_codes: tuple[str, ...],
+    errors: list[dict[str, str]],
+    model_id: str,
+) -> float:
+    assumption = _assumption(assumptions, key, [], model_id)
+    if assumption is not None:
+        return assumption
+    if not any(error["model_id"] == model_id and error["field"] == key for error in errors):
+        for code in fallback_codes:
+            fact = facts.get(code)
+            if fact is not None and isinstance(fact.get("value"), (int, float)):
+                return float(fact["value"])
+        errors.append(
+            _error(
+                model_id,
+                key,
+                f"missing judgment assumption: {key}",
+            )
+        )
+    return 0.0
+
+
+def _fact_ref_for_any(
+    facts: dict[str, dict[str, Any]],
+    codes: tuple[str, ...],
+) -> str:
+    for code in codes:
+        fact = facts.get(code)
+        if fact is not None:
+            return str(fact["fact_id"])
+    return ""
 
 
 def _inputs(

@@ -22,6 +22,58 @@ QUOTE_REQUIREMENT = MetricRequirement(
     max_age_days=7,
 )
 
+CARD_METRIC_REQUIREMENTS = (
+    MetricRequirement(
+        metric_code="valuation.pe_ttm",
+        unit="x",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="valuation.pb_percentile",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="dividend.yield_after_tax",
+        unit="%",
+        max_age_days=550,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="macro.rf_cny",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="macro.rf_usd",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="macro.usd_cny",
+        unit="CNY/USD",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="macro.hkd_cny",
+        unit="CNY/HKD",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+)
+
 PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
     "financial": (
         QUOTE_REQUIREMENT,
@@ -45,6 +97,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
             metric_code="book_value_per_share",
             unit="CNY/share",
         ),
+        *CARD_METRIC_REQUIREMENTS,
     ),
     "stable": (
         QUOTE_REQUIREMENT,
@@ -59,6 +112,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
         MetricRequirement("roe_weighted", "%"),
         MetricRequirement("eps_basic", "CNY/share"),
         MetricRequirement("book_value_per_share", "CNY/share"),
+        *CARD_METRIC_REQUIREMENTS,
     ),
     "cyclical": (
         QUOTE_REQUIREMENT,
@@ -72,6 +126,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
         MetricRequirement("total_assets", "CNY"),
         MetricRequirement("total_liabilities", "CNY"),
         MetricRequirement("book_value_per_share", "CNY/share"),
+        *CARD_METRIC_REQUIREMENTS,
     ),
     "etf": (
         MetricRequirement("quote.price", "", source_kind="quote", max_age_days=7),
@@ -81,6 +136,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
             max_age_days=10,
             period_types=("point_in_time",),
         ),
+        *CARD_METRIC_REQUIREMENTS,
     ),
 }
 

@@ -100,6 +100,8 @@ Production rollout currently has two stages:
 
 Shadow defaults to packet/change-set audit with `awaiting_judgment`, avoiding implicit Codex token use. With `SHADOW_LLM_ENABLED=true`, it runs the network-disabled judgment layer and then executes selected registry models, saving `llm_judgment.json`, `model_results.json`, and `calculation_trace.json`. Every model input must map to a packet fact or judgment assumption; missing inputs become structured blocks. Point-in-time planners currently cover PB-ROE, P/EV, normalized-earnings PE, Gordon, and PEG.
 
+After analysis models finish, shadow runs fair-range, safety-margin, expected-return, position-allocation, price-ladder, and maximum-drawdown models, then attempts schema 1.2 card assembly. Cards require traceable PE, after-tax dividend yield, PB percentile, macro rates/FX, and stress price inputs. Missing data yields `card_blocked`; success writes `card_assembly_input.json`, `card.json`, and `validation_report.json` with status `card_completed`. Neither path creates a ValuationReport or recalculates rankings.
+
 Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, complete card-value sources, financial collection orchestration, and candidate publication still need to be wired to the worker.
 
 ## Deterministic model engine

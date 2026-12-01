@@ -129,7 +129,10 @@ def build_valuation_packet(
             "missing": [],
             "warnings": quality.warnings,
             "crosscheck_failures": [],
-            "omissions": quality.omissions,
+            "omissions": [
+                item["reason"]
+                for item in quality.omissions
+            ],
         },
         "collection_result_sha256": collection["collection_result_sha256"],
         "packet_sha256": "",

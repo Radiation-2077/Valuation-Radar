@@ -32,6 +32,11 @@ DEFAULT_ASSUMPTION_RANGES = {
     "pev_mid": (0.0, 5.0),
     "pev_high": (0.0, 5.0),
     "stress_value": (0.0, 10_000_000.0),
+    "stress_price": (0.0, 10_000_000.0),
+    "expected_dividend": (-20.0, 30.0),
+    "expected_growth": (-20.0, 30.0),
+    "expected_fx": (-30.0, 30.0),
+    "expected_valuation": (-80.0, 80.0),
 }
 
 

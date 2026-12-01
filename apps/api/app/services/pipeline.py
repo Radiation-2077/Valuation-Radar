@@ -22,10 +22,20 @@ from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import Instrument, JobRun, ValuationReport, ValuationRun
 from app.services.job_events import append_job_event
 from app.services.revaluation import ValuationPaused, ValuationStopped
-from app.valuation.engine import execute_models_cached
-from app.valuation.model_planner import ModelPlanningError, plan_selected_models
+from app.valuation.engine import (
+    ModelCacheStats,
+    build_calculation_trace,
+    execute_models_cached,
+    sha256_json,
+)
+from app.valuation.model_planner import (
+    ModelPlanningError,
+    plan_selected_models,
+    plan_shadow_card_models,
+)
 from app.valuation.publication import PublicationError, verify_publication_bundle
 from app.valuation.registry import REGISTRY_VERSION
+from app.valuation.shadow_card import ShadowCardBlocked, build_shadow_card
 
 LegacyRunner = Callable[..., ValuationReport]
 
@@ -206,6 +216,21 @@ def run_shadow_audit(
                     if trace_fields.get("model_status") == "completed"
                     else None
                 ),
+                "card_assembly_input": (
+                    "card_assembly_input.json"
+                    if trace_fields.get("card_status") == "completed"
+                    else None
+                ),
+                "card": (
+                    "card.json"
+                    if trace_fields.get("card_status") == "completed"
+                    else None
+                ),
+                "validation_report": (
+                    "validation_report.json"
+                    if trace_fields.get("card_status") == "completed"
+                    else None
+                ),
             },
         }
         _write_json(staging / "shadow_result.json", result)
@@ -352,6 +377,96 @@ def _run_shadow_judgment_and_models(
         }
     _write_json(staging / "model_results.json", model_results)
     _write_json(staging / "calculation_trace.json", trace)
+    try:
+        card_models = plan_shadow_card_models(
+            packet_result.packet,
+            judgment,
+            model_results,
+        )
+        existing_ids = {str(item["model_id"]) for item in model_results}
+        card_jobs = [
+            (item.definition, item.inputs)
+            for item in card_models
+            if item.definition.model_id not in existing_ids
+        ]
+        if card_jobs:
+            additional_results, _, additional_stats = execute_models_cached(
+                run_id=shadow_id,
+                jobs=card_jobs,
+                registry_version=REGISTRY_VERSION,
+            )
+            model_results.extend(additional_results)
+            cache_stats = ModelCacheStats(
+                computed=(
+                    cache_stats.computed
+                    + additional_stats.computed
+                ),
+                reused=(
+                    cache_stats.reused
+                    + additional_stats.reused
+                ),
+            )
+        trace = build_calculation_trace(
+            run_id=shadow_id,
+            model_results=model_results,
+            registry_version=REGISTRY_VERSION,
+        )
+        shadow_card = build_shadow_card(
+            run_id=shadow_id,
+            packet=packet_result.packet,
+            judgment=judgment,
+            model_results=model_results,
+            generated_at=datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+        )
+    except (ModelPlanningError, ShadowCardBlocked) as exc:
+        errors = (
+            exc.errors
+            if isinstance(exc, ModelPlanningError)
+            else [{"code": exc.code, "message": str(exc)}]
+        )
+        _write_json(staging / "shadow_card_errors.json", {"errors": errors})
+        _write_json(staging / "model_results.json", model_results)
+        _write_json(staging / "calculation_trace.json", trace)
+        return {
+            "judgment_status": judgment_status,
+            "judgment_error": judgment_error,
+            "model_status": "completed",
+            "model_ids": [item["model_id"] for item in model_results],
+            "model_cache": {
+                "computed": list(cache_stats.computed),
+                "reused": list(cache_stats.reused),
+            },
+            "llm_calls": llm_calls,
+            "card_status": "blocked",
+            "card_errors": errors,
+        }
+    except Exception as exc:
+        _write_json(staging / "model_results.json", model_results)
+        _write_json(staging / "calculation_trace.json", trace)
+        return {
+            "judgment_status": judgment_status,
+            "judgment_error": judgment_error,
+            "model_status": "completed",
+            "model_ids": [item["model_id"] for item in model_results],
+            "model_cache": {
+                "computed": list(cache_stats.computed),
+                "reused": list(cache_stats.reused),
+            },
+            "llm_calls": llm_calls,
+            "card_status": "failed",
+            "card_error": str(exc),
+        }
+    _write_json(staging / "model_results.json", model_results)
+    _write_json(staging / "calculation_trace.json", trace)
+    _write_json(
+        staging / "card_assembly_input.json",
+        shadow_card.assembly_input,
+    )
+    _write_json(staging / "card.json", shadow_card.card)
+    _write_json(
+        staging / "validation_report.json",
+        shadow_card.validation_report,
+    )
     return {
         "judgment_status": judgment_status,
         "judgment_error": judgment_error,
@@ -362,7 +477,12 @@ def _run_shadow_judgment_and_models(
             "reused": list(cache_stats.reused),
         },
         "llm_calls": llm_calls,
-        "card_status": "not_run_shadow_stage_2",
+        "card_status": (
+            "completed"
+            if shadow_card.validation_report["status"] == "passed"
+            else "blocked"
+        ),
+        "card_sha256": sha256_json(shadow_card.card),
     }
 
 
@@ -379,6 +499,11 @@ def _shadow_status(
         return "blocked"
     model_status = trace_fields.get("model_status")
     if model_status == "completed":
+        card_status = trace_fields.get("card_status")
+        if card_status == "completed":
+            return "card_completed"
+        if card_status in {"blocked", "failed"}:
+            return "card_blocked" if card_status == "blocked" else "failed"
         return "model_completed"
     if model_status in {"blocked", "failed"}:
         return "blocked" if model_status == "blocked" else "failed"

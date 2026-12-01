@@ -34,7 +34,7 @@ class QualityReport:
     resolved: dict[str, ResolvedMetric]
     issues: list[QualityIssue]
     warnings: list[str]
-    omissions: list[str]
+    omissions: list[dict[str, str]]
     selected_snapshot_ids: set[int]
     selected_attempt_ids: set[int]
 
@@ -69,7 +69,7 @@ def evaluate_quality(
     resolved: dict[str, ResolvedMetric] = {}
     issues: list[QualityIssue] = []
     warnings: list[str] = []
-    omissions: list[str] = []
+    omissions: list[dict[str, str]] = []
     selected_snapshot_ids: set[int] = set()
     selected_attempt_ids: set[int] = set()
 
@@ -113,7 +113,12 @@ def evaluate_quality(
                 message = f"缺少行情市场：{', '.join(missing_markets)}"
                 if requirement.optional:
                     warnings.append(message)
-                    omissions.append(message)
+                    omissions.append(
+                        {
+                            "metric_code": requirement.metric_code,
+                            "reason": message,
+                        }
+                    )
                 else:
                     issues.append(
                         QualityIssue(
@@ -134,7 +139,12 @@ def evaluate_quality(
             message = f"缺少必需事实：{requirement.metric_code}"
             if requirement.optional:
                 warnings.append(message)
-                omissions.append(message)
+                omissions.append(
+                    {
+                        "metric_code": requirement.metric_code,
+                        "reason": message,
+                    }
+                )
             else:
                 issues.append(
                     QualityIssue(
@@ -243,7 +253,12 @@ def evaluate_quality(
         resolved=resolved,
         issues=_deduplicate_issues(issues),
         warnings=list(dict.fromkeys(warnings)),
-        omissions=list(dict.fromkeys(omissions)),
+            omissions=list(
+                {
+                    (item["metric_code"], item["reason"]): item
+                    for item in omissions
+                }.values()
+            ),
         selected_snapshot_ids=selected_snapshot_ids,
         selected_attempt_ids=selected_attempt_ids,
     )

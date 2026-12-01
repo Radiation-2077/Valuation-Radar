@@ -614,15 +614,101 @@ def test_shadow_pipeline_runs_judgment_and_selected_models_without_candidate(
     assert result is report
     session.refresh(job)
     shadow = job.details["shadow_pipeline"]
-    assert shadow["status"] == "model_completed"
+    assert shadow["status"] == "card_blocked"
     assert shadow["judgment_status"] == "completed"
     assert shadow["model_status"] == "completed"
-    assert shadow["model_ids"] == ["pb_roe"]
+    assert "pb_roe" in shadow["model_ids"]
+    assert shadow["card_status"] == "blocked"
     assert shadow["llm_calls"] == 1
     assert shadow["candidate_created"] is False
     assert (Path(shadow["artifact_dir"]) / "llm_judgment.json").is_file()
     assert (Path(shadow["artifact_dir"]) / "model_results.json").is_file()
     assert (Path(shadow["artifact_dir"]) / "calculation_trace.json").is_file()
+    assert (Path(shadow["artifact_dir"]) / "shadow_card_errors.json").is_file()
+    assert session.query(ValuationReport).count() == 0
+
+
+def test_shadow_pipeline_assembles_complete_card_without_publishing(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    listing = session.scalar(
+        select(Listing).where(Listing.instrument_id == instrument.id)
+    )
+    quote = session.scalar(
+        select(QuoteObservation).where(QuoteObservation.listing_id == listing.id)
+    )
+    assert quote is not None
+    for index, (metric_code, unit, value) in enumerate(
+        (
+            ("valuation.pe_ttm", "x", 7.02),
+            ("dividend.yield_after_tax", "%", 4.2),
+            ("valuation.pb_percentile", "%", 30.0),
+            ("macro.rf_cny", "%", 1.65),
+            ("macro.rf_usd", "%", 4.2),
+            ("macro.usd_cny", "CNY/USD", 7.1),
+            ("macro.hkd_cny", "CNY/HKD", 0.91),
+        ),
+        start=1,
+    ):
+        session.add(
+            FactObservation(
+                fact_key=f"shadow-card-{index}",
+                instrument_id=instrument.id,
+                provider="test",
+                adapter_id="shadow.card",
+                metric_code=metric_code,
+                period_start=None,
+                period_end=date(2026, 11, 27),
+                period_type="point_in_time",
+                frequency="daily",
+                basis="reported",
+                currency="CNY",
+                unit=unit,
+                numeric_value=value,
+                observed_at=date(2026, 11, 27),
+                available_at=date(2026, 11, 27),
+                available_at_basis="fetched_at",
+                backtest_eligible=True,
+                source_snapshot_id=quote.source_snapshot_id,
+                source_attempt_id=quote.source_attempt_id,
+                source_locator=f"shadow.{metric_code}",
+                parser_version="shadow.card.1.0.0",
+                quality_status="verified",
+            )
+        )
+    job = JobRun(
+        job_type="valuation_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument.id}",
+        status="running",
+        phase="valuing",
+        idempotency_key="shadow-card-complete",
+    )
+    session.add(job)
+    session.commit()
+    report = SimpleNamespace(id=1001)
+    run_valuation_with_shadow(
+        session,
+        job,
+        Settings(
+            storage_root=tmp_path,
+            valuation_pipeline_mode="shadow",
+            shadow_llm_enabled=True,
+        ),
+        legacy_runner=lambda _session, _job, _settings: report,
+        judgment_executor=FakeShadowJudgmentExecutor(),
+    )
+    session.refresh(job)
+    shadow = job.details["shadow_pipeline"]
+    assert shadow["status"] == "card_completed"
+    assert shadow["card_status"] == "completed"
+    artifact_dir = Path(shadow["artifact_dir"])
+    assert (artifact_dir / "card_assembly_input.json").is_file()
+    assert (artifact_dir / "card.json").is_file()
+    assert (artifact_dir / "validation_report.json").is_file()
+    assert shadow["candidate_created"] is False
+    assert shadow["ranking_modified"] is False
     assert session.query(ValuationReport).count() == 0
 
 
