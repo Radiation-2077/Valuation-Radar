@@ -16,7 +16,7 @@ from app.services.job_lifecycle import (
     accumulate_execution_seconds,
     recover_interrupted_jobs,
 )
-from app.services.pipeline import run_valuation_with_shadow
+from app.services.pipeline import run_new_valuation, run_valuation_with_shadow
 from app.services.refresh import RefreshSummary, refresh_market_data
 from app.services.revaluation import (
     ValuationBlocked,
@@ -82,6 +82,8 @@ def process_next_job() -> bool:
                         settings,
                         legacy_runner=run_valuation_refresh,
                     )
+                elif settings.valuation_pipeline_mode == "new":
+                    report = run_new_valuation(session, job, settings)
                 else:
                     report = run_valuation_refresh(session, job, settings)
                 job.status = "succeeded"

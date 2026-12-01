@@ -128,7 +128,9 @@ Current real multi-path results: the financial A/H path produces a complete card
 
 Evidence lookup accepts both full packets and summary `key_metrics`. Snapshot text decoding prefers the `Content-Type` charset and decompresses only when gzip magic bytes are present, avoiding double decompression of bodies already decoded by the HTTP client.
 
-Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, source mapping, multi-instrument pilots, and candidate publication still need to be wired to the worker.
+Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review.
+
+`new` mode now creates deterministic single-instrument candidates. The worker runs packet, judgment, models, card assembly, and a publication bundle; only `card_completed` results are imported as `needs_review` with a formal `awaiting_review` run. Data, model, and card blocks remain under `new_runs/` and cannot create reports or alter rankings. Approval reuses the existing review, publication, and ranking chain. ETF remains explicitly blocked with `unsupported_path`; see `docs/etf-valuation-todo.md`.
 
 ## Deterministic model engine
 

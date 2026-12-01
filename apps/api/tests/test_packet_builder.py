@@ -40,12 +40,13 @@ from app.models import (
     Listing,
     MacroObservation,
     QuoteObservation,
+    RankingEntry,
     SourceSnapshot,
     ValuationReport,
     ValuationRun,
 )
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
-from app.services.pipeline import run_valuation_with_shadow
+from app.services.pipeline import run_new_valuation, run_valuation_with_shadow
 from app.services.revaluation import ValuationBlocked
 from app.valuation.replay import replay_publication
 
@@ -843,6 +844,104 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
     assert shadow["candidate_created"] is False
     assert shadow["ranking_modified"] is False
     assert session.query(ValuationReport).count() == 0
+
+
+def test_new_mode_publishes_candidate_without_ranking_until_review(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    listing = session.scalar(
+        select(Listing).where(Listing.instrument_id == instrument.id)
+    )
+    quote = session.scalar(
+        select(QuoteObservation).where(QuoteObservation.listing_id == listing.id)
+    )
+    assert quote is not None
+    for index, (metric_code, unit, value, period_type) in enumerate(
+        (
+            ("valuation.pe_ttm", "x", 7.02, "point_in_time"),
+            ("dividend.cash_per_share_pretax", "CNY/share", 1.2, "point_in_time"),
+            ("eps_basic", "CNY/share", 5.8, "ytd"),
+            ("valuation.pb_percentile", "%", 30.0, "point_in_time"),
+        ),
+        start=1,
+    ):
+        session.add(
+            FactObservation(
+                fact_key=f"new-mode-{index}",
+                instrument_id=instrument.id,
+                provider="test",
+                adapter_id="new.card",
+                metric_code=metric_code,
+                period_start=None,
+                period_end=date(2026, 11, 27),
+                period_type=period_type,
+                frequency="daily",
+                basis="reported",
+                currency="CNY",
+                unit=unit,
+                numeric_value=value,
+                observed_at=date(2026, 11, 27),
+                available_at=date(2026, 11, 27),
+                available_at_basis="fetched_at",
+                backtest_eligible=True,
+                source_snapshot_id=quote.source_snapshot_id,
+                source_attempt_id=quote.source_attempt_id,
+                source_locator=f"new.{metric_code}",
+                parser_version="new.card.1.0.0",
+                quality_status="verified",
+            )
+        )
+    for key, value, unit in (
+        ("rf_cny", 1.65, "%"),
+        ("rf_usd", 4.2, "%"),
+        ("usd_cny", 7.1, "CNY/USD"),
+        ("hkd_cny", 0.91, "CNY/HKD"),
+    ):
+        session.add(
+            MacroObservation(
+                key=key,
+                as_of=date(2026, 11, 27),
+                observed_at=datetime(2026, 11, 27, 8, 0),
+                value=value,
+                unit=unit,
+                source="test.macro",
+                raw={},
+            )
+        )
+    job = JobRun(
+        job_type="valuation_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument.id}",
+        status="running",
+        phase="valuing",
+        idempotency_key="new-candidate",
+    )
+    session.add(job)
+    session.commit()
+
+    report = run_new_valuation(
+        session,
+        job,
+        Settings(
+            storage_root=tmp_path,
+            valuation_pipeline_mode="new",
+            shadow_llm_enabled=True,
+        ),
+        judgment_executor=FakeShadowJudgmentExecutor(),
+    )
+    session.refresh(job)
+    assert report.status == "needs_review"
+    assert report.source == "new"
+    run = session.get(ValuationRun, report.valuation_run_id)
+    assert run is not None
+    assert run.status == "awaiting_review"
+    assert run.bundle_path is not None
+    assert job.related_valuation_run_id == run.id
+    assert job.details["pipeline_mode"] == "new"
+    assert job.details["new_pipeline"]["candidate_created"] is True
+    assert job.details["new_pipeline"]["ranking_modified"] is False
+    assert session.query(RankingEntry).count() == 0
 
 
 def test_shadow_audit_preserves_primary_block_without_creating_candidate(

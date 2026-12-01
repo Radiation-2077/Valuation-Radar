@@ -128,7 +128,9 @@ judgment 的 `model_selection` 只允许选择分析模型（PB-ROE、P/EV、正
 
 证据查询同时兼容完整 packet 和 packet summary 的 `key_metrics`；快照读取优先使用 `Content-Type` charset，并只在检测到 gzip magic bytes 时解压，避免把已经由 HTTP 客户端解压的正文再次按 gzip 解码。
 
-shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成全路径模型计划、来源映射、多标的试点和候选发布接入。
+shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。
+
+`new` 模式现已支持单标的确定性候选发布：worker 运行 packet、judgment、模型、卡片和 publication bundle，只有状态为 `card_completed` 时才导入为 `needs_review` 报告并创建正式 `awaiting_review` run；数据阻塞、模型阻塞和卡片阻塞只保留 `new_runs/` 审计，不创建报告或修改排名。批准后继续复用现有复核、发布和排名链。ETF 路径暂时明确返回 `unsupported_path`，TODO 见 `docs/etf-valuation-todo.md`。
 
 ## 确定性模型引擎
 

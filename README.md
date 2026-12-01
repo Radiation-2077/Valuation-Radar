@@ -53,6 +53,7 @@
 - 问 Codex：独立 `valuation-explain` skill 只读解释已发布 run 的事实、公式、假设和风险，支持按标的保存对话、引用、上下文哈希和版本关系。
 - 影子估值接入：`VALUATION_PIPELINE_MODE=shadow` 可并行验证新 packet、变更检测、可选 judgment、模型、卡片和可 replay bundle，并以审计 run 索引历史，不创建候选或修改排名。
 - 影子单次试点：`python -m app.cli valuation shadow --instrument-id <id> --llm --supplemental` 可对单标的执行并诊断新链路；`--force-judgment` 用于显式覆盖增量复用并刷新 judgment。
+- 新链候选：`python -m app.cli valuation new --instrument-id <id> --supplemental [--llm] [--approve]` 生成正式 `needs_review` 候选；默认不修改排名，`--approve` 仅用于本地快速验证完整复核链。
 - A/H 市场级模型：同一模型可按 `A/H` 分别计算，使用当地价格、汇率、EPS、BPS、DPS 和税率，不会跨市场复用数值。
 - 市场级折现率：A 股采用保守 `required_return_a=11.5%` 基线，H 股采用 `required_return_h=12.5%`，其中 `h_share_premium=1.0%`，旧 judgment 会迁移到该口径。
 - 港股历史分位：用未复权 H 股月收盘价、历史 HKD/CNY 和公告日已可见的 BPS 派生 PB 序列，至少 36 个月才计算分位，并保留三路来源快照和完整公式输入。

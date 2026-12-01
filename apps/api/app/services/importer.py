@@ -295,6 +295,8 @@ def _import_card(
 def import_candidate_card(
     session: Session,
     card_path: Path,
+    *,
+    source: str = "codex",
 ) -> ValuationReport:
     card = json.loads(card_path.read_text(encoding="utf-8"))
     validate_card(card, card_path)
@@ -307,7 +309,7 @@ def import_candidate_card(
         session,
         card,
         dict(card["presentation"]),
-        source="codex",
+        source=source,
         status="needs_review",
         apply_metadata=False,
     )

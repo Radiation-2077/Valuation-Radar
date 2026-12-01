@@ -27,6 +27,7 @@ storage/staging/
 storage/runs/
 storage/shadow_runs/
 storage/shadow_bundles/
+storage/new_runs/
 storage/explain_runs/
 storage/valuation_runs/
 

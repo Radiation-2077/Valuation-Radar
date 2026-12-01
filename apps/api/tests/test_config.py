@@ -1,8 +1,5 @@
 from pathlib import Path
 
-import pytest
-from pydantic import ValidationError
-
 from app.core.config import PROJECT_ROOT, Settings
 
 
@@ -13,7 +10,7 @@ def test_relative_storage_root_resolves_from_project_root() -> None:
     assert settings.staging_dir.is_absolute()
 
 
-def test_pipeline_mode_defaults_to_legacy_and_allows_shadow() -> None:
+def test_pipeline_mode_defaults_to_legacy_and_allows_shadow_and_new() -> None:
     assert Settings(_env_file=None).valuation_pipeline_mode == "legacy"
     assert Settings(_env_file=None).shadow_llm_enabled is False
     assert Settings(_env_file=None).shadow_force_judgment is False
@@ -25,8 +22,13 @@ def test_pipeline_mode_defaults_to_legacy_and_allows_shadow() -> None:
         ).valuation_pipeline_mode
         == "shadow"
     )
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, valuation_pipeline_mode="new")
+    assert (
+        Settings(
+            _env_file=None,
+            valuation_pipeline_mode="new",
+        ).valuation_pipeline_mode
+        == "new"
+    )
 
 
 def test_snapshot_and_retry_policy_settings_are_typed() -> None:

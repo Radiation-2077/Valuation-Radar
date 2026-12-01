@@ -4,7 +4,7 @@ import json
 import shutil
 import uuid
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -43,8 +43,14 @@ from app.models import (
     ValuationReport,
     ValuationRun,
 )
+from app.services.importer import import_candidate_card
 from app.services.job_events import append_job_event
-from app.services.revaluation import ValuationPaused, ValuationStopped
+from app.services.revaluation import (
+    ValuationBlocked,
+    ValuationPaused,
+    ValuationStopped,
+)
+from app.services.valuation_runs import publish_candidate_run
 from app.valuation.engine import (
     ModelCacheStats,
     build_calculation_trace,
@@ -109,6 +115,9 @@ def run_shadow_audit(
     primary_report_id: int | None,
     primary_error: str | None,
     judgment_executor: JudgmentExecutor | None = None,
+    pipeline_mode: str = "shadow",
+    index_run: bool = True,
+    publish_bundle_artifact: bool = True,
 ) -> dict[str, Any]:
     instrument_id = _instrument_id(job.scope)
     instrument = session.get(Instrument, instrument_id)
@@ -118,9 +127,10 @@ def run_shadow_audit(
             job,
             error_code="instrument_missing",
             message=f"instrument {instrument_id} does not exist",
+            pipeline_mode=pipeline_mode,
         )
     as_of = datetime.now(ZoneInfo(settings.timezone)).date()
-    shadow_id = f"shadow:{job.id}:{uuid.uuid4().hex[:12]}"
+    shadow_id = f"{pipeline_mode}:{job.id}:{uuid.uuid4().hex[:12]}"
     supplemental = _refresh_shadow_supplemental(
         session,
         settings=settings,
@@ -135,7 +145,7 @@ def run_shadow_audit(
             as_of=as_of,
             run_id=shadow_id,
             storage_root=settings.storage_root,
-            fixture_provenance="shadow",
+            fixture_provenance=pipeline_mode,
         )
     except Exception as exc:
         return _shadow_failure(
@@ -145,6 +155,7 @@ def run_shadow_audit(
             message=str(exc),
             instrument_id=instrument_id,
             supplemental=supplemental,
+            pipeline_mode=pipeline_mode,
         )
     previous = _previous_packet(session, settings.storage_root, instrument_id)
     change_set = (
@@ -156,7 +167,9 @@ def run_shadow_audit(
         if packet_result.packet is not None
         else None
     )
-    output_root = settings.storage_root / "shadow_runs" / f"job-{job.id}"
+    output_root = (
+        settings.storage_root / f"{pipeline_mode}_runs" / f"job-{job.id}"
+    )
     output_root.mkdir(parents=True, exist_ok=True)
     run_dir = output_root / shadow_id.replace(":", "_")
     staging = output_root / f".{run_dir.name}-{uuid.uuid4().hex}"
@@ -184,7 +197,7 @@ def run_shadow_audit(
         )
         result: dict[str, Any] = {
             "schema_version": "1.0",
-            "mode": "shadow",
+            "mode": pipeline_mode,
             "shadow_run_id": shadow_id,
             "job_id": job.id,
             "instrument_id": instrument_id,
@@ -280,7 +293,10 @@ def run_shadow_audit(
                 ),
             },
         }
-        if trace_fields.get("card_status") == "completed":
+        if (
+            trace_fields.get("card_status") == "completed"
+            and publish_bundle_artifact
+        ):
             try:
                 result["bundle"] = _publish_shadow_bundle(
                     session,
@@ -312,31 +328,212 @@ def run_shadow_audit(
             error_code="shadow_write_error",
             message=str(exc),
             instrument_id=instrument_id,
+            pipeline_mode=pipeline_mode,
         )
-    try:
-        indexed = _record_shadow_run(
-            session,
-            settings=settings,
-            job=job,
-            shadow_id=shadow_id,
-            run_dir=run_dir,
-            result=result,
-        )
-        result["valuation_run_id"] = indexed.run_id
-        result["database_id"] = indexed.id
-        job.related_valuation_run_id = indexed.id
-        _write_json(run_dir / "shadow_result.json", result)
-        session.flush()
-    except Exception as exc:
-        result["index_error"] = {
-            "error_code": "shadow_index_error",
-            "message": str(exc),
-        }
-        _write_json(run_dir / "shadow_result.json", result)
+    if index_run:
+        try:
+            indexed = _record_shadow_run(
+                session,
+                settings=settings,
+                job=job,
+                shadow_id=shadow_id,
+                run_dir=run_dir,
+                result=result,
+            )
+            result["valuation_run_id"] = indexed.run_id
+            result["database_id"] = indexed.id
+            job.related_valuation_run_id = indexed.id
+            _write_json(run_dir / "shadow_result.json", result)
+            session.flush()
+        except Exception as exc:
+            result["index_error"] = {
+                "error_code": "shadow_index_error",
+                "message": str(exc),
+            }
+            _write_json(run_dir / "shadow_result.json", result)
     return {
         **result,
         "artifact_dir": str(run_dir),
     }
+
+
+def run_new_valuation(
+    session: Session,
+    job: JobRun,
+    settings: Settings,
+    *,
+    judgment_executor: JudgmentExecutor | None = None,
+) -> ValuationReport:
+    instrument_id = _instrument_id(job.scope)
+    instrument = session.get(Instrument, instrument_id)
+    if instrument is None:
+        raise ValuationBlocked(
+            f"instrument {instrument_id} does not exist",
+            error_code="instrument_missing",
+        )
+    if instrument.asset_type == "etf" or instrument.path == "etf":
+        raise ValuationBlocked(
+            "new mode does not support ETF until constituent PB history is available",
+            error_code="unsupported_path",
+            details={"path": "etf"},
+        )
+
+    result = run_shadow_audit(
+        session,
+        job,
+        settings,
+        primary_report_id=None,
+        primary_error=None,
+        judgment_executor=judgment_executor,
+        pipeline_mode="new",
+        index_run=False,
+        publish_bundle_artifact=False,
+    )
+    status = str(result.get("status"))
+    if status != "card_completed":
+        error_code = {
+            "awaiting_judgment": "new_judgment_required",
+            "blocked": "new_packet_blocked",
+            "card_blocked": "new_card_blocked",
+            "failed": "new_pipeline_failed",
+        }.get(status, "new_pipeline_incomplete")
+        errors = [
+            *list(result.get("blocking_errors") or []),
+            *list(result.get("card_errors") or []),
+            *list(result.get("model_errors") or []),
+        ]
+        message = (
+            str(errors[0].get("message"))
+            if errors and isinstance(errors[0], dict)
+            else f"new pipeline stopped with status {status}"
+        )
+        raise ValuationBlocked(
+            message,
+            error_code=error_code,
+            details={
+                "pipeline_mode": "new",
+                "pipeline_status": status,
+                "audit_run_id": result.get("shadow_run_id"),
+                "artifact_dir": result.get("artifact_dir"),
+                "errors": errors,
+            },
+        )
+
+    run_dir = Path(str(result["artifact_dir"]))
+    card_path = run_dir / "card.json"
+    packet = _read_json(run_dir / "valuation_packet.json")
+    collection = _read_json(run_dir / "collection_result.json")
+    run_id = str(result["shadow_run_id"])
+    report = import_candidate_card(
+        session,
+        card_path,
+        source="new",
+    )
+    context_manifest = (
+        _read_json(run_dir / "context_manifest.json")
+        if (run_dir / "context_manifest.json").is_file()
+        else None
+    )
+    run_manifest = {
+        "schema_version": "1.0",
+        "run_id": run_id,
+        "instrument_id": instrument_id,
+        "analysis_date": packet["analysis_date"],
+        "as_of": packet["as_of"],
+        "status": "awaiting_review",
+        "stage": "new_card_completed",
+        "started_at": (
+            job.started_at
+            or datetime.now(ZoneInfo(settings.timezone)).replace(tzinfo=None)
+        ).isoformat(),
+        "finished_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+        "previous_published_run_id": None,
+        "code_commit": None,
+        "registry_version": REGISTRY_VERSION,
+        "collection_config_sha256": collection["collection_config_sha256"],
+        "metric_collection_policy_sha256": collection[
+            "metric_collection_policy_sha256"
+        ],
+        "collection_result_sha256": collection["collection_result_sha256"],
+        "packet_sha256": packet["packet_sha256"],
+        "model_registry_sha256": sha256_json(
+            {
+                model_id: definition.version
+                for model_id, definition in sorted(MODEL_REGISTRY.items())
+            }
+        ),
+        "prompt_sha256": (
+            context_manifest.get("prompt_sha256")
+            if isinstance(context_manifest, dict)
+            else None
+        ),
+        "bundle_sha256": None,
+        "blocking_error": None,
+    }
+    artifacts: dict[str, Any] = {
+        "run_manifest": run_manifest,
+        "collection_result": collection,
+        "source_attempts": _source_attempts(session, packet),
+        "valuation_packet": packet,
+        "valuation_packet_summary": _read_json(
+            run_dir / "valuation_packet_summary.json"
+        ),
+        "change_set_pre_model": _read_json(
+            run_dir / "change_set.pre_model.json"
+        ),
+        "change_set": _read_json(run_dir / "change_set.json"),
+        "llm_judgment": _read_json(run_dir / "llm_judgment.json"),
+        "model_results": _read_json(run_dir / "model_results.json"),
+        "calculation_trace": _read_json(run_dir / "calculation_trace.json"),
+        "card": _read_json(run_dir / "card.json"),
+        "validation_report": _read_json(run_dir / "validation_report.json"),
+        "assembly_input": _read_json(run_dir / "card_assembly_input.json"),
+        "llm_usage": _read_json(run_dir / "llm_usage.json"),
+    }
+    if isinstance(context_manifest, dict):
+        artifacts["context_manifest"] = context_manifest
+    try:
+        run = publish_candidate_run(
+            session,
+            storage_root=settings.storage_root,
+            report=report,
+            run_id=run_id,
+            artifacts=artifacts,
+            snapshot_files=_snapshot_files(
+                session,
+                settings.storage_root,
+                packet,
+            ),
+            created_at=datetime.now(UTC).replace(tzinfo=None),
+        )
+    except PublicationError as exc:
+        raise ValuationBlocked(
+            str(exc),
+            error_code=exc.code,
+            details={
+                "pipeline_mode": "new",
+                "audit_run_id": run_id,
+            },
+        ) from exc
+    result.update(
+        {
+            "candidate_created": True,
+            "valuation_run_id": run.run_id,
+            "database_id": run.id,
+            "report_id": report.id,
+        }
+    )
+    job.related_valuation_run_id = run.id
+    job.details = {
+        **(job.details or {}),
+        "pipeline_mode": "new",
+        "new_pipeline": result,
+        "report_id": report.id,
+    }
+    _write_json(run_dir / "new_result.json", result)
+    append_job_event(job, "candidate_ready", "新估值候选已生成，等待人工复核")
+    session.commit()
+    return report
 
 
 def _run_shadow_judgment_and_models(
@@ -1367,12 +1564,13 @@ def _shadow_failure(
     message: str,
     instrument_id: int | None = None,
     supplemental: dict[str, Any] | None = None,
+    pipeline_mode: str = "shadow",
 ) -> dict[str, Any]:
-    output_dir = settings.storage_root / "shadow_runs" / f"job-{job.id}"
+    output_dir = settings.storage_root / f"{pipeline_mode}_runs" / f"job-{job.id}"
     output_dir.mkdir(parents=True, exist_ok=True)
     result = {
         "schema_version": "1.0",
-        "mode": "shadow",
+        "mode": pipeline_mode,
         "job_id": job.id,
         "instrument_id": instrument_id,
         "status": "failed",

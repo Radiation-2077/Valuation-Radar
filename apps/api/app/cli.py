@@ -28,7 +28,9 @@ from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import JobRun, ValuationRun
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.importer import import_legacy_cards
-from app.services.pipeline import run_shadow_audit
+from app.services.pipeline import run_new_valuation, run_shadow_audit
+from app.services.revaluation import ValuationBlocked
+from app.services.reviews import approve_review
 from app.services.run_diagnostics import explain_blocked_run
 from app.valuation.card_builder import (
     assemble_card,
@@ -189,6 +191,17 @@ def _add_valuation_commands(
     shadow.add_argument("--supplemental", action="store_true")
     shadow.add_argument("--out", type=Path)
 
+    new = subparsers.add_parser(
+        "new",
+        help="运行确定性估值链并生成待复核候选",
+    )
+    new.add_argument("--instrument-id", type=int, required=True)
+    new.add_argument("--llm", action="store_true")
+    new.add_argument("--force-judgment", action="store_true")
+    new.add_argument("--supplemental", action="store_true")
+    new.add_argument("--approve", action="store_true")
+    new.add_argument("--out", type=Path)
+
 
 def _add_prepare_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--instrument-id", type=int, required=True)
@@ -226,6 +239,8 @@ def _dispatch_valuation(args: argparse.Namespace) -> None:
         _run_backtest(args)
     elif args.valuation_command == "shadow":
         _run_shadow(args)
+    elif args.valuation_command == "new":
+        _run_new(args)
     else:
         raise SystemExit(f"unknown valuation command: {args.valuation_command}")
 
@@ -578,6 +593,92 @@ def _run_shadow(args: argparse.Namespace) -> None:
         "awaiting_judgment",
     }:
         raise SystemExit(2)
+
+
+def _run_new(args: argparse.Namespace) -> None:
+    settings = get_settings().model_copy(
+        update={
+            "valuation_pipeline_mode": "new",
+            "shadow_llm_enabled": args.llm,
+            "shadow_force_judgment": args.force_judgment,
+            "shadow_supplemental_refresh_enabled": args.supplemental,
+        }
+    )
+    now = datetime.now(UTC).replace(tzinfo=None).isoformat()
+    with SessionLocal() as session:
+        job = JobRun(
+            job_type="valuation_refresh",
+            trigger="manual",
+            scope=f"instrument:{args.instrument_id}",
+            status="running",
+            phase="new",
+            idempotency_key=f"new:{args.instrument_id}:{now}",
+            details={"instrument_id": args.instrument_id},
+        )
+        session.add(job)
+        session.commit()
+        try:
+            report = run_new_valuation(session, job, settings)
+        except ValuationBlocked as exc:
+            job.status = "blocked"
+            job.phase = "blocked"
+            job.error = str(exc)
+            job.error_code = exc.error_code
+            job.error_json = {
+                "error_code": exc.error_code,
+                "message": str(exc),
+                **exc.details,
+            }
+            job.finished_at = datetime.now(UTC).replace(tzinfo=None)
+            session.commit()
+            payload = {
+                "job_id": job.id,
+                "status": "blocked",
+                "error_code": exc.error_code,
+                "message": str(exc),
+                **exc.details,
+            }
+            if args.out is not None:
+                _write_json(args.out, payload)
+            _print_json(payload)
+            raise SystemExit(2) from None
+
+        approved = False
+        if args.approve:
+            report = approve_review(
+                session,
+                report.id,
+                storage_root=settings.storage_root,
+            )
+            approved = True
+            job.status = "succeeded"
+            job.phase = "review_approved"
+        else:
+            job.status = "succeeded"
+            job.phase = "awaiting_review"
+        job.finished_at = datetime.now(UTC).replace(tzinfo=None)
+        session.commit()
+        valuation_run = (
+            session.get(ValuationRun, report.valuation_run_id)
+            if report.valuation_run_id is not None
+            else None
+        )
+        payload = {
+            "job_id": job.id,
+            "status": report.status,
+            "approved": approved,
+            "report_id": report.id,
+            "instrument_id": report.instrument_id,
+            "instrument_name": report.instrument.name,
+            "analysis_date": report.analysis_date.isoformat(),
+            "valuation_run_id": report.valuation_run_id,
+            "bundle_path": valuation_run.bundle_path if valuation_run else None,
+            "bundle_sha256": valuation_run.bundle_sha256 if valuation_run else None,
+            "ranking_modified": approved,
+        }
+    if args.out is not None:
+        _write_json(args.out, payload)
+    _print_json(payload)
 
 
 def _resolve_selected_bundle(args: argparse.Namespace) -> Path:
