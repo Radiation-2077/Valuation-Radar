@@ -15,6 +15,7 @@ from app.models.entities import (
     SourceSnapshot,
     ValuationMarket,
     ValuationReport,
+    ValuationRun,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "SourceSnapshot",
     "ValuationMarket",
     "ValuationReport",
+    "ValuationRun",
 ]

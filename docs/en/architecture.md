@@ -91,7 +91,7 @@ valuation_packet_summary.json
 
 The quality gate checks required facts, units, periods, freshness, source conflicts, crosschecks, and raw-snapshot integrity. If any required item fails, only a blocked collection result is written; no packet or summary is generated.
 
-The worker still uses the existing Codex valuation chain. `prepare-valuation` is the independent WP3 preparation entry point; WP5/WP6 will switch the main flow to offline LLM judgment and deterministic assembly.
+The worker still uses the existing Codex valuation chain. The independent WP5 and WP6 services are available; WP7 will switch the main flow to replay, targeted recomputation, offline LLM judgment, and deterministic assembly.
 
 ## Deterministic model engine
 
@@ -102,7 +102,7 @@ Each model execution produces:
 - `model_result`: version, parameters, input hash, numeric outputs, and calculation nodes;
 - `calculation_trace`: model versions, input hashes, all nodes, and a trace hash.
 
-The registry currently includes safety margin, expected return, position tranches, PB-ROE, normalized-earnings PE, EV/EBITDA, ETF harmonic PB, NAV premium/discount, index percentile, Gordon, PEG, P/EV, and A/H premium decomposition. Model results are not yet connected to card assembly.
+The registry currently includes safety margin, expected return, position tranches, PB-ROE, normalized-earnings PE, EV/EBITDA, ETF harmonic PB, NAV premium/discount, index percentile, Gordon, PEG, P/EV, and A/H premium decomposition. `valuation/card_builder.py` connects model results to schema 1.2 card assembly.
 
 ## Incremental LLM context
 
@@ -124,6 +124,18 @@ The judgment service writes context files into a dedicated directory and reads `
 - invalid paths, models, assumption ranges, evidence refs, or schemas never produce an accepted judgment.
 
 Usage, prompt hash, packet hash, context manifest, and affected sections can be stored on `ai_runs`. The worker has not yet been switched to this judgment service.
+
+## Deterministic cards and publication bundles
+
+`valuation/card_builder.py` accepts only an accepted packet, a validated judgment, and model results from the same run. Price may come from a fact or metric, but fair ranges, safety margin, expected return, drawdown, and position prices must resolve to model outputs. Any missing or unsourced value returns a structured `blocked` result; the builder never fills zero or asks an LLM to invent a number.
+
+A judgment now carries qualitative industry stage, per-market certainty, risk statements, conclusion, and confidence. These fields cannot generate financial facts or valuation numbers. Quality, cycle, risk, and conclusion sections can reuse stable section-key caches and are serialized with the same canonical JSON rules.
+
+`valuation/publication.py` atomically writes `storage/runs/<run>/` with the packet, judgment, model results, trace, card, validation report, source snapshot manifest, immutable raw snapshots, and `publication_bundle.json`. JSON uses UTF-8, sorted keys, compact separators, and one trailing newline. The manifest records byte length and SHA-256 for every bundle artifact; the bundle hash covers the canonical manifest without its own hash. Files are written to staging, self-verified, atomically renamed, then linked in a database transaction. A database failure creates an `.orphan` marker, so no reviewable candidate can lack bundle files.
+
+`valuation_reports.valuation_run_id` links new reports to their run. Approval rechecks the bundle hash, every file hash, schema 1.2, packet/judgment/model/trace lineage, and snapshot completeness. Historical reports without a run ID retain the legacy approval path. Blocked or failed runs never enter review or trigger ranking.
+
+When only prices, rates, FX, or model outputs change and the conclusion does not cross a decision threshold, `carry_forward_judgment` can retain the prior qualitative judgment and rebind the packet hash. Any change requiring LLM review rejects that shortcut.
 
 Read-only evidence queries:
 

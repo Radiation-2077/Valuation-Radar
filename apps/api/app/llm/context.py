@@ -294,7 +294,15 @@ def _filter_previous_judgment(
 ) -> dict[str, Any]:
     selected: dict[str, Any] = {}
     if affected_sections & {"quality", "cycle", "conclusion"}:
-        for key in ("path_decision", "quality_judgment", "warnings"):
+        for key in (
+            "path_decision",
+            "quality_judgment",
+            "instrument_profile",
+            "market_assessments",
+            "conclusion",
+            "risks",
+            "warnings",
+        ):
             if key in judgment:
                 selected[key] = judgment[key]
     if affected_sections & {"model_analysis", "valuation", "risks", "conclusion"}:

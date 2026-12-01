@@ -56,6 +56,33 @@
       }
     ]
   },
+  "instrument_profile": {
+    "industry": "银行业",
+    "cycle_stage": "成熟期",
+    "cycle_position": 55
+  },
+  "market_assessments": [
+    {
+      "market": "A",
+      "certainty": 78,
+      "downside_scenario": "资产质量恶化且估值中枢下修"
+    }
+  ],
+  "conclusion": {
+    "verdict": {
+      "code": "accumulate",
+      "label": "分批买入"
+    },
+    "thesis": "估值存在安全边际，但资产质量与息差变化仍需持续验证。",
+    "confidence": {
+      "code": "medium",
+      "label": "中"
+    }
+  },
+  "risks": [
+    "资产质量恶化可能压低净资产和盈利。",
+    "息差收窄可能使可持续 ROE 低于当前假设。"
+  ],
   "assumptions": [
     {
       "key": "long_term_growth",

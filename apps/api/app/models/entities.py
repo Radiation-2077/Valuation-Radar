@@ -92,6 +92,10 @@ class ValuationReport(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
+    valuation_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("valuation_runs.id", ondelete="SET NULL"),
+        index=True,
+    )
     analysis_date: Mapped[date] = mapped_column(Date, index=True)
     generated_at: Mapped[datetime | None] = mapped_column(DateTime)
     revision: Mapped[int] = mapped_column(Integer, default=1)
@@ -107,10 +111,59 @@ class ValuationReport(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(30), default="published", index=True)
 
     instrument: Mapped[Instrument] = relationship(back_populates="reports")
+    valuation_run: Mapped[ValuationRun | None] = relationship(back_populates="report")
     markets: Mapped[list[ValuationMarket]] = relationship(
         back_populates="report",
         cascade="all, delete-orphan",
     )
+
+
+class ValuationRun(Base):
+    __tablename__ = "valuation_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey("instruments.id", ondelete="CASCADE"),
+        index=True,
+    )
+    analysis_date: Mapped[date] = mapped_column(Date, index=True)
+    as_of: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="initialized", index=True)
+    stage: Mapped[str] = mapped_column(String(50), default="initialized", index=True)
+    code_commit: Mapped[str | None] = mapped_column(String(100))
+    registry_version: Mapped[str] = mapped_column(String(30), default="1.0.0")
+    collection_result_path: Mapped[str | None] = mapped_column(String(500))
+    collection_result_sha256: Mapped[str | None] = mapped_column(String(100))
+    collection_config_sha256: Mapped[str | None] = mapped_column(String(100))
+    blocked_stage: Mapped[str | None] = mapped_column(String(50))
+    blocking_error_code: Mapped[str | None] = mapped_column(String(64), index=True)
+    blocking_errors_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        default=list,
+    )
+    retryable: Mapped[bool] = mapped_column(Boolean, default=False)
+    packet_path: Mapped[str | None] = mapped_column(String(500))
+    packet_sha256: Mapped[str | None] = mapped_column(String(100))
+    packet_summary_path: Mapped[str | None] = mapped_column(String(500))
+    packet_summary_sha256: Mapped[str | None] = mapped_column(String(100))
+    judgment_path: Mapped[str | None] = mapped_column(String(500))
+    judgment_sha256: Mapped[str | None] = mapped_column(String(100))
+    model_results_path: Mapped[str | None] = mapped_column(String(500))
+    model_results_sha256: Mapped[str | None] = mapped_column(String(100))
+    trace_path: Mapped[str | None] = mapped_column(String(500))
+    trace_sha256: Mapped[str | None] = mapped_column(String(100))
+    bundle_path: Mapped[str | None] = mapped_column(String(500))
+    bundle_sha256: Mapped[str | None] = mapped_column(String(100))
+    previous_published_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("valuation_runs.id", ondelete="SET NULL"),
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    error: Mapped[str] = mapped_column(Text, default="")
+
+    instrument: Mapped[Instrument] = relationship()
+    report: Mapped[ValuationReport | None] = relationship(back_populates="valuation_run")
 
 
 class ValuationMarket(TimestampMixin, Base):

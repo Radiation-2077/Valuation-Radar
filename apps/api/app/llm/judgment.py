@@ -10,6 +10,10 @@ from app.valuation.engine import sha256_json
 ALLOWED_TOP_LEVEL = {
     "path_decision",
     "quality_judgment",
+    "instrument_profile",
+    "market_assessments",
+    "conclusion",
+    "risks",
     "assumptions",
     "model_selection",
     "warnings",
@@ -38,6 +42,10 @@ class JudgmentValidationError(ValueError):
     pass
 
 
+class JudgmentCarryForwardError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class JudgmentValidation:
     warnings: list[str]
@@ -63,6 +71,18 @@ def validate_judgment(
     if selected_path not in allowed_paths:
         raise JudgmentValidationError(
             f"path {selected_path} is not a packet candidate"
+        )
+
+    packet_markets = set(packet_summary["instrument"]["codes"])
+    assessment_markets = [
+        assessment["market"]
+        for assessment in judgment["market_assessments"]
+    ]
+    if len(assessment_markets) != len(set(assessment_markets)):
+        raise JudgmentValidationError("market assessment markets must be unique")
+    if set(assessment_markets) != packet_markets:
+        raise JudgmentValidationError(
+            "market assessments must cover exactly the packet markets"
         )
 
     allowed_refs = _allowed_refs(packet_summary)
@@ -132,6 +152,33 @@ def validate_judgment(
     return JudgmentValidation(
         warnings=[str(item) for item in judgment.get("warnings", [])],
     )
+
+
+def carry_forward_judgment(
+    judgment: dict[str, Any],
+    *,
+    change_set: dict[str, Any],
+    new_packet_sha256: str,
+) -> dict[str, Any]:
+    """Carry qualitative judgment to a deterministic-only update without an LLM."""
+
+    if change_set.get("requires_judgment_llm") is not False:
+        raise JudgmentCarryForwardError(
+            "change set requires an LLM judgment update"
+        )
+    unsafe_changes = [
+        change
+        for change in change_set.get("changes", [])
+        if change.get("requires_judgment_llm") is not False
+    ]
+    if unsafe_changes:
+        raise JudgmentCarryForwardError(
+            "one or more changes require an LLM judgment update"
+        )
+    updated = copy.deepcopy(judgment)
+    updated["packet_sha256"] = new_packet_sha256
+    validate_contract("llm_judgment_v1", updated)
+    return updated
 
 
 def validate_patch_evidence(

@@ -24,6 +24,7 @@ from app.models import (  # noqa: F401
     SourceSnapshot,
     ValuationMarket,
     ValuationReport,
+    ValuationRun,
 )
 
 config = context.config

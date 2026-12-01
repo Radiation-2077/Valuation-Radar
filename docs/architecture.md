@@ -91,7 +91,7 @@ valuation_packet_summary.json
 
 quality gate 会检查必需事实、单位、期间、时效、来源冲突、跨源核验和原始快照完整性。任一必需项失败时只输出 blocked collection result，不生成 packet 或 summary。
 
-当前 worker 仍使用原有 Codex 估值链。`prepare-valuation` 是 WP3 的独立准备入口，后续 WP5/WP6 完成后才切换到新的无网络 LLM 判断和确定性组装流程。
+当前 worker 仍使用原有 Codex 估值链。WP5 和 WP6 的独立服务已经可用，但要到 WP7 完成主流程切换、重放和局部重算后，生产 worker 才会停止依赖联网 Codex 直接组装卡片。
 
 ## 确定性模型引擎
 
@@ -102,7 +102,7 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 - `model_result`：版本、参数、输入哈希、数值输出和计算节点；
 - `calculation_trace`：模型版本、输入哈希、全部节点和 trace 哈希。
 
-当前已注册安全边际、预期收益、仓位节奏、PB-ROE、正常化盈利 PE、EV/EBITDA、ETF 调和 PB、净值折溢价、指数分位、Gordon、PEG、P/EV 和 A/H 溢价分解模型。模型结果尚未接入卡片组装。
+当前已注册安全边际、预期收益、仓位节奏、PB-ROE、正常化盈利 PE、EV/EBITDA、ETF 调和 PB、净值折溢价、指数分位、Gordon、PEG、P/EV 和 A/H 溢价分解模型。模型结果通过 `valuation/card_builder.py` 接入 schema 1.2 卡片组装。
 
 ## 增量 LLM 上下文
 
@@ -124,6 +124,39 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 - 任何路径、模型、假设范围、证据引用或 schema 校验失败都不会产生有效 judgment。
 
 usage、prompt hash、packet hash、context manifest 和受影响章节可写入 `ai_runs`。当前 worker 尚未切换到该判断服务。
+
+## 确定性卡片与发布包
+
+`valuation/card_builder.py` 只接受 accepted packet、已校验 judgment 和同 run 的 model results。价格可以来自事实或指标，但合理区间、安全边际、预期收益、回撤和仓位价格必须解析到模型输出；任何缺值或无来源引用都会返回结构化 `blocked`，不会填零或让 LLM 补数。
+
+judgment 现在同时包含行业阶段、市场确定性、风险说明、结论和置信度。它们属于定性判断，不能生成财务事实或估值数值。质量、周期、风险和结论章节可以按稳定 section key 复用缓存；复用内容和重新生成内容使用同一规范化 JSON 写出。
+
+`valuation/publication.py` 原子写入 `storage/runs/<run>/`：
+
+```text
+run_manifest.json
+collection_result.json
+source_attempts.json
+source_snapshot_manifest.json
+valuation_packet.json
+valuation_packet_summary.json
+change_set.pre_model.json
+change_set.json
+context_manifest.json
+llm_judgment.json
+model_results.json
+calculation_trace.json
+card.json
+validation_report.json
+publication_bundle.json
+snapshots/*
+```
+
+所有 JSON 使用 UTF-8、排序键、紧凑分隔符和单个尾换行。manifest 记录每个 bundle 文件的字节数和 SHA-256，bundle hash 是去掉自身哈希后的 manifest 规范化字节哈希。写入顺序为 staging、自校验、原子重命名，再执行数据库事务；数据库失败时正式目录会被标记 `.orphan`，不会出现可审批但缺文件的候选。
+
+`valuation_reports.valuation_run_id` 关联新发布的 run。批准新报告时会重新校验 bundle hash、逐文件 hash、schema 1.2、packet/judgment/model/trace 血缘和快照完整性；没有 `valuation_run_id` 的历史报告仍按原有流程审批。`blocked`、`failed` run 不进入复核队列，也不触发排名重算。
+
+仅价格、利率、汇率或模型输出变化且结论未跨档时，`carry_forward_judgment` 可以保留原判断并只重绑定 packet hash；任何要求 LLM 复核的变更都会拒绝该快捷路径。
 
 只读证据查询：
 

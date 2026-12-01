@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import get_settings
 from app.models import (
     AiRun,
     Instrument,
@@ -12,10 +14,12 @@ from app.models import (
     RankingEntry,
     ValuationMarket,
     ValuationReport,
+    ValuationRun,
 )
 from app.services.importer import apply_instrument_metadata
 from app.services.job_events import append_job_event
 from app.services.ranking import RankingService
+from app.services.valuation_runs import validate_candidate_for_approval
 
 
 def list_review_reports(session: Session) -> list[ValuationReport]:
@@ -23,8 +27,18 @@ def list_review_reports(session: Session) -> list[ValuationReport]:
         session.scalars(
             select(ValuationReport)
             .join(Instrument, Instrument.id == ValuationReport.instrument_id)
+            .outerjoin(
+                ValuationRun,
+                ValuationRun.id == ValuationReport.valuation_run_id,
+            )
             .where(ValuationReport.status == "needs_review")
             .where(Instrument.archived_at.is_(None))
+            .where(
+                or_(
+                    ValuationReport.valuation_run_id.is_(None),
+                    ValuationRun.status == "awaiting_review",
+                )
+            )
             .options(
                 selectinload(ValuationReport.instrument),
                 selectinload(ValuationReport.markets).selectinload(ValuationMarket.listing),
@@ -61,7 +75,12 @@ def list_rejected_reports(
     )
 
 
-def approve_review(session: Session, report_id: int) -> ValuationReport:
+def approve_review(
+    session: Session,
+    report_id: int,
+    *,
+    storage_root: Path | None = None,
+) -> ValuationReport:
     report = session.get(ValuationReport, report_id)
     if report is None:
         raise ValueError("候选估值不存在")
@@ -69,7 +88,17 @@ def approve_review(session: Session, report_id: int) -> ValuationReport:
         raise ValueError("标的已归档，不能批准候选估值")
     if report.status != "needs_review":
         raise ValueError(f"候选估值当前状态为 {report.status}")
+    resolved_storage_root = storage_root or get_settings().storage_root
+    valuation_run = validate_candidate_for_approval(
+        session,
+        storage_root=resolved_storage_root,
+        report=report,
+    )
     report.status = "published"
+    if valuation_run is not None:
+        valuation_run.status = "published"
+        valuation_run.stage = "published"
+        valuation_run.finished_at = datetime.now(UTC).replace(tzinfo=None)
     report.generated_at = report.generated_at or datetime.now(UTC).replace(tzinfo=None)
     apply_instrument_metadata(report.instrument, report.raw_card)
     _sync_review_jobs(
