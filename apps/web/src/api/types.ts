@@ -77,6 +77,10 @@ export interface ValuationDetail {
   valuation_market_id: number;
   latest_valuation_market_id: number;
   report_id: number;
+  valuation_run_id: string | null;
+  run_status: string | null;
+  run_replayable: boolean;
+  previous_published_run_id: string | null;
   instrument_id: number;
   name: string;
   market: string;
@@ -293,6 +297,7 @@ export interface Job {
   error: string;
   error_code: string | null;
   error_json: Record<string, unknown> | null;
+  valuation_run_id: string | null;
   details: Record<string, unknown>;
   created_at: string;
 }
@@ -387,4 +392,49 @@ export interface ReviewDecision {
 export interface ReviewDeleteResult {
   report_id: number;
   deleted: boolean;
+}
+
+export interface FormulaCard {
+  model_id: string;
+  model_version: string;
+  formula_id: string;
+  formula_version: string;
+  latex: string;
+  description: string;
+  substitution: string;
+  inputs: Record<string, string>;
+  parameters: Record<string, unknown>;
+  nodes: Array<Record<string, unknown>>;
+}
+
+export interface ValuationRunDetail {
+  schema_version: string;
+  run_id: string;
+  database_id: number | null;
+  instrument_id: number;
+  instrument_name: string;
+  analysis_date: string;
+  as_of: string;
+  status: string;
+  stage: string;
+  error_code: string | null;
+  error_message: string;
+  retryable: boolean;
+  replayable: boolean;
+  audit_boundary: string;
+  previous_published_run_id: string | null;
+  previous_version_available: boolean;
+  packet: Record<string, unknown> | null;
+  facts: Array<Record<string, unknown>>;
+  metrics: Array<Record<string, unknown>>;
+  source_snapshots: Array<Record<string, unknown>>;
+  assumptions: Array<Record<string, unknown>>;
+  model_results: Array<Record<string, unknown>>;
+  calculation_trace: Record<string, unknown> | null;
+  formula_cards: FormulaCard[];
+  card: Record<string, unknown> | null;
+  blocking_errors: Array<Record<string, unknown>>;
+  attempt_chain: Array<Record<string, unknown>>;
+  snapshot_chain: Array<Record<string, unknown>>;
+  artifacts: Record<string, unknown>;
 }

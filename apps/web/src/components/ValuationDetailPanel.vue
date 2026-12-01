@@ -25,6 +25,7 @@ import { useRoute } from "vue-router";
 import { fetchValuation, requestRevaluation } from "@/api/client";
 import type { ProfileCode } from "@/api/types";
 import ReportDetailSections from "@/components/ReportDetailSections.vue";
+import ValuationRunDrawer from "@/components/ValuationRunDrawer.vue";
 import {
   formatDate,
   formatMoney,
@@ -48,6 +49,7 @@ const queryClient = useQueryClient();
 const route = useRoute();
 const message = useMessage();
 const activeId = ref(props.valuationMarketId);
+const runDrawerOpen = ref(false);
 const valuationId = computed(() => activeId.value);
 const profile = computed(() => props.profile);
 
@@ -118,6 +120,7 @@ const kpis = computed(() => {
 });
 
 const reportSections = computed(() => query.data.value?.report_detail.sections ?? []);
+const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null);
 </script>
 
 <template>
@@ -184,6 +187,14 @@ const reportSections = computed(() => query.data.value?.report_detail.sections ?
             </template>
             请求 Codex 重新估值
           </NButton>
+          <NButton
+            v-if="valuationRunId"
+            secondary
+            type="info"
+            @click="runDrawerOpen = true"
+          >
+            证据链 / 计算链
+          </NButton>
         </NCard>
       </header>
 
@@ -213,5 +224,9 @@ const reportSections = computed(() => query.data.value?.report_detail.sections ?
         </NSpace>
       </NCard>
     </NSpace>
+    <ValuationRunDrawer
+      v-model:show="runDrawerOpen"
+      :run-id="valuationRunId"
+    />
   </div>
 </template>

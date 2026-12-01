@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ValuationReport, ValuationRun
+from app.models import AiRun, JobRun, ValuationReport, ValuationRun
 from app.services.card_contract import CardContractError, validate_v1_2_card
 from app.valuation.publication import (
     ARTIFACT_FILES,
@@ -267,7 +267,31 @@ def _attach_publication(
     session.flush()
     report.valuation_run_id = run.id
     session.flush()
+    _link_jobs_to_run(session, report=report, run=run)
     return run
+
+
+def _link_jobs_to_run(
+    session: Session,
+    *,
+    report: ValuationReport,
+    run: ValuationRun,
+) -> None:
+    ai_runs = session.scalars(
+        select(AiRun).where(AiRun.instrument_id == report.instrument_id)
+    ).all()
+    job_ids = {
+        ai_run.job_id
+        for ai_run in ai_runs
+        if (ai_run.metadata_json or {}).get("report_id") == report.id
+    }
+    if not job_ids:
+        return
+    jobs = session.scalars(
+        select(JobRun).where(JobRun.id.in_(job_ids))
+    ).all()
+    for job in jobs:
+        job.related_valuation_run_id = run.id
 
 
 def _resolve_storage_path(storage_root: Path, value: str) -> Path:

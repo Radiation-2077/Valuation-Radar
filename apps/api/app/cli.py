@@ -26,6 +26,7 @@ from app.llm.evidence import (
 from app.llm.executor import CodexJudgmentExecutor
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import ValuationRun
+from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.importer import import_legacy_cards
 from app.services.run_diagnostics import explain_blocked_run
 from app.valuation.card_builder import (
@@ -163,6 +164,20 @@ def _add_valuation_commands(
     blocked.add_argument("--run-id", required=True)
     blocked.add_argument("--out", type=Path)
 
+    backtest = subparsers.add_parser(
+        "backtest",
+        help="运行使用历史证券池的 point-in-time 投资回测",
+    )
+    backtest.add_argument("--universe", type=Path, required=True)
+    backtest.add_argument("--start", type=_parse_date, required=True)
+    backtest.add_argument("--end", type=_parse_date, required=True)
+    backtest.add_argument("--rebalance-days", type=int, default=30)
+    backtest.add_argument("--holding-days", type=int, default=90)
+    backtest.add_argument("--transaction-cost-bps", type=float, default=10)
+    backtest.add_argument("--benchmark-listing-id", type=int, required=True)
+    backtest.add_argument("--max-positions", type=int, default=10)
+    backtest.add_argument("--out", type=Path)
+
 
 def _add_prepare_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--instrument-id", type=int, required=True)
@@ -196,6 +211,8 @@ def _dispatch_valuation(args: argparse.Namespace) -> None:
         _run_budget(args)
     elif args.valuation_command == "explain-blocked":
         _run_explain_blocked(args)
+    elif args.valuation_command == "backtest":
+        _run_backtest(args)
     else:
         raise SystemExit(f"unknown valuation command: {args.valuation_command}")
 
@@ -441,6 +458,49 @@ def _run_explain_blocked(args: argparse.Namespace) -> None:
             session,
             run_id=args.run_id,
             storage_root=settings.storage_root,
+        )
+    if args.out is not None:
+        _write_json(args.out, report)
+    _print_json(report)
+
+
+def _run_backtest(args: argparse.Namespace) -> None:
+    raw_universe = _load_json(args.universe)
+    if not isinstance(raw_universe, list) or not raw_universe:
+        raise SystemExit("universe must be a non-empty JSON array")
+    universe = []
+    for index, item in enumerate(raw_universe):
+        if not isinstance(item, dict):
+            raise SystemExit(f"universe[{index}] must be an object")
+        try:
+            snapshot_date = date.fromisoformat(str(item["as_of"]))
+            instrument_ids = tuple(int(value) for value in item["instrument_ids"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SystemExit(
+                f"universe[{index}] requires as_of and instrument_ids"
+            ) from exc
+        universe.append(
+            UniversePoint(
+                as_of=snapshot_date,
+                instrument_ids=instrument_ids,
+            )
+        )
+    config = BacktestConfig(
+        start_date=args.start,
+        end_date=args.end,
+        rebalance_every_days=args.rebalance_days,
+        holding_days=args.holding_days,
+        transaction_cost_bps=args.transaction_cost_bps,
+        benchmark_listing_id=args.benchmark_listing_id,
+        max_positions=args.max_positions,
+        universe=tuple(universe),
+    )
+    settings = get_settings()
+    with SessionLocal() as session:
+        report = run_backtest(
+            session,
+            storage_root=settings.storage_root,
+            config=config,
         )
     if args.out is not None:
         _write_json(args.out, report)

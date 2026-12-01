@@ -153,6 +153,18 @@ sha256(input_hash + model_version + parameters_hash)
 
 Other CLI entry points include `prepare`, `judge` with optional `--dry-run`, `calculate`, `assemble`, `budget`, and the replay/verify commands described above.
 
+## Run audit UI and investment backtests
+
+`GET /api/v1/valuation-runs/{run_id}` returns the packet, facts, derived metrics, source snapshots, assumptions, model results, calculation trace, formula cards, and card for one run. Optional `fact_id`, `metric_id`, and `model_id` filters narrow evidence and calculation lineage. `GET /api/v1/valuation-runs/compare` compares two publications.
+
+Valuation details expose an evidence/calculation drawer for cards linked to a valuation run, and the job table exposes the same drawer for linked runs. It shows run status, prior-version availability, blocking errors, attempt/snapshot chains, and artifact hashes. Blocked or failed runs are explicitly marked non-replayable and never present an old card as the current result.
+
+Formula cards read `formula_id`, version, LaTeX, output substitution, and nodes from the active model registry, so a fair-value range can be traced back to facts and assumptions.
+
+`app/services/backtest.py` separates investment backtests from audit replay. A backtest requires explicit historical universe snapshots. Each rebalance date builds point-in-time packets only for instruments in that universe, with facts constrained by `available_at <= signal_date` and quotes by `observed_at <= signal_date`. Future prices are used only to calculate fixed-horizon outcomes and never enter selection or valuation inputs.
+
+The backtest configuration fixes rebalance intervals, holding days, round-trip transaction costs, benchmark listing, and maximum positions. Output includes selected and blocked instruments, portfolio, benchmark and excess returns, and a zero-LLM-call record. Current instrument enabled flags are never used to reconstruct the historical universe.
+
 Read-only evidence queries:
 
 ```bash

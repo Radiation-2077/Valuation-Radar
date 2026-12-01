@@ -188,6 +188,18 @@ python -m app.cli valuation budget --run-id ... | --bundle ...
 python -m app.cli valuation explain-blocked --run-id ...
 ```
 
+## Run 审计页与投资回测
+
+`GET /api/v1/valuation-runs/{run_id}` 返回一次运行的 packet、fact、derived metric、来源快照、assumption、model result、calculation trace、公式卡和 card。`fact_id`、`metric_id`、`model_id` 查询参数分别过滤证据和计算链；`GET /api/v1/valuation-runs/compare` 返回两次发布的输入与文字差异。
+
+估值详情页对带 `valuation_run_id` 的新卡显示“证据链 / 计算链”入口；任务列表对已关联的运行显示“查看”入口。抽屉展示运行状态、上一版可用性、阻塞错误、attempt/snapshot 链和产物哈希。blocked/failed run 明确显示为不可重放，不会把旧卡显示成本次结果。
+
+公式卡从当前模型 registry 读取 `formula_id`、版本、LaTeX、输出代入值和节点，因此可以从合理区间继续追到模型输入事实与假设。
+
+`app/services/backtest.py` 区分投资回测和审计回放。回测必须提供按日期冻结的历史证券池；每个 rebalance 日只对池内标的生成 point-in-time packet，事实必须满足 `available_at <= signal_date`，行情必须满足 `observed_at <= signal_date`。未来价格只用于计算固定持有期后的投资结果，不能进入选股或估值输入。
+
+回测配置固定 rebalance 间隔、持有天数、双向交易成本和基准 listing，并输出每个期间的选中标的、被阻断标的、组合收益、基准收益、超额收益及 0 次 LLM 调用记录。历史证券池由外部快照显式提供，不能从当前 `enabled` 标的反推，避免幸存者偏差。
+
 只读证据查询：
 
 ```bash

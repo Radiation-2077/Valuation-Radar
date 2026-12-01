@@ -48,6 +48,8 @@
 - 确定性模型引擎：模型公式、版本、参数边界和展示 LaTeX 统一注册，执行结果包含输入哈希和逐节点 calculation trace。
 - 确定性卡片与发布包：卡片只从 packet、judgment 和模型输出组装，发布包提供规范化 JSON、逐文件哈希、bundle 哈希、快照完整性和数据库失败孤儿标记。
 - 离线审计能力：支持 run replay、trace 输入引用校验、两次 run 的 fact/假设/模型/文字差异、chapter 复用原因、token 预算和 blocked 证据链诊断。
+- Run 审计视图：估值详情和任务列表可打开证据链/计算链，查看事实、指标、快照、假设、公式版本、模型节点和产物哈希。
+- 投资回测边界：使用显式历史证券池和 point-in-time packet，禁止未来事实进入决策，只用后续价格评估固定持有期结果和交易成本。
 - 增量判断边界：变更检测分 pre-model 与 post-model 两阶段，按输入哈希和模型版本复用章节，并支持受基准哈希保护的 judgment patch 与只读 evidence 查询。
 - 无网络判断执行：Codex judgment 使用独立执行器并禁用网络，只接受完整 judgment、增量 patch 或结构化 blocked envelope。
 - judgment 准入校验：路径必须在 packet 候选内，模型必须属于当前路径 registry，假设必须落在配置范围，证据引用必须可解析。

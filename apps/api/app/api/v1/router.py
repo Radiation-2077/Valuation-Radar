@@ -14,7 +14,14 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.domain.card_fields import confidence_label
 from app.domain.scoring import ALGORITHM_VERSION, DEFAULT_PROFILE, PROFILES
-from app.models import AiRun, Instrument, JobRun, ScheduleSetting, ValuationReport
+from app.models import (
+    AiRun,
+    Instrument,
+    JobRun,
+    ScheduleSetting,
+    ValuationReport,
+    ValuationRun,
+)
 from app.schemas.api import (
     AiRunDebugOut,
     ClearJobsOut,
@@ -42,6 +49,8 @@ from app.schemas.api import (
     SchedulePatch,
     TokenUsageOut,
     ValuationDetailOut,
+    ValuationRunDetailOut,
+    ValuationRunDiffOut,
 )
 from app.services.codex_activity import build_codex_activity, extract_codex_usage
 from app.services.instruments import (
@@ -71,11 +80,18 @@ from app.services.reviews import (
     list_review_reports,
     reject_review,
 )
+from app.services.run_details import (
+    RunNotFound,
+    get_valuation_run_detail,
+    resolve_run_bundle_path,
+)
 from app.services.schedule import (
     get_or_create_schedule,
     next_run_at,
     queue_job,
 )
+from app.valuation.publication import PublicationError
+from app.valuation.replay import diff_publication_bundles
 
 router = APIRouter(prefix="/api/v1")
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -145,6 +161,55 @@ def valuation_detail(
     profile: ProfileQuery = DEFAULT_PROFILE,
 ) -> ValuationDetailOut:
     return get_valuation_detail(session, valuation_market_id, profile)
+
+
+@router.get("/valuation-runs/compare", response_model=ValuationRunDiffOut)
+def compare_valuation_runs(
+    session: SessionDep,
+    from_run_id: Annotated[str, Query(min_length=1)],
+    to_run_id: Annotated[str, Query(min_length=1)],
+) -> ValuationRunDiffOut:
+    storage_root = get_settings().storage_root
+    try:
+        previous = resolve_run_bundle_path(
+            session,
+            run_id=from_run_id,
+            storage_root=storage_root,
+        )
+        current = resolve_run_bundle_path(
+            session,
+            run_id=to_run_id,
+            storage_root=storage_root,
+        )
+    except RunNotFound as exc:
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+    try:
+        report = diff_publication_bundles(previous, current)
+    except PublicationError as exc:
+        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
+    return ValuationRunDiffOut(**report)
+
+
+@router.get("/valuation-runs/{run_id}", response_model=ValuationRunDetailOut)
+def valuation_run_detail(
+    run_id: str,
+    session: SessionDep,
+    fact_id: Annotated[str | None, Query()] = None,
+    metric_id: Annotated[str | None, Query()] = None,
+    model_id: Annotated[str | None, Query()] = None,
+) -> ValuationRunDetailOut:
+    try:
+        detail = get_valuation_run_detail(
+            session,
+            run_id=run_id,
+            storage_root=get_settings().storage_root,
+            fact_filter=fact_id,
+            metric_filter=metric_id,
+            model_filter=model_id,
+        )
+    except RunNotFound as exc:
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+    return ValuationRunDetailOut(**detail)
 
 
 @router.get("/instruments", response_model=InstrumentListOut)
@@ -560,6 +625,11 @@ def _job_out(job: JobRun, session: Session | None = None) -> JobOut:
                         "published": "review_approved",
                         "rejected": "review_rejected",
                     }.get(report.status, job.phase)
+    valuation_run_id = None
+    if session is not None and job.related_valuation_run_id is not None:
+        run = session.get(ValuationRun, job.related_valuation_run_id)
+        if run is not None:
+            valuation_run_id = run.run_id
     return JobOut(
         id=job.id,
         job_type=job.job_type,
@@ -573,6 +643,7 @@ def _job_out(job: JobRun, session: Session | None = None) -> JobOut:
         error=job.error,
         error_code=job.error_code,
         error_json=job.error_json,
+        valuation_run_id=valuation_run_id,
         details=details,
         created_at=job.created_at,
     )

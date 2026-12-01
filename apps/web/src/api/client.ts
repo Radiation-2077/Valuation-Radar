@@ -18,6 +18,7 @@ import type {
   Schedule,
   SchedulePatch,
   ValuationDetail,
+  ValuationRunDetail,
 } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
@@ -80,6 +81,24 @@ export async function fetchValuation(
 ): Promise<ValuationDetail> {
   return request<ValuationDetail>(
     `/api/v1/valuations/${valuationMarketId}?profile=${encodeURIComponent(profile)}`,
+  );
+}
+
+export async function fetchValuationRun(
+  runId: string,
+  filters: {
+    factId?: string;
+    metricId?: string;
+    modelId?: string;
+  } = {},
+): Promise<ValuationRunDetail> {
+  const query = new URLSearchParams();
+  if (filters.factId) query.set("fact_id", filters.factId);
+  if (filters.metricId) query.set("metric_id", filters.metricId);
+  if (filters.modelId) query.set("model_id", filters.modelId);
+  const suffix = query.size ? `?${query.toString()}` : "";
+  return request<ValuationRunDetail>(
+    `/api/v1/valuation-runs/${encodeURIComponent(runId)}${suffix}`,
   );
 }
 

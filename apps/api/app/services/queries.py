@@ -23,6 +23,7 @@ from app.models import (
     ScheduleSetting,
     ValuationMarket,
     ValuationReport,
+    ValuationRun,
 )
 from app.schemas.api import (
     CycleOut,
@@ -200,6 +201,17 @@ def get_valuation_detail(
     )
     report = market.report
     instrument = report.instrument
+    valuation_run = (
+        session.get(ValuationRun, report.valuation_run_id)
+        if report.valuation_run_id is not None
+        else None
+    )
+    previous_run = (
+        session.get(ValuationRun, valuation_run.previous_published_run_id)
+        if valuation_run is not None
+        and valuation_run.previous_published_run_id is not None
+        else None
+    )
     raw_market = _raw_market(report, market)
     context = context_from_card(
         report.raw_card,
@@ -291,6 +303,16 @@ def get_valuation_detail(
         valuation_market_id=market.id,
         latest_valuation_market_id=latest_valuation_market_id,
         report_id=report.id,
+        valuation_run_id=valuation_run.run_id if valuation_run is not None else None,
+        run_status=valuation_run.status if valuation_run is not None else None,
+        run_replayable=(
+            valuation_run is not None
+            and valuation_run.status in {"awaiting_review", "published"}
+            and bool(valuation_run.bundle_path)
+        ),
+        previous_published_run_id=(
+            previous_run.run_id if previous_run is not None else None
+        ),
         instrument_id=instrument.id,
         name=instrument.name,
         market=market.listing.market,

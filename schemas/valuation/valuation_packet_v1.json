@@ -169,9 +169,10 @@
     "fixture_provenance": {
       "type": "string",
       "enum": [
-        "approved_card",
-        "synthetic",
-        "live_run"
+            "approved_card",
+            "synthetic",
+            "live_run",
+            "backtest"
       ]
     }
   },

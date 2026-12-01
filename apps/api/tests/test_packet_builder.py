@@ -37,6 +37,7 @@ from app.models import (
     QuoteObservation,
     SourceSnapshot,
 )
+from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 
 EASTMONEY_FIXTURES = Path(__file__).parent / "fixtures" / "eastmoney"
 REPORT_FILES = {
@@ -376,3 +377,112 @@ def test_prepare_valuation_cli_writes_artifacts(
     assert (output_dir / "collection_result.json").is_file()
     assert (output_dir / "valuation_packet.json").is_file()
     assert (output_dir / "valuation_packet_summary.json").is_file()
+
+
+def test_backtest_uses_historical_universe_and_never_future_facts(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    listing = session.scalar(
+        select(Listing).where(Listing.instrument_id == instrument.id)
+    )
+    quote = session.scalar(
+        select(QuoteObservation).where(QuoteObservation.listing_id == listing.id)
+    )
+    assert quote is not None
+    session.add(
+        FactObservation(
+            fact_key="future-book-value",
+            instrument_id=instrument.id,
+            provider="eastmoney",
+            adapter_id="test.future",
+            metric_code="book_value_per_share",
+            period_start=date(2027, 1, 1),
+            period_end=date(2027, 3, 31),
+            period_type="ytd",
+            frequency="quarterly",
+            basis="consolidated",
+            currency="CNY",
+            unit="CNY/share",
+            numeric_value=999.0,
+            observed_at=date(2027, 3, 31),
+            available_at=date(2027, 4, 30),
+            available_at_basis="notice_date",
+            backtest_eligible=True,
+            source_snapshot_id=quote.source_snapshot_id,
+            source_attempt_id=quote.source_attempt_id,
+            source_locator="future-only",
+            parser_version="test.1.0.0",
+            quality_status="verified",
+        )
+    )
+    session.add(
+        QuoteObservation(
+            listing_id=listing.id,
+            observed_at=datetime(2027, 3, 1),
+            quote_date=date(2027, 3, 1),
+            price=50.0,
+            previous_close=49.0,
+            change_pct=2.04,
+            pe=7.0,
+            pb=0.95,
+            source="tencent",
+            source_name="招商银行",
+            source_snapshot_id=quote.source_snapshot_id,
+            source_attempt_id=quote.source_attempt_id,
+            raw={},
+        )
+    )
+    session.commit()
+    signal_date = date(2026, 12, 1)
+    packet = build_valuation_packet(
+        session,
+        instrument_id=instrument.id,
+        as_of=signal_date,
+        run_id="run:point-in-time",
+        storage_root=tmp_path,
+    )
+    assert packet.status == "accepted"
+    assert packet.packet is not None
+    book_values = [
+        fact["value"]
+        for fact in packet.packet["facts"]
+        if fact["metric_code"] == "book_value_per_share"
+    ]
+    assert 999.0 not in book_values
+    assert all(
+        fact["available_at"] <= signal_date.isoformat()
+        for fact in packet.packet["facts"]
+    )
+
+    report = run_backtest(
+        session,
+        storage_root=tmp_path,
+        config=BacktestConfig(
+            start_date=signal_date,
+            end_date=signal_date,
+            rebalance_every_days=30,
+            holding_days=90,
+            transaction_cost_bps=10,
+            benchmark_listing_id=listing.id,
+            max_positions=5,
+            universe=(
+                UniversePoint(
+                    as_of=date(2026, 11, 1),
+                    instrument_ids=(instrument.id,),
+                ),
+            ),
+        ),
+        strategy=lambda _as_of, candidates: [
+            candidates[0].instrument_id
+        ],
+    )
+    assert report["mode"] == "investment_backtest"
+    assert report["historical_universe_required"] is True
+    assert report["summary"]["llm_calls"] == 0
+    position = report["periods"][0]["positions"][0]
+    assert position["status"] == "completed"
+    assert position["exit_date"] == "2027-03-01"
+    assert position["gross_return_pct"] == pytest.approx((50 / 42.58 - 1) * 100)
+    assert position["transaction_cost_pct"] == pytest.approx(0.2)
+    assert position["net_return_pct"] < position["gross_return_pct"]

@@ -51,6 +51,7 @@ import {
 import type { Job, Review, Schedule, SchedulePatch } from "@/api/types";
 import JobDebugPanel from "@/components/JobDebugPanel.vue";
 import ReviewPreviewModal from "@/components/ReviewPreviewModal.vue";
+import ValuationRunDrawer from "@/components/ValuationRunDrawer.vue";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 
 const queryClient = useQueryClient();
@@ -230,6 +231,7 @@ const latestJobTime = computed(() => {
   return latest?.finished_at ?? latest?.started_at ?? latest?.created_at ?? null;
 });
 const debugJobId = ref<number | null>(null);
+const runDrawerId = ref<string | null>(null);
 const expandedRowKeys = computed(() => (debugJobId.value === null ? [] : [debugJobId.value]));
 const clock = ref(Date.now());
 let clockTimer: ReturnType<typeof setInterval> | undefined;
@@ -465,6 +467,29 @@ const jobColumns = computed<DataTableColumns<Job>>(() => {
     key: "phase",
     width: 100,
     render: (job) => phaseLabel(job.phase),
+  },
+  {
+    title: "运行证据",
+    key: "valuation_run_id",
+    width: 96,
+    render: (job) => {
+      const runId = job.valuation_run_id;
+      if (!runId) {
+        return h("span", { class: "job-action-empty" }, "—");
+      }
+      return h(
+        NButton,
+        {
+          size: "small",
+          quaternary: true,
+          type: "info",
+          onClick: () => {
+            runDrawerId.value = runId;
+          },
+        },
+        { default: () => "查看" },
+      );
+    },
   },
   {
     title: "行情写入",
@@ -1213,6 +1238,11 @@ function openMarket(id: number) {
       :decision-loading="reviewDecisionLoading"
       @close="previewReview = null"
       @decide="decidePreview"
+    />
+    <ValuationRunDrawer
+      :show="Boolean(runDrawerId)"
+      :run-id="runDrawerId"
+      @update:show="(show: boolean) => { if (!show) runDrawerId = null; }"
     />
   </div>
 </template>

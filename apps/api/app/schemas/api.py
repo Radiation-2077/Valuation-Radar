@@ -128,6 +128,10 @@ class ValuationDetailOut(BaseModel):
     valuation_market_id: int
     latest_valuation_market_id: int
     report_id: int
+    valuation_run_id: str | None = None
+    run_status: str | None = None
+    run_replayable: bool = False
+    previous_published_run_id: str | None = None
     instrument_id: int
     name: str
     market: str
@@ -266,6 +270,7 @@ class JobOut(BaseModel):
     error: str
     error_code: str | None = None
     error_json: dict[str, Any] | None = None
+    valuation_run_id: str | None = None
     details: dict[str, Any]
     created_at: datetime
 
@@ -365,3 +370,51 @@ class ReviewDecisionOut(BaseModel):
 class ReviewDeleteOut(BaseModel):
     report_id: int
     deleted: bool
+
+
+class ValuationRunDetailOut(BaseModel):
+    schema_version: str = "1.0"
+    run_id: str
+    database_id: int | None
+    instrument_id: int
+    instrument_name: str
+    analysis_date: date
+    as_of: date
+    status: str
+    stage: str
+    error_code: str | None = None
+    error_message: str = ""
+    retryable: bool = False
+    replayable: bool = False
+    audit_boundary: str
+    previous_published_run_id: str | None = None
+    previous_version_available: bool = False
+    packet: dict[str, Any] | None = None
+    facts: list[dict[str, Any]] = Field(default_factory=list)
+    metrics: list[dict[str, Any]] = Field(default_factory=list)
+    source_snapshots: list[dict[str, Any]] = Field(default_factory=list)
+    assumptions: list[dict[str, Any]] = Field(default_factory=list)
+    model_results: list[dict[str, Any]] = Field(default_factory=list)
+    calculation_trace: dict[str, Any] | None = None
+    formula_cards: list[dict[str, Any]] = Field(default_factory=list)
+    card: dict[str, Any] | None = None
+    blocking_errors: list[dict[str, Any]] = Field(default_factory=list)
+    attempt_chain: list[dict[str, Any]] = Field(default_factory=list)
+    snapshot_chain: list[dict[str, Any]] = Field(default_factory=list)
+    artifacts: dict[str, Any] = Field(default_factory=dict)
+
+
+class ValuationRunDiffOut(BaseModel):
+    schema_version: str = "1.0"
+    from_run_id: str
+    to_run_id: str
+    from_bundle_sha256: str
+    to_bundle_sha256: str
+    summary: dict[str, int]
+    facts: list[dict[str, Any]]
+    metrics: list[dict[str, Any]]
+    assumptions: list[dict[str, Any]]
+    model_outputs: list[dict[str, Any]]
+    card_text: list[dict[str, Any]]
+    section_lineage: dict[str, Any]
+    llm_usage: dict[str, Any]

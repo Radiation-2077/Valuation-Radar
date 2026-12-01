@@ -11,12 +11,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.base import Base
+from app.db.session import get_db
 from app.llm.judgment import JudgmentCarryForwardError, carry_forward_judgment
+from app.main import app as fastapi_app
 from app.models import (
     Instrument,
     SourceFetchAttempt,
@@ -25,6 +28,7 @@ from app.models import (
 )
 from app.services.importer import import_candidate_card
 from app.services.reviews import approve_review, reject_review
+from app.services.run_details import get_valuation_run_detail
 from app.services.run_diagnostics import explain_blocked_run
 from app.services.valuation_runs import publish_candidate_run
 from app.valuation.card_builder import (
@@ -1143,3 +1147,69 @@ def test_blocked_diagnosis_exposes_attempt_and_snapshot_chains(
     assert report["attempt_chain"][0]["attempt_id"] == "attempt:1"
     assert report["snapshot_chain"][0]["exists"] is True
     assert report["repair_suggestions"]
+
+
+def test_run_detail_service_and_api_expose_filtered_lineage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'run-detail.db'}")
+    Base.metadata.create_all(engine)
+    settings = Settings(storage_root=tmp_path / "storage")
+    packet, snapshot_files = _augmented_packet()
+    judgment = _judgment(packet)
+    model_results = _model_results()
+    card = _build_card(packet, judgment, model_results)
+    artifacts = _artifacts(packet, judgment, model_results, card)
+    with Session(engine, autoflush=False) as session:
+        session.add(Instrument(id=101, name="示例银行"))
+        session.flush()
+        card_path = tmp_path / "detail-card.json"
+        card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
+        report = import_candidate_card(session, card_path)
+        session.commit()
+        publish_candidate_run(
+            session,
+            storage_root=settings.storage_root,
+            report=report,
+            run_id=RUN_ID,
+            artifacts=artifacts,
+            snapshot_files=snapshot_files,
+            created_at=datetime(2026, 11, 28, 1, 35, tzinfo=UTC),
+        )
+        detail = get_valuation_run_detail(
+            session,
+            run_id=RUN_ID,
+            storage_root=settings.storage_root,
+            fact_filter="book-value",
+            model_filter="pb_roe",
+        )
+        assert detail["replayable"] is True
+        assert [fact["fact_id"] for fact in detail["facts"]] == ["fact:book-value"]
+        assert [model["model_id"] for model in detail["model_results"]] == ["pb_roe"]
+        assert detail["formula_cards"][0]["formula_version"] == "1.0.0"
+        assert detail["formula_cards"][0]["latex"]
+
+    def override_db():
+        with Session(engine) as probe:
+            yield probe
+
+    fastapi_app.dependency_overrides[get_db] = override_db
+    monkeypatch.setattr(
+        "app.api.v1.router.get_settings",
+        lambda: settings,
+    )
+    try:
+        client = TestClient(fastapi_app)
+        response = client.get(
+            f"/api/v1/valuation-runs/{RUN_ID}",
+            params={"metric_id": "roe-normalized"},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["run_id"] == RUN_ID
+        assert [item["metric_id"] for item in payload["metrics"]] == [
+            "metric:roe-normalized"
+        ]
+    finally:
+        fastapi_app.dependency_overrides.clear()
