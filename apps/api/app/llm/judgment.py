@@ -28,6 +28,9 @@ QUALITY_DIMENSION_KEYS = {
 DEFAULT_ASSUMPTION_RANGES = {
     "long_term_growth": (-5.0, 20.0),
     "required_return": (0.0, 30.0),
+    "required_return_a": (0.0, 30.0),
+    "required_return_h": (0.0, 30.0),
+    "h_share_premium": (-5.0, 10.0),
     "pev_low": (0.0, 5.0),
     "pev_mid": (0.0, 5.0),
     "pev_high": (0.0, 5.0),
@@ -39,6 +42,9 @@ DEFAULT_ASSUMPTION_RANGES = {
     "expected_valuation": (-80.0, 80.0),
     "dividend_tax_rate": (0.0, 50.0),
 }
+
+CONSERVATIVE_REQUIRED_RETURN_A = 11.5
+CONSERVATIVE_H_SHARE_PREMIUM = 1.0
 
 
 class PatchBaseMismatch(ValueError):
@@ -121,9 +127,11 @@ def validate_judgment(
 
     ranges = DEFAULT_ASSUMPTION_RANGES if assumption_ranges is None else assumption_ranges
     assumption_keys: list[str] = []
+    assumption_values: dict[str, float] = {}
     for assumption in judgment["assumptions"]:
         key = assumption["key"]
         assumption_keys.append(key)
+        assumption_values[key] = float(assumption["value"])
         if key not in ranges:
             raise JudgmentValidationError(
                 f"assumption has no configured range: {key}"
@@ -146,6 +154,19 @@ def validate_judgment(
             "missing required assumptions: "
             + ", ".join(sorted(missing_assumptions))
         )
+    if {
+        "required_return_a",
+        "required_return_h",
+        "h_share_premium",
+    }.issubset(assumption_values):
+        implied_h = (
+            assumption_values["required_return_a"]
+            + assumption_values["h_share_premium"]
+        )
+        if abs(assumption_values["required_return_h"] - implied_h) > 0.05:
+            raise JudgmentValidationError(
+                "required_return_h must equal required_return_a + h_share_premium"
+            )
 
     model_ids = [selection["model_id"] for selection in judgment["model_selection"]]
     if len(model_ids) != len(set(model_ids)):
@@ -163,6 +184,95 @@ def validate_judgment(
     return JudgmentValidation(
         warnings=[str(item) for item in judgment.get("warnings", [])],
     )
+
+
+def normalize_required_return_assumptions(
+    judgment: dict[str, Any],
+    *,
+    packet_summary: dict[str, Any],
+) -> dict[str, Any]:
+    updated = copy.deepcopy(judgment)
+    assumptions = list(updated.get("assumptions", []))
+    by_key = {
+        str(assumption["key"]): assumption
+        for assumption in assumptions
+    }
+    source = by_key.get("required_return_a") or by_key.get("required_return")
+    evidence_refs = (
+        list(source.get("evidence_refs", []))
+        if source is not None
+        else [
+            str(item["ref"])
+            for item in packet_summary.get("evidence_index", [])[:1]
+        ]
+    )
+    if not evidence_refs:
+        raise JudgmentValidationError(
+            "required-return normalization has no evidence reference"
+        )
+
+    if "required_return_a" not in by_key:
+        assumptions.append(
+            _baseline_assumption(
+                "required_return_a",
+                CONSERVATIVE_REQUIRED_RETURN_A,
+                "%",
+                "系统的保守 A 股股权必要回报率基线，按无风险利率、"
+                "中国股票风险溢价和银行风险缓冲设置。",
+                evidence_refs,
+            )
+        )
+    return_a = float(
+        next(
+            assumption["value"]
+            for assumption in assumptions
+            if assumption["key"] == "required_return_a"
+        )
+    )
+    if "h_share_premium" not in by_key:
+        assumptions.append(
+            _baseline_assumption(
+                "h_share_premium",
+                CONSERVATIVE_H_SHARE_PREMIUM,
+                "%",
+                "H 股相对 A 股的流动性、投资者结构和税负不确定性溢价。",
+                evidence_refs,
+            )
+        )
+    by_key = {
+        str(assumption["key"]): assumption
+        for assumption in assumptions
+    }
+    premium = float(by_key["h_share_premium"]["value"])
+    if "required_return_h" not in by_key:
+        assumptions.append(
+            _baseline_assumption(
+                "required_return_h",
+                return_a + premium,
+                "%",
+                "由 A 股必要回报率加 H 股市场溢价得到的 H 股必要回报率。",
+                evidence_refs,
+            )
+        )
+    updated["assumptions"] = assumptions
+    validate_contract("llm_judgment_v1", updated)
+    return updated
+
+
+def _baseline_assumption(
+    key: str,
+    value: float,
+    unit: str,
+    reason: str,
+    evidence_refs: list[str],
+) -> dict[str, Any]:
+    return {
+        "key": key,
+        "value": value,
+        "unit": unit,
+        "reason": reason,
+        "evidence_refs": evidence_refs,
+    }
 
 
 def carry_forward_judgment(

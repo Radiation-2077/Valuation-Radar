@@ -238,9 +238,12 @@ def _stable_prompt(*, previous: bool) -> str:
         f"completed payload 必须符合 {output}。所有关键判断必须带 evidence_refs。\n"
         "quality_judgment.dimensions 必须恰好覆盖且使用以下 key："
         "profit_cash_quality、balance_sheet、roe、moat、survival。\n"
-        "首次或完整 judgment 至少包含 long_term_growth、required_return、"
+        "首次或完整 judgment 至少包含 long_term_growth、required_return_a、"
+        "required_return_h、h_share_premium、"
         "expected_dividend、expected_growth、expected_fx、expected_valuation、"
         "stress_price、dividend_tax_rate 这些假设；每个假设必须说明单位和证据。\n"
+        "required_return_h 必须等于 required_return_a + h_share_premium；"
+        "required_return 仅保留用于旧 judgment 兼容，不用于新市场估值。\n"
         + patch_rule
         +
         "证据查询失败时必须返回 status=blocked 和 llm_task_blocked payload。\n"

@@ -110,7 +110,9 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 开发环境可使用 `python -m app.cli valuation shadow --instrument-id <id> [--llm] [--supplemental] [--force-judgment]` 运行单次试点。普通运行在变更集不需要 LLM 时复用上一版 judgment；`--force-judgment` 只在人工明确要求重新评估时生效，会在产物中保留 `change_set.judgment_override.json` 和 `judgment_forced=true`。真实招商银行试点已跑通 accepted packet、无网络 judgment、A/H 市场模型、完整卡片、replayable bundle 和 trace 校验。
 
-当前 A/H 卡已支持市场级模型结果：`model_result.market` 和 `model:id@A` / `model:id@H` 引用区分同一模型的不同市场计算。每个市场分别用当地价格、CNY 汇率、EPS、BPS、DPS 和税率计算 PE/PB/税后股息率；H 股合理区间由版本化汇率转换模型生成，跨市场章节使用名义 A/H 溢价模型。A/H 不会复用同一个市场数值。
+当前 A/H 卡已支持市场级模型结果：`model_result.market` 和 `model:id@A` / `model:id@H` 引用区分同一模型的不同市场计算。每个市场分别用当地价格、CNY 汇率、EPS、BPS、DPS、税率和必要回报率计算 PE/PB、合理区间与税后股息率；H 股随后由版本化汇率转换模型折算为港元，跨市场章节使用名义 A/H 溢价模型。A/H 不会复用同一个市场数值。
+
+必要回报率采用保守、显式的市场级假设：`required_return_a` 默认 11.5%，`h_share_premium` 默认 1.0%，`required_return_h` 必须等于两者之和，默认 12.5%。judgment 校验会拒绝三项不一致的组合；旧 judgment 只有 `required_return` 时，系统会保留旧字段用于审计，同时显式补入上述三个市场级假设。新 judgment 仍由 LLM 提供假设及证据，但这些折现参数不参与任何财务事实生成。
 
 东方财富 `RPT_VALUEANALYSIS_DET` 仍不覆盖 H 股，因此 H 股 PB 分位改为可重算的派生事实：Tencent 提供最多 60 个月未复权 H 股月收盘价，Frankfurter 提供对应历史 HKD/CNY，东方财富财务指标提供 `REPORT_DATE/NOTICE_DATE/BPS`。每个观测日只使用公告日已经到达的 BPS，按 `H 收盘价 × HKD/CNY ÷ BPS` 计算 PB，再对可见历史计算分位；至少需要 36 个月、最新价格不超过 7 天，且三路来源都保存独立 attempt 和原始快照。该事实标记 `available_at_basis=inferred`、`backtest_eligible=false`，metadata 保存样本量、汇率日期、BPS 报告期与公告日、三路 snapshot/attempt 和序列哈希。它与 A/H 模型使用同一 A 股报表 BPS 口径，不借用 A 股 PB 分位。
 
@@ -118,11 +120,11 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 财务 normalizer 现在同时生成 TTM 口径：EPS 与归母净利润按“上年年报 − 上年同期 YTD + 本期 YTD”计算，ROE 用 TTM 归母利润除以期初期末平均归母权益，每股现金分红汇总近 365 天已实施的除息事件。market valuation、PB-ROE、正常化 PE 和 PEG 优先使用较新的 TTM 字段，不再把季度 YTD 或单次分红当作年度值。packet summary 的证据索引按宏观、A/H 行情、核心 TTM 财务、分红和估值分位优先选择，并保证宏观事实进入 judgment 可见范围。第一次出现 TTM 财务口径会触发 judgment 刷新。
 
-真实招商银行新旧对比显示确定性指标已基本对齐：shadow 的 A/H PE 为 7.25/7.64 倍，旧卡为 7.24/7.88 倍；A/H 历史分位为 10%/40%。但 shadow 合理中枢为 A 股 66.17 元、H 股 77.82 港元，旧卡分别为 47.80 元和 53.50 港元，差异主要来自 judgment 的 `required_return=9%`，旧卡口径隐含接近 12%。因此新链路可用于 shadow 审计和解释，但在 `required_return`、市场风险溢价与 A/H 折现口径完成人工校准前，不应开启生产 `new` 模式。
+采用保守市场级折现率后，真实招商银行 shadow 的 A 股合理中枢为 46.71 元、H 股为 54.93 港元；旧卡分别为 47.80 元和 53.50 港元，差异收敛到约 2%–3%。A/H PE 为 7.25/7.64 倍，旧卡为 7.24/7.88 倍；A/H 历史分位为 10%/40%。确定性指标、折现口径和旧卡已基本对齐，新链路可继续作为生产 `new` 模式的候选实现，但仍需用其他金融股和普通行业标的完成多路径试点后再切换。
 
 证据查询同时兼容完整 packet 和 packet summary 的 `key_metrics`；快照读取优先使用 `Content-Type` charset，并只在检测到 gzip magic bytes 时解压，避免把已经由 HTTP 客户端解压的正文再次按 gzip 解码。
 
-shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入，且真实试点的折现假设仍需人工校准；在主 worker 切换到 `new` 前，还必须完成全路径模型计划、来源映射和候选发布接入。
+shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成全路径模型计划、来源映射、多标的试点和候选发布接入。
 
 ## 确定性模型引擎
 

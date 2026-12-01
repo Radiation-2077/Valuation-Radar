@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from app.valuation.model_planner import _newest_fact
+from app.valuation.model_planner import (
+    _newest_fact,
+    _required_return_for_market,
+)
 
 
 def test_newest_fact_prefers_latest_period_across_eps_aliases() -> None:
@@ -45,3 +48,22 @@ def test_newest_fact_uses_alias_priority_for_same_period() -> None:
         ("eps_ttm_deduct_basic", "eps_ttm_basic"),
     )
     assert selected is facts["eps_ttm_deduct_basic"]
+
+
+def test_market_required_returns_use_conservative_a_and_h_baseline() -> None:
+    assumptions = {
+        "required_return_a": {"value": 11.5},
+        "h_share_premium": {"value": 1.0},
+        "required_return_h": {"value": 12.5},
+    }
+    assert _required_return_for_market(assumptions, "A") == 11.5
+    assert _required_return_for_market(assumptions, "H") == 12.5
+
+
+def test_market_required_return_ignores_aggressive_legacy_value() -> None:
+    assumptions = {
+        "required_return": {"value": 9.0},
+        "h_share_premium": {"value": 1.0},
+    }
+    assert _required_return_for_market(assumptions, "A") == 11.5
+    assert _required_return_for_market(assumptions, "H") == 12.5

@@ -37,6 +37,7 @@ from app.llm.judgment import (
     InvalidPatch,
     PatchBaseMismatch,
     apply_judgment_patch,
+    normalize_required_return_assumptions,
     validate_judgment,
     validate_patch_evidence,
 )
@@ -168,6 +169,55 @@ def test_initial_analysis_and_post_model_narrative_flags() -> None:
         {change["change_type"] for change in crossed["changes"]}
     )
     validate_contract("change_set_v1", crossed)
+
+
+def test_old_judgment_gets_conservative_market_required_return_defaults() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    judgment["assumptions"] = [
+        assumption
+        for assumption in judgment["assumptions"]
+        if assumption["key"]
+        not in {
+            "required_return_a",
+            "required_return_h",
+            "h_share_premium",
+        }
+    ]
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summarize_packet(load_fixture("financial_packet")),
+    )
+    values = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+    assert values["required_return_a"] == 11.5
+    assert values["h_share_premium"] == 1.0
+    assert values["required_return_h"] == 12.5
+
+
+def test_market_required_return_assumptions_must_be_consistent() -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    next(
+        item
+        for item in judgment["assumptions"]
+        if item["key"] == "required_return_h"
+    )["value"] = 13.5
+    context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=detect_packet_changes(None, packet),
+    )
+    with pytest.raises(
+        Exception,
+        match="required_return_h must equal",
+    ):
+        validate_judgment(
+            judgment,
+            packet_summary=summary,
+            allowed_model_registry=context.allowed_model_registry,
+        )
 
 
 def test_context_is_filtered_deterministic_and_budgeted(tmp_path: Path) -> None:

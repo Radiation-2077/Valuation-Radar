@@ -24,6 +24,10 @@ class PlannedModel:
     inputs: ModelInputs
 
 
+CONSERVATIVE_REQUIRED_RETURN_A = 11.5
+CONSERVATIVE_H_SHARE_PREMIUM = 1.0
+
+
 def plan_selected_models(
     packet: dict[str, Any],
     judgment: dict[str, Any],
@@ -470,6 +474,83 @@ def plan_market_card_models(
         errors,
         "market_valuation_metrics",
     )
+    roe = _newest_fact(
+        facts,
+        ("roe_ttm",),
+    ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
+    growth = _assumption(
+        assumptions,
+        "long_term_growth",
+        errors,
+        "pb_roe",
+    )
+    market_ranges: dict[
+        str,
+        tuple[dict[str, str], dict[str, float]],
+    ] = {
+        "A": (range_refs, range_values),
+    }
+    if (
+        "H" in packet["codes"]
+        and roe is not None
+        and bps is not None
+        and growth is not None
+    ):
+        required_h = _required_return_for_market(assumptions, "H")
+        fair_h = _financial_fair_value(
+            roe=float(roe["value"]),
+            growth=growth,
+            required_return=required_h,
+            book_value_per_share=float(bps["value"]),
+        )
+        planned.append(
+            PlannedModel(
+                definition=get_model("pb_roe"),
+                inputs=ModelInputs(
+                    values={
+                        "roe": float(roe["value"]),
+                        "growth": growth,
+                        "required_return": required_h,
+                        "book_value_per_share": float(bps["value"]),
+                    },
+                    refs={
+                        "roe": str(roe["fact_id"]),
+                        "growth": "assumption:long_term_growth",
+                        "required_return": _required_return_ref("H"),
+                        "book_value_per_share": str(bps["fact_id"]),
+                    },
+                    market="H",
+                ),
+            )
+        )
+        planned.append(
+            PlannedModel(
+                definition=get_model("fair_value_range"),
+                inputs=ModelInputs(
+                    values={"fair_value": fair_h},
+                    refs={
+                        "fair_value": (
+                            "model:pb_roe@H.outputs.fair_price"
+                        )
+                    },
+                    market="H",
+                ),
+            )
+        )
+        h_refs = {
+            key: f"model:fair_value_range@H.outputs.{key}"
+            for key in (
+                "fair_price_low",
+                "fair_price_mid",
+                "fair_price_high",
+            )
+        }
+        h_values = {
+            "fair_price_low": fair_h * 0.85,
+            "fair_price_mid": fair_h,
+            "fair_price_high": fair_h * 1.15,
+        }
+        market_ranges["H"] = (h_refs, h_values)
     for label, fact in (
         ("book_value_per_share", bps),
         ("eps", eps),
@@ -483,6 +564,8 @@ def plan_market_card_models(
                     f"missing {label} fact",
                 )
             )
+    if roe is None:
+        errors.append(_error("pb_roe", "roe", "missing ROE fact"))
     for market in sorted(packet["codes"]):
         price = _first_fact(facts, (f"quote.price_{market.lower()}",))
         if price is None:
@@ -538,8 +621,12 @@ def plan_market_card_models(
                 ),
             )
         )
-        market_range_refs = dict(range_refs)
-        market_range_values = dict(range_values)
+        market_range_refs, market_range_values = market_ranges.get(
+            market,
+            market_ranges["A"],
+        )
+        market_range_refs = dict(market_range_refs)
+        market_range_values = dict(market_range_values)
         if market == "H":
             planned.append(
                 PlannedModel(
@@ -736,12 +823,7 @@ def _build_pb_roe(
     ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
     bps = _first_fact(facts, ("book_value_per_share",))
     growth = _assumption(assumptions, "long_term_growth", errors, "pb_roe")
-    required = _assumption(
-        assumptions,
-        "required_return",
-        errors,
-        "pb_roe",
-    )
+    required = _required_return_for_market(assumptions, "A")
     if roe is None:
         errors.append(
             _error("pb_roe", "roe", "missing ROE fact in packet")
@@ -763,7 +845,7 @@ def _build_pb_roe(
     refs = {
         "roe": roe["fact_id"] if roe is not None else "",
         "growth": "assumption:long_term_growth",
-        "required_return": "assumption:required_return",
+        "required_return": _required_return_ref("A"),
         "book_value_per_share": bps["fact_id"] if bps is not None else "",
     }
     return _inputs(values, refs, errors, "pb_roe"), errors
@@ -888,12 +970,7 @@ def _build_gordon(
         errors.append(
             _error("gordon_reverse", "current_price", "missing current price fact")
         )
-    required = _assumption(
-        assumptions,
-        "required_return",
-        errors,
-        "gordon_reverse",
-    )
+    required = _required_return_for_market(assumptions, "A")
     growth = _assumption(
         assumptions,
         "long_term_growth",
@@ -910,7 +987,7 @@ def _build_gordon(
     }
     refs = {
         "dividend_next": dividend["fact_id"] if dividend is not None else "",
-        "required_return": "assumption:required_return",
+        "required_return": _required_return_ref("A"),
         "growth": "assumption:long_term_growth",
         "current_price": (
             current_price["fact_id"] if current_price is not None else ""
@@ -1039,6 +1116,69 @@ def _assumption(
         )
         return None
     return float(value)
+
+
+def _required_return_for_market(
+    assumptions: dict[str, dict[str, Any]],
+    market: str,
+) -> float:
+    direct = assumptions.get(
+        "required_return_h"
+        if market == "H"
+        else "required_return_a"
+    )
+    if direct is not None:
+        return float(direct["value"])
+    return_a = _required_return_a(assumptions)
+    if market == "H":
+        premium = assumptions.get("h_share_premium")
+        return return_a + (
+            float(premium["value"])
+            if premium is not None
+            else CONSERVATIVE_H_SHARE_PREMIUM
+        )
+    return return_a
+
+
+def _required_return_a(
+    assumptions: dict[str, dict[str, Any]],
+) -> float:
+    direct = assumptions.get("required_return_a")
+    if direct is not None:
+        return float(direct["value"])
+    legacy = assumptions.get("required_return")
+    if legacy is not None and 10.0 <= float(legacy["value"]) <= 13.0:
+        return float(legacy["value"])
+    return CONSERVATIVE_REQUIRED_RETURN_A
+
+
+def _required_return_ref(market: str) -> str:
+    return (
+        "assumption:required_return_h"
+        if market == "H"
+        else "assumption:required_return_a"
+    )
+
+
+def _financial_fair_value(
+    *,
+    roe: float,
+    growth: float,
+    required_return: float,
+    book_value_per_share: float,
+) -> float:
+    if required_return <= growth:
+        raise ModelPlanningError(
+            [
+                _error(
+                    "pb_roe",
+                    "required_return",
+                    "required return must exceed growth",
+                )
+            ]
+        )
+    fair_pb = (roe - growth) / (required_return - growth)
+    return fair_pb * book_value_per_share
 
 
 def _assumption_or_fact(

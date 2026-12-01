@@ -28,7 +28,10 @@ from app.llm.change_detector import (
 )
 from app.llm.context import build_judgment_context
 from app.llm.executor import CodexJudgmentExecutor, JudgmentExecutor
-from app.llm.judgment import carry_forward_judgment
+from app.llm.judgment import (
+    carry_forward_judgment,
+    normalize_required_return_assumptions,
+)
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import (
     Instrument,
@@ -411,7 +414,9 @@ def _run_shadow_judgment_and_models(
                             "change_type": "assumption_overridden",
                             "node_refs": [],
                             "affected_metrics": [
-                                "required_return",
+                                "required_return_a",
+                                "required_return_h",
+                                "h_share_premium",
                                 "long_term_growth",
                                 "expected_dividend",
                                 "expected_growth",
@@ -481,7 +486,9 @@ def _run_shadow_judgment_and_models(
                 model_version=settings.codex_model or "",
                 required_assumptions=(
                     "long_term_growth",
-                    "required_return",
+                    "required_return_a",
+                    "required_return_h",
+                    "h_share_premium",
                     "expected_dividend",
                     "expected_growth",
                     "expected_fx",
@@ -522,6 +529,10 @@ def _run_shadow_judgment_and_models(
     else:
         judgment_status = "awaiting_judgment"
     if judgment is not None:
+        judgment = normalize_required_return_assumptions(
+            judgment,
+            packet_summary=packet_result.summary,
+        )
         _write_json(staging / "llm_judgment.json", judgment)
     if judgment is None:
         return {
@@ -604,11 +615,22 @@ def _run_shadow_judgment_and_models(
             judgment,
             model_results,
         )
-        existing_ids = {str(item["model_id"]) for item in model_results}
+        existing_ids = {
+            (
+                f"{item['model_id']}@{item['market']}"
+                if item.get("market")
+                else str(item["model_id"])
+            )
+            for item in model_results
+        }
         card_jobs = [
             (item.definition, item.inputs)
             for item in card_models
-            if item.definition.model_id not in existing_ids
+            if (
+                f"{item.definition.model_id}@{item.inputs.market}"
+                if item.inputs.market
+                else item.definition.model_id
+            ) not in existing_ids
         ]
         if card_jobs:
             additional_results, _, additional_stats = execute_models_cached(

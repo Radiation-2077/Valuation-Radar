@@ -103,6 +103,33 @@
       ]
     },
     {
+      "key": "required_return_a",
+      "value": 11.5,
+      "unit": "%",
+      "reason": "保守 A 股股权必要回报率基线",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    },
+    {
+      "key": "h_share_premium",
+      "value": 1.0,
+      "unit": "%",
+      "reason": "H 股流动性、投资者结构和税负不确定性溢价",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    },
+    {
+      "key": "required_return_h",
+      "value": 12.5,
+      "unit": "%",
+      "reason": "A 股必要回报率加 H 股市场溢价",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    },
+    {
       "key": "pev_low",
       "value": 1.1,
       "unit": "x",
