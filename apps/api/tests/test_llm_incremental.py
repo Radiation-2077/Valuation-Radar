@@ -101,6 +101,33 @@ def test_detects_new_financial_period_as_incremental_llm_change() -> None:
     assert new_period["node_refs"] == ["fact:roe-annual"]
 
 
+def test_new_ttm_financial_metric_requires_judgment_refresh() -> None:
+    previous = load_fixture("financial_packet")
+    current = copy.deepcopy(previous)
+    current["packet_sha256"] = "sha256:packet-ttm"
+    ttm = copy.deepcopy(current["facts"][0])
+    ttm.update(
+        {
+            "fact_id": "fact:eps-ttm",
+            "metric_code": "eps_ttm_basic",
+            "period_end": "2026-09-30",
+            "period_type": "ttm",
+            "value": 5.84,
+        }
+    )
+    current["facts"].append(ttm)
+    change_set = detect_packet_changes(previous, current)
+
+    assert change_set["requires_judgment_llm"] is True
+    change = next(
+        item
+        for item in change_set["changes"]
+        if item["change_type"] == "new_financial_period"
+    )
+    assert change["affected_metrics"] == ["eps_ttm_basic"]
+    assert "market_valuation_metrics" in change["affected_models"]
+
+
 def test_initial_analysis_and_post_model_narrative_flags() -> None:
     packet = load_fixture("financial_packet")
     initial = detect_packet_changes(None, packet)
@@ -296,6 +323,31 @@ def test_patch_application_checks_base_and_scope() -> None:
             unresolved_patch,
             packet_summary=summarize_packet(load_fixture("financial_packet")),
         )
+
+
+def test_patch_can_move_judgment_to_a_new_packet() -> None:
+    judgment = load_fixture("llm_judgment")
+    patch = load_fixture("llm_judgment_patch")
+    patch["base_judgment_sha256"] = sha256_json(judgment)
+    new_packet_sha256 = "sha256:new-packet"
+    patch["packet_sha256"] = new_packet_sha256
+    patch["operations"].append(
+        {
+            "op": "replace",
+            "path": "/packet_sha256",
+            "value": new_packet_sha256,
+            "reason": "bind the updated judgment to the current packet",
+            "evidence_refs": patch["operations"][0]["evidence_refs"],
+        }
+    )
+
+    updated, _ = apply_judgment_patch(
+        judgment,
+        patch,
+        expected_base_sha256=sha256_json(judgment),
+        expected_packet_sha256=new_packet_sha256,
+    )
+    assert updated["packet_sha256"] == new_packet_sha256
 
 
 def test_judgment_validation_checks_path_models_ranges_and_refs() -> None:

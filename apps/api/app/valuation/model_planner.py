@@ -444,8 +444,26 @@ def plan_market_card_models(
             for key in range_refs
         }
     bps = _first_fact(facts, ("book_value_per_share",))
-    eps = _first_fact(facts, ("eps_deduct_basic", "eps_basic"))
-    dividend = _first_fact(facts, ("dividend.cash_per_share_pretax",))
+    eps = _newest_fact(
+        facts,
+        (
+            "eps_ttm_deduct_basic",
+            "eps_ttm_basic",
+        ),
+    ) or _newest_fact(
+        facts,
+        (
+            "eps_deduct_basic",
+            "eps_basic",
+        ),
+    )
+    dividend = _first_fact(
+        facts,
+        (
+            "dividend.cash_per_share_ttm",
+            "dividend.cash_per_share_pretax",
+        ),
+    )
     tax_rate = _assumption(
         assumptions,
         "dividend_tax_rate",
@@ -712,7 +730,10 @@ def _build_pb_roe(
 ) -> tuple[ModelInputs, list[dict[str, str]]]:
     del packet, current_price
     errors: list[dict[str, str]] = []
-    roe = _first_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
+    roe = _newest_fact(
+        facts,
+        ("roe_ttm",),
+    ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
     bps = _first_fact(facts, ("book_value_per_share",))
     growth = _assumption(assumptions, "long_term_growth", errors, "pb_roe")
     required = _assumption(
@@ -793,9 +814,18 @@ def _build_normalized_pe(
 ) -> tuple[ModelInputs, list[dict[str, str]]]:
     del packet, current_price
     errors: list[dict[str, str]] = []
-    eps = _first_fact(
+    eps = _first_fact(facts, ("normalized_eps",)) or _newest_fact(
         facts,
-        ("normalized_eps", "eps_deduct_basic", "eps_basic"),
+        (
+            "eps_ttm_deduct_basic",
+            "eps_ttm_basic",
+        ),
+    ) or _newest_fact(
+        facts,
+        (
+            "eps_deduct_basic",
+            "eps_basic",
+        ),
     )
     if eps is None:
         errors.append(
@@ -898,7 +928,19 @@ def _build_peg(
 ) -> tuple[ModelInputs, list[dict[str, str]]]:
     del packet
     errors: list[dict[str, str]] = []
-    eps = _first_fact(facts, ("eps_deduct_basic", "eps_basic"))
+    eps = _newest_fact(
+        facts,
+        (
+            "eps_ttm_deduct_basic",
+            "eps_ttm_basic",
+        ),
+    ) or _newest_fact(
+        facts,
+        (
+            "eps_deduct_basic",
+            "eps_basic",
+        ),
+    )
     if eps is None:
         errors.append(
             _error("peg", "eps", "missing basic or deducted EPS fact")
@@ -951,6 +993,27 @@ def _first_fact(
             ):
                 return fact
     return None
+
+
+def _newest_fact(
+    facts: dict[str, dict[str, Any]],
+    codes: tuple[str, ...],
+) -> dict[str, Any] | None:
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    for priority, code in enumerate(codes):
+        fact = facts.get(code)
+        if fact is not None and isinstance(fact.get("value"), (int, float)):
+            candidates.append((priority, fact))
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda item: (
+            str(item[1].get("period_end") or ""),
+            str(item[1].get("available_at") or ""),
+            -item[0],
+        ),
+    )[1]
 
 
 def _assumption(

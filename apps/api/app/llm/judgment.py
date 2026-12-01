@@ -220,13 +220,19 @@ def apply_judgment_patch(
         raise PatchBaseMismatch("judgment base hash does not match published base")
     if patch["base_judgment_sha256"] != expected_base_sha256:
         raise PatchBaseMismatch("patch targets a different base judgment")
-    if current_judgment.get("packet_sha256") != expected_packet_sha256:
-        raise PatchBaseMismatch("current judgment belongs to a different packet")
     if patch["packet_sha256"] != expected_packet_sha256:
         raise PatchBaseMismatch("patch targets a different packet")
 
     updated = copy.deepcopy(current_judgment)
+    updated["packet_sha256"] = expected_packet_sha256
     for operation in patch["operations"]:
+        if operation["path"] == "/packet_sha256":
+            if (
+                operation["op"] != "replace"
+                or operation["value"] != expected_packet_sha256
+            ):
+                raise InvalidPatch("packet binding must match the current packet")
+            continue
         _apply_operation(updated, operation)
     validate_contract("llm_judgment_v1", updated)
     return updated, sha256_json(updated)

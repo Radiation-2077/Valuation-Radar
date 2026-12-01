@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from app.data.facts import FactDraft
@@ -84,7 +84,99 @@ def normalize_dividend_rows(
                     source_locator=f"result.data[{index}].IMPL_PLAN_PROFILE",
                 )
             )
+    ttm = _ttm_cash_dividend(
+        rows,
+        instrument_id=instrument_id,
+        source_snapshot_id=source_snapshot_id,
+        source_attempt_id=source_attempt_id,
+        fallback_available_at=fallback_available_at,
+        fallback_available_at_basis=fallback_available_at_basis,
+    )
+    if ttm is not None:
+        drafts.append(ttm)
     return drafts
+
+
+def _ttm_cash_dividend(
+    rows: list[dict[str, Any]],
+    *,
+    instrument_id: int,
+    source_snapshot_id: int,
+    source_attempt_id: int | None,
+    fallback_available_at: date,
+    fallback_available_at_basis: str,
+) -> FactDraft | None:
+    start = fallback_available_at - timedelta(days=365)
+    by_report_date: dict[date, tuple[date, dict[str, Any], float]] = {}
+    for row in rows:
+        amount = _number(row.get("PRETAX_BONUS_RMB"))
+        report_date = _date_or_none(row.get("REPORT_DATE"))
+        notice_date = _date_or_none(row.get("NOTICE_DATE"))
+        event_date = _date_or_none(row.get("EX_DIVIDEND_DATE")) or notice_date
+        if (
+            amount is None
+            or report_date is None
+            or notice_date is None
+            or event_date is None
+            or event_date <= start
+            or event_date > fallback_available_at
+        ):
+            continue
+        current = by_report_date.get(report_date)
+        if current is None or notice_date > current[0]:
+            by_report_date[report_date] = (notice_date, row, amount / 10)
+    if not by_report_date:
+        return None
+    selected = sorted(
+        by_report_date.values(),
+        key=lambda item: (_date(item[1].get("REPORT_DATE")), item[0]),
+    )
+    total = sum(item[2] for item in selected)
+    notice_dates = [item[0] for item in selected]
+    available_at = max(notice_dates)
+    components = [
+        {
+            "report_date": _date(item[1].get("REPORT_DATE")).isoformat(),
+            "notice_date": item[0].isoformat(),
+            "ex_dividend_date": (
+                _date_or_none(item[1].get("EX_DIVIDEND_DATE")) or item[0]
+            ).isoformat(),
+            "cash_per_share": item[2],
+        }
+        for item in selected
+    ]
+    return FactDraft(
+        instrument_id=instrument_id,
+        provider="eastmoney",
+        adapter_id="eastmoney.dividends",
+        metric_code="dividend.cash_per_share_ttm",
+        period_start=start,
+        period_end=fallback_available_at,
+        period_type="ttm",
+        frequency="annual",
+        basis="derived",
+        currency="CNY",
+        unit="CNY/share",
+        numeric_value=total,
+        text_value=None,
+        observed_at=available_at,
+        available_at=available_at,
+        available_at_basis=(
+            "notice_date"
+            if all(item[1].get("NOTICE_DATE") for item in selected)
+            else fallback_available_at_basis
+        ),
+        backtest_eligible=False,
+        source_snapshot_id=source_snapshot_id,
+        source_attempt_id=source_attempt_id,
+        source_locator="derived.ttm.cash_dividends",
+        parser_version=DIVIDEND_PARSER_VERSION,
+        quality_status="single_source",
+        metadata={
+            "formula": "sum of implemented cash dividends in trailing 365 days",
+            "components": components,
+        },
+    )
 
 
 def _date(value: object) -> date:

@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     codex_trace: bool = False
     valuation_pipeline_mode: Literal["legacy", "shadow"] = "legacy"
     shadow_llm_enabled: bool = False
+    shadow_force_judgment: bool = False
     shadow_supplemental_refresh_enabled: bool = False
     snapshot_max_response_bytes: int = Field(default=65_536, gt=0)
     snapshot_max_decompressed_bytes: int = Field(default=65_536, gt=0)

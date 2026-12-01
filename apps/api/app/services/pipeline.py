@@ -17,6 +17,7 @@ from app.data.financial_ingest import ingest_eastmoney_financials
 from app.data.hk_pb_history import ingest_hk_pb_history
 from app.data.macro_sources import refresh_macro_observations
 from app.data.packet.builder import build_valuation_packet
+from app.data.packet.contracts import validate_contract
 from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
     ingest_eastmoney_valuation_history,
@@ -206,9 +207,12 @@ def run_shadow_audit(
                 else None
             ),
             "affected_sections": (
-                change_set["affected_sections"]
-                if change_set is not None
-                else []
+                trace_fields.get("judgment_affected_sections")
+                or (
+                    change_set["affected_sections"]
+                    if change_set is not None
+                    else []
+                )
             ),
             "previous_bundle_sha256": previous["bundle_sha256"],
             "previous_packet_available": previous["packet"] is not None,
@@ -229,6 +233,14 @@ def run_shadow_audit(
                 "change_set_pre_model": (
                     "change_set.pre_model.json"
                     if change_set is not None
+                    else None
+                ),
+                "judgment_change_set": (
+                    "change_set.judgment_override.json"
+                    if trace_fields.get("judgment_forced")
+                    and (
+                        staging / "change_set.judgment_override.json"
+                    ).is_file()
                     else None
                 ),
                 "llm_judgment": (
@@ -362,6 +374,7 @@ def _run_shadow_judgment_and_models(
             },
             "model_cache": {"computed": [], "reused": []},
         }
+    judgment_affected_sections = list(change_set["affected_sections"])
     previous_judgment = previous.get("judgment")
     judgment: dict[str, Any] | None = None
     judgment_status = "not_run"
@@ -372,18 +385,84 @@ def _run_shadow_judgment_and_models(
         "cached_input_tokens": 0,
         "output_tokens": 0,
     }
-    if not change_set["requires_judgment_llm"] and previous_judgment is not None:
+    force_judgment = settings.shadow_force_judgment
+    if (
+        not change_set["requires_judgment_llm"]
+        and previous_judgment is not None
+        and not force_judgment
+    ):
         judgment = carry_forward_judgment(
             previous_judgment,
             change_set=change_set,
             new_packet_sha256=packet_result.packet["packet_sha256"],
         )
         judgment_status = "carried_forward"
-    elif change_set["requires_judgment_llm"] and settings.shadow_llm_enabled:
+    elif (
+        change_set["requires_judgment_llm"] or force_judgment
+    ) and settings.shadow_llm_enabled:
         try:
+            judgment_change_set = change_set
+            if force_judgment and not change_set["requires_judgment_llm"]:
+                judgment_change_set = {
+                    **change_set,
+                    "changes": [
+                        *change_set["changes"],
+                        {
+                            "change_type": "assumption_overridden",
+                            "node_refs": [],
+                            "affected_metrics": [
+                                "required_return",
+                                "long_term_growth",
+                                "expected_dividend",
+                                "expected_growth",
+                                "expected_fx",
+                                "expected_valuation",
+                                "stress_price",
+                                "dividend_tax_rate",
+                            ],
+                            "affected_models": [
+                                "pb_roe",
+                                "market_valuation_metrics",
+                                "expected_return_total",
+                                "maximum_drawdown",
+                            ],
+                            "affected_sections": [
+                                "quality",
+                                "model_analysis",
+                                "valuation",
+                                "position",
+                                "expected_return",
+                                "risks",
+                                "conclusion",
+                            ],
+                            "materiality": "high",
+                            "requires_judgment_llm": True,
+                            "requires_narrative_refresh": None,
+                            "reason": "operator explicitly requested a judgment refresh",
+                        },
+                    ],
+                    "affected_sections": [
+                        "quality",
+                        "model_analysis",
+                        "valuation",
+                        "position",
+                        "expected_return",
+                        "risks",
+                        "conclusion",
+                    ],
+                    "requires_judgment_llm": True,
+                }
+                validate_contract("change_set_v1", judgment_change_set)
+                judgment_affected_sections = list(
+                    judgment_change_set["affected_sections"]
+                )
+                _write_json(
+                    staging / "change_set.judgment_override.json",
+                    judgment_change_set,
+                )
             context = build_judgment_context(
                 packet_summary=packet_result.summary,
-                pre_model_change_set=change_set,
+                pre_model_change_set=judgment_change_set,
                 previous_judgment=previous_judgment,
                 evidence_by_ref=_evidence_by_ref(packet_result.packet),
                 max_input_tokens=settings.judgment_context_max_tokens,
@@ -447,6 +526,8 @@ def _run_shadow_judgment_and_models(
     if judgment is None:
         return {
             "judgment_status": judgment_status,
+            "judgment_forced": force_judgment,
+            "judgment_affected_sections": judgment_affected_sections,
             "judgment_error": judgment_error,
             "model_status": "not_run",
             "llm_calls": llm_calls,
@@ -611,6 +692,8 @@ def _run_shadow_judgment_and_models(
     )
     return {
         "judgment_status": judgment_status,
+        "judgment_forced": force_judgment,
+        "judgment_affected_sections": judgment_affected_sections,
         "judgment_error": judgment_error,
         "model_status": "completed",
         "model_ids": [item["model_id"] for item in model_results],

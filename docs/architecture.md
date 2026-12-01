@@ -108,7 +108,7 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 每次 shadow 运行还会写入统一 `valuation_runs` 审计索引，状态使用 `shadow_completed`、`shadow_card_blocked`、`shadow_awaiting_judgment`、`shadow_blocked` 或 `shadow_failed`。这些记录没有 ValuationReport，不会被复核或排名查询视为正式估值。任务会通过 `related_valuation_run_id` 关联 shadow run；`GET /api/v1/instruments/{id}/valuation-runs` 可列出运行历史，run detail、changes 和 replay 可直接使用 shadow run ID。正式版本仍拥有独立 published run。
 
-开发环境可使用 `python -m app.cli valuation shadow --instrument-id <id> [--llm] [--supplemental]` 运行单次试点。真实招商银行试点已跑通 accepted packet、无网络 judgment 和 PB-ROE/合理区间/安全边际/税后股息/预期收益/仓位/回撤模型，最终因 A/H 卡尚缺市场级汇率、PE/PB、税后股息率和历史分位而停在 `card_blocked`。当前 shadow 卡组装明确只支持单市场，不能把 A 股数值复制给 H 股。真实试点的下一次调用还可以复用上一版 shadow judgment，减少重复 token。
+开发环境可使用 `python -m app.cli valuation shadow --instrument-id <id> [--llm] [--supplemental] [--force-judgment]` 运行单次试点。普通运行在变更集不需要 LLM 时复用上一版 judgment；`--force-judgment` 只在人工明确要求重新评估时生效，会在产物中保留 `change_set.judgment_override.json` 和 `judgment_forced=true`。真实招商银行试点已跑通 accepted packet、无网络 judgment、A/H 市场模型、完整卡片、replayable bundle 和 trace 校验。
 
 当前 A/H 卡已支持市场级模型结果：`model_result.market` 和 `model:id@A` / `model:id@H` 引用区分同一模型的不同市场计算。每个市场分别用当地价格、CNY 汇率、EPS、BPS、DPS 和税率计算 PE/PB/税后股息率；H 股合理区间由版本化汇率转换模型生成，跨市场章节使用名义 A/H 溢价模型。A/H 不会复用同一个市场数值。
 
@@ -116,9 +116,13 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 宏观采集现已可从中国债券信息网读取中国 10Y 国债即期收益率，从 FRED `DGS10` 读取美国 10Y，从 Frankfurter 读取 USD/CNY 和 USD/HKD 并派生 HKD/CNY。成功、同源重试失败和解析失败都会写入 `source_fetch_attempts`；存在响应体时同时保存原始快照，HTTP、网络、空数据和 schema 漂移使用稳定错误码。仅瞬时错误执行有限同源重试，不可重试错误直接形成结构化 issue。当前源失败时，同一指标只有 10 天时效内的完整旧值可以复用，并通过 `supplemental_refresh.reused_keys` 明确标记；超期值、未来日期和部分指标都不会进入新 packet，也不使用评分层默认利率。当前尚未接入语义等价的独立备用 provider，因此超出缓存时效后仍会诚实阻塞。真实招商银行补充采集现已生成完整 A/H 卡片和可重放 bundle，H 股 PB 分位为 40%，bundle replay 与 trace 校验均通过。
 
+财务 normalizer 现在同时生成 TTM 口径：EPS 与归母净利润按“上年年报 − 上年同期 YTD + 本期 YTD”计算，ROE 用 TTM 归母利润除以期初期末平均归母权益，每股现金分红汇总近 365 天已实施的除息事件。market valuation、PB-ROE、正常化 PE 和 PEG 优先使用较新的 TTM 字段，不再把季度 YTD 或单次分红当作年度值。packet summary 的证据索引按宏观、A/H 行情、核心 TTM 财务、分红和估值分位优先选择，并保证宏观事实进入 judgment 可见范围。第一次出现 TTM 财务口径会触发 judgment 刷新。
+
+真实招商银行新旧对比显示确定性指标已基本对齐：shadow 的 A/H PE 为 7.25/7.64 倍，旧卡为 7.24/7.88 倍；A/H 历史分位为 10%/40%。但 shadow 合理中枢为 A 股 66.17 元、H 股 77.82 港元，旧卡分别为 47.80 元和 53.50 港元，差异主要来自 judgment 的 `required_return=9%`，旧卡口径隐含接近 12%。因此新链路可用于 shadow 审计和解释，但在 `required_return`、市场风险溢价与 A/H 折现口径完成人工校准前，不应开启生产 `new` 模式。
+
 证据查询同时兼容完整 packet 和 packet summary 的 `key_metrics`；快照读取优先使用 `Content-Type` charset，并只在检测到 gzip magic bytes 时解压，避免把已经由 HTTP 客户端解压的正文再次按 gzip 解码。
 
-shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
+shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入，且真实试点的折现假设仍需人工校准；在主 worker 切换到 `new` 前，还必须完成全路径模型计划、来源映射和候选发布接入。
 
 ## 确定性模型引擎
 

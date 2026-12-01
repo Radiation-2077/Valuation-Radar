@@ -201,12 +201,59 @@ def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:
                 "label": fact["metric_code"],
                 "source_id": fact["source_snapshot_id"],
             }
-            for fact in packet["facts"][:20]
+            for fact in _summary_evidence_facts(packet["facts"])
         ],
         "changed_since_previous": [],
     }
     summary["summary_sha256"] = sha256_without(summary, "summary_sha256")
     return summary
+
+
+def _summary_evidence_facts(
+    facts: list[dict[str, Any]],
+    *,
+    limit: int = 32,
+) -> list[dict[str, Any]]:
+    priority_codes = {
+        "book_value_per_share": 20,
+        "revenue": 21,
+        "net_profit_parent": 22,
+        "net_profit_ttm": 23,
+        "roe_ttm": 24,
+        "roe_weighted": 25,
+        "eps_ttm_deduct_basic": 26,
+        "eps_ttm_basic": 27,
+        "eps_basic": 28,
+        "eps_deduct_basic": 29,
+        "dividend.cash_per_share_ttm": 30,
+        "dividend.cash_per_share_pretax": 31,
+        "dividend.yield_reported": 32,
+        "valuation.a.pb_percentile": 40,
+        "valuation.h.pb_percentile": 41,
+        "valuation.a.pe_ttm": 42,
+        "valuation.a.pb_mrq": 43,
+    }
+
+    def rank(fact: dict[str, Any]) -> tuple[int, int, str, str, str]:
+        code = str(fact["metric_code"])
+        if code.startswith("macro."):
+            priority = 0
+            group = 0
+        elif code.startswith("quote.price_"):
+            priority = 10
+            group = 0
+        else:
+            priority = priority_codes.get(code, 90)
+            group = 1 if priority < 90 else 2
+        return (
+            priority,
+            group,
+            code,
+            str(fact.get("period_end") or ""),
+            str(fact["fact_id"]),
+        )
+
+    return sorted(facts, key=rank)[:limit]
 
 
 def write_packet_result(result: PacketBuildResult, output_dir: Path) -> list[Path]:

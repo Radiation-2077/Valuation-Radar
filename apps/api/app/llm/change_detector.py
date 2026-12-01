@@ -15,18 +15,39 @@ FINANCIAL_METRICS = {
     "total_liabilities",
     "eps_basic",
     "eps_deduct_basic",
+    "eps_ttm_basic",
+    "eps_ttm_deduct_basic",
     "book_value_per_share",
     "book_value_parent",
     "roe_weighted",
     "roe_weighted_ytd",
+    "roe_ttm",
+    "net_profit_ttm",
+    "dividend.cash_per_share_ttm",
 }
 
 METRIC_MODELS = {
     "quote": ("safety_margin", "expected_return_total"),
     "revenue": ("pb_roe", "normalized_earnings_pe"),
     "net_profit_parent": ("pb_roe", "normalized_earnings_pe"),
+    "net_profit_ttm": ("pb_roe", "normalized_earnings_pe"),
     "roe_weighted": ("pb_roe",),
     "roe_weighted_ytd": ("pb_roe",),
+    "roe_ttm": ("pb_roe",),
+    "eps_ttm_deduct_basic": (
+        "market_valuation_metrics",
+        "normalized_earnings_pe",
+        "peg",
+    ),
+    "eps_ttm_basic": (
+        "market_valuation_metrics",
+        "normalized_earnings_pe",
+        "peg",
+    ),
+    "dividend.cash_per_share_ttm": (
+        "market_valuation_metrics",
+        "expected_return_total",
+    ),
     "book_value_per_share": ("pb_roe",),
     "book_value_parent": ("pb_roe",),
     "valuation": ("index_percentile",),
@@ -117,7 +138,10 @@ def detect_packet_changes(
     for metric_code in sorted(FINANCIAL_METRICS):
         previous = previous_latest.get(metric_code)
         current = current_latest.get(metric_code)
-        if previous is None or current is None:
+        if current is None:
+            continue
+        if previous is None:
+            new_periods.add(metric_code)
             continue
         previous_period = _date_text(previous.get("period_end"))
         current_period = _date_text(current.get("period_end"))

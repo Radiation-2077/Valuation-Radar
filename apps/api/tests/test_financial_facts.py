@@ -14,7 +14,9 @@ from app.data.collectors.financials import EastmoneyFinancialAdapter
 from app.data.errors import ValuationDataError
 from app.data.facts import FactStore
 from app.data.financial_ingest import ingest_eastmoney_financials
+from app.data.normalizers.dividends import normalize_dividend_rows
 from app.data.normalizers.financials import (
+    normalize_financial_rows,
     period_for_report_date,
     quarter_single_value,
     ttm_value,
@@ -205,6 +207,84 @@ def test_financial_ingestion_is_idempotent(tmp_path: Path) -> None:
         assert first.status == second.status == "accepted"
         assert session.scalar(select(func.count()).select_from(FactObservation)) == fact_count
         assert session.scalar(select(func.count()).select_from(SourceSnapshot)) == snapshot_count
+
+
+def test_financial_normalizer_derives_ttm_eps_profit_and_roe() -> None:
+    rows = [
+        {
+            "REPORT_DATE": "2026-09-30 00:00:00",
+            "NOTICE_DATE": "2026-10-31 00:00:00",
+            "CURRENCY": "CNY",
+            "EPSJB": 4.57,
+            "PARENTNETPROFIT": 116_476_000_000,
+            "TOTAL_EQUITY_PK": 1_390_466_000_000,
+        },
+        {
+            "REPORT_DATE": "2025-12-31 00:00:00",
+            "NOTICE_DATE": "2026-03-28 00:00:00",
+            "CURRENCY": "CNY",
+            "EPSJB": 5.70,
+            "PARENTNETPROFIT": 150_181_000_000,
+            "TOTAL_EQUITY_PK": 1_280_899_000_000,
+        },
+        {
+            "REPORT_DATE": "2025-09-30 00:00:00",
+            "NOTICE_DATE": "2025-10-30 00:00:00",
+            "CURRENCY": "CNY",
+            "EPSJB": 4.43,
+            "PARENTNETPROFIT": 113_772_000_000,
+            "TOTAL_EQUITY_PK": 1_275_136_000_000,
+        },
+    ]
+    drafts = normalize_financial_rows(
+        rows,
+        report_name="RPT_F10_FINANCE_MAINFINADATA",
+        adapter_id="eastmoney.financials.indicators",
+        instrument_id=1,
+        source_snapshot_id=1,
+        source_attempt_id=1,
+        fallback_available_at=date(2026, 12, 1),
+        fallback_available_at_basis="fetched_at",
+    )
+    derived = {
+        draft.metric_code: draft
+        for draft in drafts
+        if draft.period_end == date(2026, 9, 30)
+        and draft.period_type == "ttm"
+    }
+    assert derived["eps_ttm_basic"].numeric_value == pytest.approx(5.84)
+    assert derived["net_profit_ttm"].numeric_value == pytest.approx(
+        150_181_000_000 - 113_772_000_000 + 116_476_000_000
+    )
+    expected_roe = (
+        (150_181_000_000 - 113_772_000_000 + 116_476_000_000)
+        / ((1_390_466_000_000 + 1_275_136_000_000) / 2)
+        * 100
+    )
+    assert derived["roe_ttm"].numeric_value == pytest.approx(expected_roe)
+    assert derived["eps_ttm_basic"].available_at == date(2026, 10, 31)
+    assert derived["eps_ttm_basic"].metadata["formula"] == (
+        "prior_annual - prior_ytd + current_ytd"
+    )
+
+
+def test_dividend_normalizer_derives_trailing_cash_per_share() -> None:
+    drafts = normalize_dividend_rows(
+        load_report("RPT_SHAREBONUS_DET")["result"]["data"],
+        instrument_id=1,
+        source_snapshot_id=1,
+        source_attempt_id=1,
+        fallback_available_at=date(2026, 12, 1),
+        fallback_available_at_basis="fetched_at",
+    )
+    ttm = next(
+        draft
+        for draft in drafts
+        if draft.metric_code == "dividend.cash_per_share_ttm"
+    )
+    assert ttm.numeric_value == pytest.approx(1.003 + 1.013)
+    assert ttm.period_type == "ttm"
+    assert len(ttm.metadata["components"]) == 2
 
 
 def test_source_conflict_blocks_and_never_chooses_a_value(tmp_path: Path) -> None:

@@ -185,6 +185,7 @@ def _add_valuation_commands(
     )
     shadow.add_argument("--instrument-id", type=int, required=True)
     shadow.add_argument("--llm", action="store_true")
+    shadow.add_argument("--force-judgment", action="store_true")
     shadow.add_argument("--supplemental", action="store_true")
     shadow.add_argument("--out", type=Path)
 
@@ -524,6 +525,7 @@ def _run_shadow(args: argparse.Namespace) -> None:
         update={
             "valuation_pipeline_mode": "shadow",
             "shadow_llm_enabled": args.llm,
+            "shadow_force_judgment": args.force_judgment,
             "shadow_supplemental_refresh_enabled": args.supplemental,
         }
     )

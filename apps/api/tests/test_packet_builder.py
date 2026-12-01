@@ -18,7 +18,7 @@ from app.data.attempts import AttemptRecorder
 from app.data.collectors.base import HttpCapture
 from app.data.collectors.financials import EastmoneyFinancialAdapter
 from app.data.financial_ingest import ingest_eastmoney_financials
-from app.data.packet.builder import build_valuation_packet
+from app.data.packet.builder import _summary_evidence_facts, build_valuation_packet
 from app.data.packet.contracts import validate_contract
 from app.data.packet.metrics import (
     cagr,
@@ -350,6 +350,36 @@ def test_common_metrics() -> None:
     assert cagr(start=100, end=121, years=2) == pytest.approx(0.1)
     assert safety_margin(fair_value=100, current_price=80) == pytest.approx(0.2)
     assert price_to_book(current_price=18, book_value_per_share=20) == pytest.approx(0.9)
+
+
+def test_packet_summary_keeps_macro_evidence_ahead_of_filler_facts() -> None:
+    facts = [
+        {
+            "fact_id": f"fact:filler-{index}",
+            "metric_code": f"z.filler.{index:02d}",
+            "period_end": "2026-01-01",
+        }
+        for index in range(40)
+    ]
+    facts.extend(
+        [
+            {
+                "fact_id": "macro:cny",
+                "metric_code": "macro.rf_cny",
+                "period_end": "2026-12-01",
+            },
+            {
+                "fact_id": "macro:hkd",
+                "metric_code": "macro.hkd_cny",
+                "period_end": "2026-12-01",
+            },
+        ]
+    )
+    selected = _summary_evidence_facts(facts)
+    assert {fact["fact_id"] for fact in selected[:2]} == {
+        "macro:cny",
+        "macro:hkd",
+    }
     with pytest.raises(ValueError):
         cagr(start=0, end=1, years=1)
 
