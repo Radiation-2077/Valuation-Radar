@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from app.valuation.analysis_models import ANALYSIS_MODEL_IDS
 from app.valuation.model_planner import (
+    _BUILDERS,
     _newest_fact,
     _required_return_for_market,
 )
+
+
+def test_analysis_model_catalog_matches_planner_builders() -> None:
+    assert set(_BUILDERS) == ANALYSIS_MODEL_IDS
 
 
 def test_newest_fact_prefers_latest_period_across_eps_aliases() -> None:

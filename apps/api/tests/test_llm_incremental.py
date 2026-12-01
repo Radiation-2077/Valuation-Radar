@@ -220,6 +220,47 @@ def test_market_required_return_assumptions_must_be_consistent() -> None:
         )
 
 
+def test_judgment_context_excludes_deterministic_card_models() -> None:
+    packet = load_fixture("financial_packet")
+    context = build_judgment_context(
+        packet_summary=summarize_packet(packet),
+        pre_model_change_set=detect_packet_changes(None, packet),
+    )
+    assert "pb_roe" in context.allowed_model_registry
+    assert "market_valuation_metrics" not in context.allowed_model_registry
+    assert "position_tranches" not in context.allowed_model_registry
+
+
+def test_selected_analysis_model_requires_its_own_assumptions() -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=detect_packet_changes(None, packet),
+    )
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    judgment["assumptions"] = [
+        item
+        for item in judgment["assumptions"]
+        if not item["key"].startswith("pev_")
+    ]
+    judgment["model_selection"] = [
+        {
+            "model_id": "pev_sensitivity",
+            "reason": "test model planning boundary",
+        }
+    ]
+    with pytest.raises(
+        Exception,
+        match="pev_high, pev_low, pev_mid",
+    ):
+        validate_judgment(
+            judgment,
+            packet_summary=summary,
+            allowed_model_registry=context.allowed_model_registry,
+        )
+
+
 def test_context_is_filtered_deterministic_and_budgeted(tmp_path: Path) -> None:
     packet = load_fixture("financial_packet")
     summary = summarize_packet(packet)

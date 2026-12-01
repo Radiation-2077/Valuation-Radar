@@ -114,6 +114,8 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 必要回报率采用保守、显式的市场级假设：`required_return_a` 默认 11.5%，`h_share_premium` 默认 1.0%，`required_return_h` 必须等于两者之和，默认 12.5%。judgment 校验会拒绝三项不一致的组合；旧 judgment 只有 `required_return` 时，系统会保留旧字段用于审计，同时显式补入上述三个市场级假设。新 judgment 仍由 LLM 提供假设及证据，但这些折现参数不参与任何财务事实生成。
 
+judgment 的 `model_selection` 只允许选择分析模型（PB-ROE、P/EV、正常化 PE、Gordon、PEG）；市场估值、汇率转换、合理区间、安全边际、收益、仓位和回撤模型由确定性计划器统一追加。每个分析模型还声明自己的专属假设，例如正常化 PE 必须提供 `fair_pe_low/mid/high`，P/EG 必须提供 `growth_pct`。复用旧 judgment 前会重新执行这项准入校验；失效 judgment 即使输入事实未变化，也会升级为需要 LLM 刷新。
+
 东方财富 `RPT_VALUEANALYSIS_DET` 仍不覆盖 H 股，因此 H 股 PB 分位改为可重算的派生事实：Tencent 提供最多 60 个月未复权 H 股月收盘价，Frankfurter 提供对应历史 HKD/CNY，东方财富财务指标提供 `REPORT_DATE/NOTICE_DATE/BPS`。每个观测日只使用公告日已经到达的 BPS，按 `H 收盘价 × HKD/CNY ÷ BPS` 计算 PB，再对可见历史计算分位；至少需要 36 个月、最新价格不超过 7 天，且三路来源都保存独立 attempt 和原始快照。该事实标记 `available_at_basis=inferred`、`backtest_eligible=false`，metadata 保存样本量、汇率日期、BPS 报告期与公告日、三路 snapshot/attempt 和序列哈希。它与 A/H 模型使用同一 A 股报表 BPS 口径，不借用 A 股 PB 分位。
 
 宏观采集现已可从中国债券信息网读取中国 10Y 国债即期收益率，从 FRED `DGS10` 读取美国 10Y，从 Frankfurter 读取 USD/CNY 和 USD/HKD 并派生 HKD/CNY。成功、同源重试失败和解析失败都会写入 `source_fetch_attempts`；存在响应体时同时保存原始快照，HTTP、网络、空数据和 schema 漂移使用稳定错误码。仅瞬时错误执行有限同源重试，不可重试错误直接形成结构化 issue。当前源失败时，同一指标只有 10 天时效内的完整旧值可以复用，并通过 `supplemental_refresh.reused_keys` 明确标记；超期值、未来日期和部分指标都不会进入新 packet，也不使用评分层默认利率。当前尚未接入语义等价的独立备用 provider，因此超出缓存时效后仍会诚实阻塞。真实招商银行补充采集现已生成完整 A/H 卡片和可重放 bundle，H 股 PB 分位为 40%，bundle replay 与 trace 校验均通过。
@@ -121,6 +123,8 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 财务 normalizer 现在同时生成 TTM 口径：EPS 与归母净利润按“上年年报 − 上年同期 YTD + 本期 YTD”计算，ROE 用 TTM 归母利润除以期初期末平均归母权益，每股现金分红汇总近 365 天已实施的除息事件。market valuation、PB-ROE、正常化 PE 和 PEG 优先使用较新的 TTM 字段，不再把季度 YTD 或单次分红当作年度值。packet summary 的证据索引按宏观、A/H 行情、核心 TTM 财务、分红和估值分位优先选择，并保证宏观事实进入 judgment 可见范围。第一次出现 TTM 财务口径会触发 judgment 刷新。
 
 采用保守市场级折现率后，真实招商银行 shadow 的 A 股合理中枢为 46.71 元、H 股为 54.93 港元；旧卡分别为 47.80 元和 53.50 港元，差异收敛到约 2%–3%。A/H PE 为 7.25/7.64 倍，旧卡为 7.24/7.88 倍；A/H 历史分位为 10%/40%。确定性指标、折现口径和旧卡已基本对齐，新链路可继续作为生产 `new` 模式的候选实现，但仍需用其他金融股和普通行业标的完成多路径试点后再切换。
+
+当前真实多路径试点结论：金融 A/H 路径可生成完整卡片和可重放 bundle；宁德时代周期路径已完成 judgment、正常化盈利及 A/H 市场模型，但 H 股上市历史不足 36 个月，卡片按规则阻塞在 H PB 分位；香港证券 ETF 在 packet 阶段因缺少可追溯的代表 PB 而阻塞；真实标的中尚无稳定增长路径样本。因此仍不能切换生产 `new` 模式，下一步必须补齐 ETF 成分权重/PB 与历史分位来源，并增加稳定增长真实标的。
 
 证据查询同时兼容完整 packet 和 packet summary 的 `key_metrics`；快照读取优先使用 `Content-Type` charset，并只在检测到 gzip magic bytes 时解压，避免把已经由 HTTP 客户端解压的正文再次按 gzip 解码。
 

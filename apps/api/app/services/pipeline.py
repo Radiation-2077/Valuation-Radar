@@ -31,6 +31,7 @@ from app.llm.executor import CodexJudgmentExecutor, JudgmentExecutor
 from app.llm.judgment import (
     carry_forward_judgment,
     normalize_required_return_assumptions,
+    validate_analysis_model_selection,
 )
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import (
@@ -389,23 +390,37 @@ def _run_shadow_judgment_and_models(
         "output_tokens": 0,
     }
     force_judgment = settings.shadow_force_judgment
+    carried_judgment_invalid = False
     if (
         not change_set["requires_judgment_llm"]
         and previous_judgment is not None
         and not force_judgment
     ):
-        judgment = carry_forward_judgment(
-            previous_judgment,
-            change_set=change_set,
-            new_packet_sha256=packet_result.packet["packet_sha256"],
-        )
-        judgment_status = "carried_forward"
-    elif (
-        change_set["requires_judgment_llm"] or force_judgment
+        try:
+            judgment = carry_forward_judgment(
+                previous_judgment,
+                change_set=change_set,
+                new_packet_sha256=packet_result.packet["packet_sha256"],
+            )
+            judgment = normalize_required_return_assumptions(
+                judgment,
+                packet_summary=packet_result.summary,
+            )
+            validate_analysis_model_selection(judgment)
+            judgment_status = "carried_forward"
+        except Exception:
+            judgment = None
+            carried_judgment_invalid = True
+    if judgment is None and (
+        change_set["requires_judgment_llm"]
+        or force_judgment
+        or carried_judgment_invalid
     ) and settings.shadow_llm_enabled:
         try:
             judgment_change_set = change_set
-            if force_judgment and not change_set["requires_judgment_llm"]:
+            if (
+                force_judgment or carried_judgment_invalid
+            ) and not change_set["requires_judgment_llm"]:
                 judgment_change_set = {
                     **change_set,
                     "changes": [
@@ -443,7 +458,11 @@ def _run_shadow_judgment_and_models(
                             "materiality": "high",
                             "requires_judgment_llm": True,
                             "requires_narrative_refresh": None,
-                            "reason": "operator explicitly requested a judgment refresh",
+                            "reason": (
+                                "operator explicitly requested a judgment refresh"
+                                if force_judgment
+                                else "reused judgment failed analysis-model admission"
+                            ),
                         },
                     ],
                     "affected_sections": [
@@ -526,7 +545,7 @@ def _run_shadow_judgment_and_models(
                 "message": str(exc),
             }
             llm_calls = 1
-    else:
+    if judgment is None and judgment_status != "blocked":
         judgment_status = "awaiting_judgment"
     if judgment is not None:
         judgment = normalize_required_return_assumptions(

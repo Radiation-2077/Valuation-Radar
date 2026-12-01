@@ -9,6 +9,10 @@ from typing import Any
 
 from app.data.packet.builder import sha256_without
 from app.data.packet.contracts import validate_contract
+from app.valuation.analysis_models import (
+    ANALYSIS_MODEL_ASSUMPTIONS,
+    ANALYSIS_MODEL_IDS,
+)
 from app.valuation.engine import sha256_json
 from app.valuation.registry import MODEL_REGISTRY
 
@@ -95,11 +99,14 @@ def build_judgment_context(
             "paths": sorted(definition.paths),
             "required_inputs": list(definition.required_inputs),
             "output_keys": list(definition.output_keys),
+            "required_assumptions": list(
+                ANALYSIS_MODEL_ASSUMPTIONS.get(model_id, ())
+            ),
             "formula_id": definition.formula.formula_id,
             "latex": definition.formula.latex,
         }
         for model_id, definition in sorted(MODEL_REGISTRY.items())
-        if definition.paths & allowed_paths
+        if model_id in ANALYSIS_MODEL_IDS and definition.paths & allowed_paths
     }
     stable_prefix = _stable_prompt(
         previous=previous_judgment is not None,
@@ -231,8 +238,10 @@ def _stable_prompt(*, previous: bool) -> str:
     return (
         "你是估值判断层。只能使用当前工作目录内的 packet summary、"
         "change set、上一版相关 judgment 和按需查询的证据。\n"
-        "禁止联网，禁止猜测缺失事实，禁止输出合理价格、倍数、"
-        "安全边际、收益率或排名。\n"
+        "禁止联网，禁止猜测缺失事实，禁止输出模型计算的合理价格、"
+        "安全边际、收益率或排名结果。\n"
+        "允许并必须为所选分析模型提供显式输入假设，例如 P/E/V 倍数、"
+        "合理 PE 区间或 PEG 增长假设；这些是模型输入，不是计算结果。\n"
         "只输出 llm_task_result_v1 envelope："
         '{"schema_version":"1.0","status":"completed|blocked","payload":{}}。\n'
         f"completed payload 必须符合 {output}。所有关键判断必须带 evidence_refs。\n"
@@ -244,6 +253,8 @@ def _stable_prompt(*, previous: bool) -> str:
         "stress_price、dividend_tax_rate 这些假设；每个假设必须说明单位和证据。\n"
         "required_return_h 必须等于 required_return_a + h_share_premium；"
         "required_return 仅保留用于旧 judgment 兼容，不用于新市场估值。\n"
+        "model_selection 只能选择 allowed_model_registry 中的分析模型；"
+        "市场估值、汇率转换、安全边际、仓位和回撤等卡片模型由确定性计划器自动追加。\n"
         + patch_rule
         +
         "证据查询失败时必须返回 status=blocked 和 llm_task_blocked payload。\n"

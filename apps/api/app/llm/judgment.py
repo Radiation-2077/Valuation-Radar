@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.data.packet.contracts import validate_contract
+from app.valuation.analysis_models import ANALYSIS_MODEL_ASSUMPTIONS
 from app.valuation.engine import sha256_json
 
 ALLOWED_TOP_LEVEL = {
@@ -34,6 +35,10 @@ DEFAULT_ASSUMPTION_RANGES = {
     "pev_low": (0.0, 5.0),
     "pev_mid": (0.0, 5.0),
     "pev_high": (0.0, 5.0),
+    "fair_pe_low": (0.0, 100.0),
+    "fair_pe_mid": (0.0, 100.0),
+    "fair_pe_high": (0.0, 100.0),
+    "growth_pct": (-100.0, 500.0),
     "stress_value": (0.0, 10_000_000.0),
     "stress_price": (0.0, 10_000_000.0),
     "expected_dividend": (-20.0, 30.0),
@@ -168,9 +173,7 @@ def validate_judgment(
                 "required_return_h must equal required_return_a + h_share_premium"
             )
 
-    model_ids = [selection["model_id"] for selection in judgment["model_selection"]]
-    if len(model_ids) != len(set(model_ids)):
-        raise JudgmentValidationError("selected model IDs must be unique")
+    model_ids = validate_analysis_model_selection(judgment)
     for model_id in model_ids:
         definition = allowed_model_registry.get(model_id)
         if definition is None:
@@ -184,6 +187,33 @@ def validate_judgment(
     return JudgmentValidation(
         warnings=[str(item) for item in judgment.get("warnings", [])],
     )
+
+
+def validate_analysis_model_selection(
+    judgment: dict[str, Any],
+) -> list[str]:
+    model_ids = [
+        str(selection["model_id"])
+        for selection in judgment.get("model_selection", [])
+    ]
+    if len(model_ids) != len(set(model_ids)):
+        raise JudgmentValidationError("selected model IDs must be unique")
+    assumption_keys = {
+        str(item["key"])
+        for item in judgment.get("assumptions", [])
+    }
+    for model_id in model_ids:
+        if model_id not in ANALYSIS_MODEL_ASSUMPTIONS:
+            raise JudgmentValidationError(
+                f"{model_id} is not allowed as an analysis model"
+            )
+        missing = set(ANALYSIS_MODEL_ASSUMPTIONS[model_id]) - assumption_keys
+        if missing:
+            raise JudgmentValidationError(
+                f"model {model_id} is missing assumptions: "
+                + ", ".join(sorted(missing))
+            )
+    return model_ids
 
 
 def normalize_required_return_assumptions(
