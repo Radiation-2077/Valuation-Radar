@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.domain.card_fields import confidence_label
 from app.domain.scoring import ALGORITHM_VERSION, DEFAULT_PROFILE, PROFILES
+from app.llm.explain_executor import CodexExplanationExecutor, ExplanationExecutor
 from app.models import (
     AiRun,
     Instrument,
@@ -24,6 +25,11 @@ from app.models import (
 )
 from app.schemas.api import (
     AiRunDebugOut,
+    AskCodexConversationCreate,
+    AskCodexConversationDetailOut,
+    AskCodexConversationOut,
+    AskCodexMessageCreate,
+    AskCodexMessageOut,
     ClearJobsOut,
     CodexMilestoneOut,
     DeleteJobOut,
@@ -51,6 +57,17 @@ from app.schemas.api import (
     ValuationDetailOut,
     ValuationRunDetailOut,
     ValuationRunDiffOut,
+)
+from app.services.ask_codex import (
+    AskCodexNotFound,
+    ask_codex,
+    conversation_detail_payload,
+    conversation_payload,
+    create_conversation,
+    delete_conversation,
+    get_conversation,
+    list_conversations,
+    message_payload,
 )
 from app.services.codex_activity import build_codex_activity, extract_codex_usage
 from app.services.instruments import (
@@ -96,6 +113,21 @@ from app.valuation.replay import diff_publication_bundles
 router = APIRouter(prefix="/api/v1")
 SessionDep = Annotated[Session, Depends(get_db)]
 ProfileQuery = Annotated[str, Query()]
+
+
+def get_explanation_executor() -> ExplanationExecutor:
+    settings = get_settings()
+    return CodexExplanationExecutor(
+        binary=settings.codex_binary,
+        timeout_seconds=settings.codex_timeout_seconds,
+        model=settings.codex_model,
+    )
+
+
+ExplainExecutorDep = Annotated[
+    ExplanationExecutor,
+    Depends(get_explanation_executor),
+]
 
 
 @router.get("/meta", response_model=MetaResponse)
@@ -210,6 +242,142 @@ def valuation_run_detail(
     except RunNotFound as exc:
         raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
     return ValuationRunDetailOut(**detail)
+
+
+@router.get(
+    "/instruments/{instrument_id}/ask-codex/conversations",
+    response_model=list[AskCodexConversationOut],
+)
+def ask_codex_conversations(
+    instrument_id: int,
+    session: SessionDep,
+) -> list[AskCodexConversationOut]:
+    try:
+        conversations = list_conversations(
+            session,
+            instrument_id=instrument_id,
+        )
+    except AskCodexNotFound as exc:
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+    return [
+        AskCodexConversationOut(**conversation_payload(session, conversation))
+        for conversation in conversations
+    ]
+
+
+@router.post(
+    "/instruments/{instrument_id}/ask-codex/conversations",
+    response_model=AskCodexConversationOut,
+    status_code=201,
+)
+def create_ask_codex_conversation(
+    instrument_id: int,
+    payload: AskCodexConversationCreate,
+    session: SessionDep,
+) -> AskCodexConversationOut:
+    try:
+        conversation = create_conversation(
+            session,
+            instrument_id=instrument_id,
+            valuation_run_id=payload.valuation_run_id,
+            title=payload.title,
+        )
+        session.commit()
+    except AskCodexNotFound as exc:
+        session.rollback()
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
+    return AskCodexConversationOut(
+        **conversation_payload(session, conversation)
+    )
+
+
+@router.get(
+    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}",
+    response_model=AskCodexConversationDetailOut,
+)
+def ask_codex_conversation(
+    instrument_id: int,
+    conversation_id: int,
+    session: SessionDep,
+) -> AskCodexConversationDetailOut:
+    try:
+        conversation = get_conversation(
+            session,
+            instrument_id=instrument_id,
+            conversation_id=conversation_id,
+        )
+    except AskCodexNotFound as exc:
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+    return AskCodexConversationDetailOut(
+        **conversation_detail_payload(session, conversation)
+    )
+
+
+@router.post(
+    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}/messages",
+    response_model=AskCodexConversationDetailOut,
+)
+def send_ask_codex_message(
+    instrument_id: int,
+    conversation_id: int,
+    payload: AskCodexMessageCreate,
+    session: SessionDep,
+    executor: ExplainExecutorDep,
+) -> AskCodexConversationDetailOut:
+    try:
+        result = ask_codex(
+            session,
+            storage_root=get_settings().storage_root,
+            instrument_id=instrument_id,
+            conversation_id=conversation_id,
+            question=payload.question,
+            valuation_run_id=payload.valuation_run_id,
+            selected_refs=payload.selected_refs,
+            mode_hint=payload.mode_hint,
+            executor=executor,
+            model_name="codex",
+            model_version=get_settings().codex_model or "",
+        )
+    except AskCodexNotFound as exc:
+        session.rollback()
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
+    return AskCodexConversationDetailOut(
+        conversation=AskCodexConversationOut(
+            **conversation_payload(session, result.conversation)
+        ),
+        messages=[
+            AskCodexMessageOut(**message_payload(session, item))
+            for item in result.messages
+        ],
+    )
+
+
+@router.delete(
+    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}",
+    response_model=AskCodexConversationOut,
+)
+def delete_ask_codex_conversation(
+    instrument_id: int,
+    conversation_id: int,
+    session: SessionDep,
+) -> AskCodexConversationOut:
+    try:
+        conversation = delete_conversation(
+            session,
+            instrument_id=instrument_id,
+            conversation_id=conversation_id,
+        )
+    except AskCodexNotFound as exc:
+        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+    return AskCodexConversationOut(
+        **conversation_payload(session, conversation)
+    )
 
 
 @router.get("/instruments", response_model=InstrumentListOut)

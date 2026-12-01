@@ -15,15 +15,22 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from app.api.v1.router import get_explanation_executor
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import get_db
+from app.llm.explain_executor import (
+    ExplanationExecutorResult,
+    build_codex_explanation_command,
+)
 from app.llm.judgment import JudgmentCarryForwardError, carry_forward_judgment
+from app.llm.usage import TokenUsage
 from app.main import app as fastapi_app
 from app.models import (
     Instrument,
     SourceFetchAttempt,
     SourceSnapshot,
+    ValuationReport,
     ValuationRun,
 )
 from app.services.importer import import_candidate_card
@@ -1213,3 +1220,266 @@ def test_run_detail_service_and_api_expose_filtered_lineage(
         ]
     finally:
         fastapi_app.dependency_overrides.clear()
+
+
+class FakeExplanationExecutor:
+    def __init__(self, run_id: str, instrument_id: int) -> None:
+        self.run_id = run_id
+        self.instrument_id = instrument_id
+        self.calls = 0
+
+    def run(
+        self,
+        *,
+        cwd: Path,
+        prompt: str,
+        output_schema: Path,
+        output_path: Path,
+    ) -> ExplanationExecutorResult:
+        assert output_schema.is_file()
+        assert (cwd / ".codex" / "skills" / "valuation-explain" / "SKILL.md").is_file()
+        assert "不得联网" in prompt
+        self.calls += 1
+        selected_refs = ["node:pb_roe.fair_price", "fact:book-value"]
+        output_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "status": "completed",
+                    "instrument_id": self.instrument_id,
+                    "valuation_run_id": self.run_id,
+                    "selected_refs": selected_refs,
+                    "modes": ["result_trace"],
+                    "direct_answer": "合理价格由 PB-ROE 节点和每股净资产共同确定。",
+                    "sections": [
+                        {
+                            "kind": "calculation",
+                            "title": "计算路径",
+                            "text": "PB-ROE 节点输出 fair_price，再读取每股净资产事实。",
+                            "refs": selected_refs,
+                        }
+                    ],
+                    "reasonableness_checks": [
+                        {
+                            "check": "输入引用",
+                            "status": "passed",
+                            "detail": "所选事实和模型节点都属于当前 run。",
+                            "refs": selected_refs,
+                        }
+                    ],
+                    "uncertainties": [],
+                    "suggested_followups": ["可以继续询问每股净资产的口径。"],
+                    "grounding_status": "fully_grounded",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        return ExplanationExecutorResult(
+            exit_code=0,
+            stdout_path=cwd / "fake.stdout",
+            stderr_path=cwd / "fake.stderr",
+            output_path=output_path,
+            usage=TokenUsage(
+                input_tokens=200,
+                cached_input_tokens=20,
+                output_tokens=80,
+            ),
+        )
+
+
+class WhatIfExplanationExecutor(FakeExplanationExecutor):
+    def run(
+        self,
+        *,
+        cwd: Path,
+        prompt: str,
+        output_schema: Path,
+        output_path: Path,
+    ) -> ExplanationExecutorResult:
+        result = super().run(
+            cwd=cwd,
+            prompt=prompt,
+            output_schema=output_schema,
+            output_path=output_path,
+        )
+        payload = json.loads(output_path.read_text(encoding="utf-8"))
+        payload["modes"] = ["what_if"]
+        output_path.write_text(
+            json.dumps(payload, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return result
+
+
+def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'ask-codex.db'}")
+    Base.metadata.create_all(engine)
+    settings = Settings(storage_root=tmp_path / "storage")
+    packet, snapshot_files = _augmented_packet()
+    judgment = _judgment(packet)
+    model_results = _model_results()
+    card = _build_card(packet, judgment, model_results)
+    artifacts = _artifacts(packet, judgment, model_results, card)
+    with Session(engine, autoflush=False) as session:
+        session.add(Instrument(id=101, name="示例银行"))
+        session.flush()
+        card_path = tmp_path / "ask-card.json"
+        card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
+        report = import_candidate_card(session, card_path)
+        session.commit()
+        run = publish_candidate_run(
+            session,
+            storage_root=settings.storage_root,
+            report=report,
+            run_id=RUN_ID,
+            artifacts=artifacts,
+            snapshot_files=snapshot_files,
+            created_at=datetime(2026, 11, 28, 1, 35, tzinfo=UTC),
+        )
+        approve_review(session, report.id, storage_root=settings.storage_root)
+        assert run.status == "published"
+
+    def override_db():
+        with Session(engine) as probe:
+            yield probe
+
+    fake_executor = FakeExplanationExecutor(RUN_ID, 101)
+    fastapi_app.dependency_overrides[get_db] = override_db
+    fastapi_app.dependency_overrides[get_explanation_executor] = lambda: fake_executor
+    monkeypatch.setattr(
+        "app.api.v1.router.get_settings",
+        lambda: settings,
+    )
+    try:
+        client = TestClient(fastapi_app)
+        created = client.post(
+            "/api/v1/instruments/101/ask-codex/conversations",
+            json={
+                "title": "合理价格解释",
+                "valuation_run_id": RUN_ID,
+            },
+        )
+        assert created.status_code == 201
+        conversation = created.json()
+        conversation_id = conversation["id"]
+
+        asked = client.post(
+            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages",
+            json={
+                "question": "这个合理价格怎么来的？",
+                "valuation_run_id": RUN_ID,
+                "selected_refs": [
+                    "node:pb_roe.fair_price",
+                    "fact:book-value",
+                ],
+                "mode_hint": "result_trace",
+            },
+        )
+        assert asked.status_code == 200
+        detail = asked.json()
+        assert [message["role"] for message in detail["messages"]] == [
+            "user",
+            "assistant",
+        ]
+        assert detail["messages"][1]["grounding_status"] == "fully_grounded"
+        assert detail["messages"][1]["context_manifest_sha256"].startswith("sha256:")
+        assert fake_executor.calls == 1
+        context_dirs = list((settings.storage_root / "explain_runs").iterdir())
+        assert len(context_dirs) == 1
+        assert (
+            context_dirs[0]
+            / ".codex"
+            / "skills"
+            / "valuation-explain"
+            / "SKILL.md"
+        ).is_file()
+
+        with Session(engine) as probe:
+            newer_run = ValuationRun(
+                run_id="run:financial-newer",
+                instrument_id=101,
+                analysis_date=date(2026, 11, 29),
+                as_of=date(2026, 11, 29),
+                status="published",
+                stage="published",
+                registry_version=REGISTRY_VERSION,
+            )
+            probe.add(newer_run)
+            probe.flush()
+            probe.add(
+                ValuationReport(
+                    instrument_id=101,
+                    valuation_run_id=newer_run.id,
+                    analysis_date=date(2026, 11, 29),
+                    revision=1,
+                    schema_version="1.2",
+                    source="pipeline",
+                    raw_card={},
+                    detail_json={},
+                    card_sha256="c" * 64,
+                    status="published",
+                )
+            )
+            probe.commit()
+        conversations = client.get(
+            "/api/v1/instruments/101/ask-codex/conversations"
+        ).json()
+        assert conversations[0]["version_outdated"] is True
+        assert conversations[0]["latest_published_run_id"] == "run:financial-newer"
+        assert conversations[0]["latest_run_id"] == RUN_ID
+
+        what_if_executor = WhatIfExplanationExecutor(RUN_ID, 101)
+        fastapi_app.dependency_overrides[
+            get_explanation_executor
+        ] = lambda: what_if_executor
+        blocked = client.post(
+            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages",
+            json={
+                "question": "如果增长假设下调 1% 会怎样？",
+                "valuation_run_id": RUN_ID,
+                "selected_refs": ["node:pb_roe.fair_price"],
+                "mode_hint": "what_if",
+            },
+        )
+        assert blocked.status_code == 200
+        blocked_messages = blocked.json()["messages"]
+        assert blocked_messages[-1]["status"] == "blocked"
+        assert blocked_messages[-1]["error_code"] == "simulation_required"
+
+        with Session(engine) as probe:
+            probe.add(Instrument(id=102, name="另一家公司"))
+            probe.commit()
+        cross_instrument = client.get(
+            f"/api/v1/instruments/102/ask-codex/conversations/{conversation_id}"
+        )
+        assert cross_instrument.status_code == 404
+
+        deleted = client.delete(
+            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}"
+        )
+        assert deleted.status_code == 200
+        assert deleted.json()["status"] == "deleted"
+        assert client.get(
+            "/api/v1/instruments/101/ask-codex/conversations"
+        ).json() == []
+    finally:
+        fastapi_app.dependency_overrides.clear()
+
+
+def test_explanation_command_disables_network_and_sets_output_contract(
+    tmp_path: Path,
+) -> None:
+    command = build_codex_explanation_command(
+        binary="codex",
+        cwd=tmp_path,
+        prompt="use valuation-explain",
+        output_schema=tmp_path / "schema.json",
+        output_path=tmp_path / "output.json",
+    )
+    assert "sandbox_workspace_write.network_access=false" in command
+    assert "--output-schema" in command
+    assert str(tmp_path) in command

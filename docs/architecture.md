@@ -200,6 +200,26 @@ python -m app.cli valuation explain-blocked --run-id ...
 
 回测配置固定 rebalance 间隔、持有天数、双向交易成本和基准 listing，并输出每个期间的选中标的、被阻断标的、组合收益、基准收益、超额收益及 0 次 LLM 调用记录。历史证券池由外部快照显式提供，不能从当前 `enabled` 标的反推，避免幸存者偏差。
 
+## 问 Codex 与按标的对话
+
+项目级 `.codex/skills/valuation-explain` 是独立只读解释 skill。每次解释会把该 skill 单独复制到临时上下文目录的 `.codex/skills/valuation-explain`，Codex 从该目录启动并继续强制 `sandbox_workspace_write.network_access=false`，因此不会加载联网估值 skill 或项目中的其他 skill。
+
+解释上下文只包含当前 instrument、已发布 run、packet summary、选中 evidence、相关 model result/node、trace、假设、风险判断和最近对话。完整的其他标的、历史卡、数据库和任务接口都不会进入工作目录。requested refs 必须属于当前 run；输出必须通过 `explanation_v1` 校验，任何越界引用、run 错配或无模拟的 what-if 都会阻塞。
+
+API：
+
+```text
+GET    /api/v1/instruments/{instrument_id}/ask-codex/conversations
+POST   /api/v1/instruments/{instrument_id}/ask-codex/conversations
+GET    /api/v1/instruments/{instrument_id}/ask-codex/conversations/{id}
+POST   /api/v1/instruments/{instrument_id}/ask-codex/conversations/{id}/messages
+DELETE /api/v1/instruments/{instrument_id}/ask-codex/conversations/{id}
+```
+
+会话按 `instrument_id` 隔离，每条消息绑定发送时的 valuation run。新 run 发布后只更新会话的“当前版本”提示，旧消息、旧引用和回答保持原样，不静默替换。消息保存 content blocks、grounding status、skill/version、context manifest/prompt/explanation hash、模型版本和 token usage；删除采用软删除，不影响估值、审批、排名或 publication bundle。
+
+前端在估值详情提供“问 Codex”，在证据链抽屉中可针对事实、公式节点、假设和风险判断发起问题。抽屉支持选择历史对话、显示版本过期提示和引用块；解释故障不会阻塞估值发布。
+
 只读证据查询：
 
 ```bash

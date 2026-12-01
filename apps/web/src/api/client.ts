@@ -1,4 +1,6 @@
 import type {
+  AskCodexConversation,
+  AskCodexConversationDetail,
   ClearJobsResult,
   DeleteJobResult,
   Job,
@@ -99,6 +101,71 @@ export async function fetchValuationRun(
   const suffix = query.size ? `?${query.toString()}` : "";
   return request<ValuationRunDetail>(
     `/api/v1/valuation-runs/${encodeURIComponent(runId)}${suffix}`,
+  );
+}
+
+export async function fetchAskCodexConversations(
+  instrumentId: number,
+): Promise<AskCodexConversation[]> {
+  return request<AskCodexConversation[]>(
+    `/api/v1/instruments/${instrumentId}/ask-codex/conversations`,
+  );
+}
+
+export async function createAskCodexConversation(
+  instrumentId: number,
+  valuationRunId: string,
+  title?: string,
+): Promise<AskCodexConversation> {
+  return request<AskCodexConversation>(
+    `/api/v1/instruments/${instrumentId}/ask-codex/conversations`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        valuation_run_id: valuationRunId,
+        title,
+      }),
+    },
+  );
+}
+
+export async function fetchAskCodexConversation(
+  instrumentId: number,
+  conversationId: number,
+): Promise<AskCodexConversationDetail> {
+  return request<AskCodexConversationDetail>(
+    `/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}`,
+  );
+}
+
+export async function sendAskCodexMessage(
+  instrumentId: number,
+  conversationId: number,
+  payload: {
+    question: string;
+    valuation_run_id: string;
+    selected_refs: string[];
+    mode_hint?: string;
+  },
+): Promise<AskCodexConversationDetail> {
+  return request<AskCodexConversationDetail>(
+    `/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function deleteAskCodexConversation(
+  instrumentId: number,
+  conversationId: number,
+): Promise<AskCodexConversation> {
+  return request<AskCodexConversation>(
+    `/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}`,
+    { method: "DELETE" },
   );
 }
 

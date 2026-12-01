@@ -418,3 +418,62 @@ class ValuationRunDiffOut(BaseModel):
     card_text: list[dict[str, Any]]
     section_lineage: dict[str, Any]
     llm_usage: dict[str, Any]
+
+
+class AskCodexConversationCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    valuation_run_id: str
+
+
+class AskCodexConversationOut(BaseModel):
+    id: int
+    instrument_id: int
+    title: str
+    latest_run_id: str | None
+    latest_published_run_id: str | None
+    version_outdated: bool
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class AskCodexMessageOut(BaseModel):
+    id: int
+    role: str
+    content_blocks: list[dict[str, Any]]
+    valuation_run_id: str
+    selected_ref: str
+    explanation_modes: list[str]
+    grounding_status: str
+    skill_name: str
+    skill_version: str
+    context_manifest_path: str
+    context_manifest_sha256: str
+    prompt_sha256: str
+    explanation_sha256: str
+    model_name: str
+    model_version: str
+    input_tokens: int
+    output_tokens: int
+    status: str
+    error_code: str | None
+    created_at: datetime
+
+
+class AskCodexConversationDetailOut(BaseModel):
+    conversation: AskCodexConversationOut
+    messages: list[AskCodexMessageOut]
+
+
+class AskCodexMessageCreate(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    valuation_run_id: str
+    selected_refs: list[str] = Field(default_factory=list, max_length=20)
+    mode_hint: Literal[
+        "result_trace",
+        "method",
+        "data_quality",
+        "assumption_review",
+        "reasonableness",
+        "what_if",
+    ] | None = None

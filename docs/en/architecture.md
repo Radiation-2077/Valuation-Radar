@@ -165,6 +165,16 @@ Formula cards read `formula_id`, version, LaTeX, output substitution, and nodes 
 
 The backtest configuration fixes rebalance intervals, holding days, round-trip transaction costs, benchmark listing, and maximum positions. Output includes selected and blocked instruments, portfolio, benchmark and excess returns, and a zero-LLM-call record. Current instrument enabled flags are never used to reconstruct the historical universe.
 
+## Ask Codex and per-instrument conversations
+
+`.codex/skills/valuation-explain` is an independent read-only explanation skill. Each request copies only that skill into a temporary `.codex/skills/valuation-explain` directory and starts Codex there with `sandbox_workspace_write.network_access=false`, preventing the networked valuation skill or other project skills from loading.
+
+The explanation context contains only the selected instrument, published run, packet summary, selected evidence, related model results/nodes, trace, assumptions, risk judgments, and recent conversation. Other instruments, arbitrary historical cards, mutable databases, and job APIs are excluded. Requested refs must belong to the current run; output must pass `explanation_v1`. Out-of-run refs, run mismatches, and what-if requests without a deterministic simulation are blocked.
+
+Conversations are isolated by `instrument_id`, and every message retains the valuation run selected when it was sent. A newer publication updates only the conversation version notice; old messages, refs, and answers remain byte-stable. Messages store content blocks, grounding status, skill/version, context/prompt/explanation hashes, model version, and token usage. Deletion is soft and never affects valuation, review, ranking, or publication bundles.
+
+The web UI adds a “问 Codex” drawer from valuation details and per-fact/formula/assumption/risk entry points inside the evidence drawer. Users can continue history, see outdated-version notices, and inspect citations. Explanation failures do not block valuation publication.
+
 Read-only evidence queries:
 
 ```bash

@@ -429,6 +429,69 @@ class AnalysisSectionCache(Base):
     invalidation_reason: Mapped[str] = mapped_column(String(300), default="")
 
 
+class AskCodexConversation(Base):
+    __tablename__ = "ask_codex_conversations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey("instruments.id", ondelete="CASCADE"),
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(120))
+    latest_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("valuation_runs.id", ondelete="SET NULL"),
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+
+    messages: Mapped[list[AskCodexMessage]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+    )
+
+
+class AskCodexMessage(Base):
+    __tablename__ = "ask_codex_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("ask_codex_conversations.id", ondelete="CASCADE"),
+        index=True,
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    content_blocks_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        default=list,
+    )
+    valuation_run_id: Mapped[int] = mapped_column(
+        ForeignKey("valuation_runs.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    selected_ref: Mapped[str] = mapped_column(String(300), default="")
+    explanation_modes_json: Mapped[list[str]] = mapped_column(JSON, default=list)
+    grounding_status: Mapped[str] = mapped_column(String(30), default="")
+    skill_name: Mapped[str] = mapped_column(String(100), default="")
+    skill_version: Mapped[str] = mapped_column(String(30), default="")
+    context_manifest_path: Mapped[str] = mapped_column(String(500), default="")
+    context_manifest_sha256: Mapped[str] = mapped_column(String(100), default="")
+    prompt_sha256: Mapped[str] = mapped_column(String(100), default="")
+    explanation_sha256: Mapped[str] = mapped_column(String(100), default="")
+    model_name: Mapped[str] = mapped_column(String(100), default="")
+    model_version: Mapped[str] = mapped_column(String(100), default="")
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="completed")
+    error_code: Mapped[str | None] = mapped_column(String(50))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+    conversation: Mapped[AskCodexConversation] = relationship(
+        back_populates="messages"
+    )
+
+
 class ScheduleSetting(TimestampMixin, Base):
     __tablename__ = "schedule_settings"
 

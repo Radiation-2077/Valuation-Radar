@@ -16,10 +16,12 @@ import {
   NTabs,
   NTag,
   NText,
+  NButton,
 } from "naive-ui";
 import { computed, ref } from "vue";
 
 import { fetchValuationRun } from "@/api/client";
+import AskCodexDrawer from "@/components/AskCodexDrawer.vue";
 import MathFormula from "@/components/MathFormula.vue";
 import { formatDate, formatDateTime } from "@/lib/format";
 
@@ -33,6 +35,8 @@ const emit = defineEmits<{
 
 const activeTab = ref("evidence");
 const filter = ref("");
+const askOpen = ref(false);
+const askRefs = ref<string[]>([]);
 const query = useQuery({
   queryKey: computed(() => [
     "valuation-run",
@@ -47,6 +51,10 @@ const query = useQuery({
       modelId: activeTab.value === "calculation" ? filter.value || undefined : undefined,
     }),
   enabled: computed(() => props.show && Boolean(props.runId)),
+});
+const riskItems = computed(() => {
+  const risks = query.data.value?.card?.risks;
+  return Array.isArray(risks) ? risks.map((risk) => String(risk)) : [];
 });
 
 const statusType = computed<"success" | "warning" | "error" | "info">(() => {
@@ -75,6 +83,20 @@ function itemTitle(item: Record<string, unknown>): string {
       item.key ??
       "记录",
   );
+}
+
+function askAbout(refs: string[]): void {
+  askRefs.value = refs.filter(Boolean);
+  askOpen.value = true;
+}
+
+function formulaRefs(modelId: string, nodes: Array<Record<string, unknown>>): string[] {
+  return [
+    `model:${modelId}`,
+    ...nodes
+      .slice(0, 2)
+      .map((node) => `node:${text(node.node_id)}`),
+  ];
 }
 </script>
 
@@ -122,6 +144,15 @@ function itemTitle(item: Record<string, unknown>): string {
               {{ formatDate(query.data.value.analysis_date) }}
             </NText>
             <NText depth="3">{{ query.data.value.audit_boundary }}</NText>
+            <NButton
+              size="small"
+              secondary
+              type="primary"
+              :disabled="!query.data.value.replayable"
+              @click="askAbout([])"
+            >
+              问 Codex：解释当前结果
+            </NButton>
             <NAlert
               v-if="query.data.value.error_code"
               :type="query.data.value.status === 'failed' ? 'error' : 'warning'"
@@ -143,7 +174,17 @@ function itemTitle(item: Record<string, unknown>): string {
                     <NSpace vertical :size="3">
                       <NSpace align="center" justify="space-between">
                         <NText strong>{{ itemTitle(item as Record<string, unknown>) }}</NText>
-                        <NTag size="small" :bordered="false">{{ text(item.quality_status) }}</NTag>
+                        <NSpace :size="4">
+                          <NTag size="small" :bordered="false">{{ text(item.quality_status) }}</NTag>
+                          <NButton
+                            size="tiny"
+                            quaternary
+                            type="primary"
+                            @click="askAbout([String(item.fact_id)])"
+                          >
+                            问 Codex
+                          </NButton>
+                        </NSpace>
                       </NSpace>
                       <NText depth="3">
                         {{ text(item.value) }} {{ text(item.unit) }} · 可用
@@ -186,9 +227,19 @@ function itemTitle(item: Record<string, unknown>): string {
                 <NSpace vertical :size="8">
                   <NSpace align="center" justify="space-between">
                     <NText strong>{{ formula.model_id }}</NText>
-                    <NTag size="small" :bordered="false">
-                      {{ formula.formula_id }} · {{ formula.model_version }}
-                    </NTag>
+                    <NSpace :size="4">
+                      <NTag size="small" :bordered="false">
+                        {{ formula.formula_id }} · {{ formula.model_version }}
+                      </NTag>
+                      <NButton
+                        size="tiny"
+                        quaternary
+                        type="primary"
+                        @click="askAbout(formulaRefs(formula.model_id, formula.nodes))"
+                      >
+                        问 Codex
+                      </NButton>
+                    </NSpace>
                   </NSpace>
                   <MathFormula :latex="formula.latex" display-mode />
                   <NText depth="2">{{ formula.description }}</NText>
@@ -204,11 +255,41 @@ function itemTitle(item: Record<string, unknown>): string {
               <NCard size="small" title="假设">
                 <NList>
                   <NListItem v-for="item in query.data.value.assumptions" :key="text(item.key)">
-                    <NText strong>{{ text(item.key) }}</NText>
-                    <NText>
-                      = {{ text(item.value) }} {{ text(item.unit) }} ·
-                      {{ text(item.reason) }}
-                    </NText>
+                    <NSpace align="center" justify="space-between">
+                      <NText>
+                        <strong>{{ text(item.key) }}</strong>
+                        = {{ text(item.value) }} {{ text(item.unit) }} ·
+                        {{ text(item.reason) }}
+                      </NText>
+                      <NButton
+                        size="tiny"
+                        quaternary
+                        type="primary"
+                        @click="askAbout([`assumption:${text(item.key)}`])"
+                      >
+                        问 Codex
+                      </NButton>
+                    </NSpace>
+                  </NListItem>
+                </NList>
+              </NCard>
+              <NCard size="small" title="风险判断">
+                <NList>
+                  <NListItem
+                    v-for="(risk, index) in riskItems"
+                    :key="risk"
+                  >
+                    <NSpace align="center" justify="space-between">
+                      <NText>{{ risk }}</NText>
+                      <NButton
+                        size="tiny"
+                        quaternary
+                        type="primary"
+                        @click="askAbout([`judgment:risk:${index}`])"
+                      >
+                        问 Codex
+                      </NButton>
+                    </NSpace>
                   </NListItem>
                 </NList>
               </NCard>
@@ -263,6 +344,12 @@ function itemTitle(item: Record<string, unknown>): string {
           </NTabPane>
         </NTabs>
       </NSpace>
+      <AskCodexDrawer
+        v-model:show="askOpen"
+        :instrument-id="query.data.value?.instrument_id ?? 0"
+        :run-id="query.data.value?.run_id ?? null"
+        :selected-refs="askRefs"
+      />
     </NDrawerContent>
   </NDrawer>
 </template>

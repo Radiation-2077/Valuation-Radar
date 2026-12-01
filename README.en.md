@@ -50,6 +50,7 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Offline audit support: run replay, trace-reference verification, fact/assumption/model/text diffs, section reuse reasons, token budgets, and blocked-run evidence-chain diagnosis.
 - Run audit views: valuation details and jobs open evidence/calculation drawers with facts, metrics, snapshots, assumptions, formula versions, model nodes, and artifact hashes.
 - Investment-backtest boundary: explicit historical universes and point-in-time packets prevent future facts from entering decisions; later prices are used only for fixed-horizon returns and costs.
+- Ask Codex: the isolated `valuation-explain` skill explains published-run facts, formulas, assumptions, and risks, with per-instrument conversation history, citations, context hashes, and version relationships.
 - Incremental judgment boundary: pre-model and post-model change detection gate narrative refresh; section caches require matching input hashes and model versions, with hash-protected patches and read-only evidence queries.
 - Offline judgment execution: a dedicated Codex executor disables network access and accepts only a full judgment, an incremental patch, or a structured blocked envelope.
 - Judgment admission checks: paths must be packet candidates, models must belong to the current path registry, assumptions must stay in configured ranges, and every evidence reference must resolve.

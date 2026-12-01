@@ -438,3 +438,43 @@ export interface ValuationRunDetail {
   snapshot_chain: Array<Record<string, unknown>>;
   artifacts: Record<string, unknown>;
 }
+
+export interface AskCodexConversation {
+  id: number;
+  instrument_id: number;
+  title: string;
+  latest_run_id: string | null;
+  latest_published_run_id: string | null;
+  version_outdated: boolean;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AskCodexMessage {
+  id: number;
+  role: "user" | "assistant";
+  content_blocks: Array<Record<string, unknown>>;
+  valuation_run_id: string;
+  selected_ref: string;
+  explanation_modes: string[];
+  grounding_status: string;
+  skill_name: string;
+  skill_version: string;
+  context_manifest_path: string;
+  context_manifest_sha256: string;
+  prompt_sha256: string;
+  explanation_sha256: string;
+  model_name: string;
+  model_version: string;
+  input_tokens: number;
+  output_tokens: number;
+  status: string;
+  error_code: string | null;
+  created_at: string;
+}
+
+export interface AskCodexConversationDetail {
+  conversation: AskCodexConversation;
+  messages: AskCodexMessage[];
+}

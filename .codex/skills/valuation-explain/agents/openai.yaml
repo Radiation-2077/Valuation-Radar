@@ -1,0 +1,6 @@
+interface:
+  display_name: "估值解释"
+  short_description: "只读解释已发布估值结果、证据、公式、假设及合理性问题"
+  default_prompt: "Use $valuation-explain to explain a selected published valuation result from its frozen evidence."
+policy:
+  allow_implicit_invocation: true

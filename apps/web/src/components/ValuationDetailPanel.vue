@@ -24,6 +24,7 @@ import { useRoute } from "vue-router";
 
 import { fetchValuation, requestRevaluation } from "@/api/client";
 import type { ProfileCode } from "@/api/types";
+import AskCodexDrawer from "@/components/AskCodexDrawer.vue";
 import ReportDetailSections from "@/components/ReportDetailSections.vue";
 import ValuationRunDrawer from "@/components/ValuationRunDrawer.vue";
 import {
@@ -50,6 +51,7 @@ const route = useRoute();
 const message = useMessage();
 const activeId = ref(props.valuationMarketId);
 const runDrawerOpen = ref(false);
+const askCodexOpen = ref(false);
 const valuationId = computed(() => activeId.value);
 const profile = computed(() => props.profile);
 
@@ -195,6 +197,14 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
           >
             证据链 / 计算链
           </NButton>
+          <NButton
+            v-if="valuationRunId"
+            secondary
+            type="primary"
+            @click="askCodexOpen = true"
+          >
+            问 Codex
+          </NButton>
         </NCard>
       </header>
 
@@ -226,6 +236,11 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
     </NSpace>
     <ValuationRunDrawer
       v-model:show="runDrawerOpen"
+      :run-id="valuationRunId"
+    />
+    <AskCodexDrawer
+      v-model:show="askCodexOpen"
+      :instrument-id="query.data.value?.instrument_id ?? 0"
       :run-id="valuationRunId"
     />
   </div>

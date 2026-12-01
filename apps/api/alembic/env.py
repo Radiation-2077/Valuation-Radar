@@ -11,6 +11,8 @@ from app.models import (  # noqa: F401
     AdapterHealth,
     AiRun,
     AnalysisSectionCache,
+    AskCodexConversation,
+    AskCodexMessage,
     FactObservation,
     Instrument,
     JobRun,
