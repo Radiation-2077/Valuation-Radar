@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/fact_observation_v1.json",
+  "title": "Fact observation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "fact_id",
+    "instrument_id",
+    "provider",
+    "adapter_id",
+    "metric_code",
+    "period_start",
+    "period_end",
+    "period_type",
+    "frequency",
+    "basis",
+    "currency",
+    "unit",
+    "numeric_value",
+    "text_value",
+    "observed_at",
+    "available_at",
+    "available_at_basis",
+    "backtest_eligible",
+    "source_snapshot_id",
+    "source_attempt_id",
+    "source_locator",
+    "parser_version",
+    "quality_status",
+    "revision_of",
+    "metadata"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "fact_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instrument_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "adapter_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "metric_code": {
+      "type": "string",
+      "minLength": 1
+    },
+    "period_start": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date"
+    },
+    "period_end": {
+      "type": "string",
+      "format": "date"
+    },
+    "period_type": {
+      "type": "string",
+      "enum": [
+        "point_in_time",
+        "annual",
+        "ytd",
+        "quarter_single",
+        "ttm"
+      ]
+    },
+    "frequency": {
+      "type": "string",
+      "minLength": 1
+    },
+    "basis": {
+      "type": "string",
+      "minLength": 1
+    },
+    "currency": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unit": {
+      "type": "string",
+      "minLength": 1
+    },
+    "numeric_value": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "text_value": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date"
+    },
+    "available_at": {
+      "type": "string",
+      "format": "date"
+    },
+    "available_at_basis": {
+      "type": "string",
+      "enum": [
+        "provider_published_at",
+        "notice_date",
+        "fetched_at",
+        "inferred"
+      ]
+    },
+    "backtest_eligible": {
+      "type": "boolean"
+    },
+    "source_snapshot_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_attempt_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_locator": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parser_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "quality_status": {
+      "type": "string",
+      "enum": [
+        "single_source",
+        "verified",
+        "crosschecked",
+        "conflicted"
+      ]
+    },
+    "revision_of": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "metadata": {
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "properties": {
+        "numeric_value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "numeric_value"
+      ]
+    },
+    {
+      "properties": {
+        "text_value": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "text_value"
+      ]
+    }
+  ]
+}

@@ -23,7 +23,14 @@ from app.data.errors import ErrorCode, ResponseTooLarge, SnapshotIntegrityError
 from app.data.policies import RetryPolicy, SnapshotLimits
 from app.data.snapshots import cleanup_source_snapshots
 from app.db.base import Base
-from app.models import AdapterHealth, Instrument, Listing, SourceFetchAttempt, SourceSnapshot
+from app.models import (
+    AdapterHealth,
+    Instrument,
+    Listing,
+    QuoteObservation,
+    SourceFetchAttempt,
+    SourceSnapshot,
+)
 from app.providers.quotes import FallbackQuoteProvider
 from app.providers.sina import SINA_HEADERS, SinaQuoteProvider
 from app.providers.tencent import (
@@ -50,9 +57,10 @@ def capture(
     error_code: ErrorCode | None = None,
     validation_passed: bool = False,
     complete: bool = True,
+    provider: str = "test",
 ) -> HttpCapture:
     return HttpCapture(
-        provider="test",
+        provider=provider,
         adapter_id="test.quote",
         adapter_version="1.0.0",
         url="https://example.test/quote",
@@ -569,7 +577,13 @@ class CapturedQuoteProvider:
                 )
                 for listing in listings
             ],
-            captures=[capture(body=self.raw_body, validation_passed=True)],
+            captures=[
+                capture(
+                    body=self.raw_body,
+                    validation_passed=True,
+                    provider="tencent",
+                )
+            ],
         )
 
 
@@ -597,6 +611,10 @@ def test_refresh_persists_attempts_and_deduplicates_snapshot_content(tmp_path: P
         assert session.scalar(select(func.count()).select_from(SourceFetchAttempt)) == 2
         snapshot_files = list((settings.storage_root / "source_snapshots").rglob("*.json"))
         assert len(snapshot_files) == 1
+        quote = session.scalar(select(QuoteObservation))
+        assert quote is not None
+        assert quote.source_snapshot_id is not None
+        assert quote.source_attempt_id is not None
 
 
 def test_common_macro_ttl_rejects_stale_and_invalid_cache(tmp_path: Path) -> None:

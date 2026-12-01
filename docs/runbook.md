@@ -125,6 +125,8 @@ pnpm test:e2e
 | 估值任务显示“更新受阻” | 检查 `error_code`、`attempt_ids` 和行情源；旧行情不会用于本次估值 |
 | 响应错误 `response_too_large` | 检查 `SNAPSHOT_MAX_*_BYTES`，不要关闭上限后直接解析异常响应 |
 | 宏观数据未更新 | 检查 `common/` 文件的 `updated_at` 和 `ttl_hours`；过期文件只用于诊断 |
+| 财务事实状态为 `conflicted` | 检查两个来源的报告期、单位和原始 locator，不要手工改成平均值 |
+| 中报/季报被当成全年 | 检查 `period_type`，中报和季报应为 `ytd`；TTM 只能由派生指标计算 |
 | Codex 退出码非零 | 查看 `codex.stderr.log`、`ai_runs` 和 `codex login status` |
 | Codex 提示找不到 Skill | 按 [Codex Skill 安装](CODEX_SKILLS.md) 检查全局链接 |
 | API 不可达 | 检查 `127.0.0.1:8000/health` 和 `pnpm dev:api` 日志 |

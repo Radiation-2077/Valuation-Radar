@@ -1,0 +1,25 @@
+{
+  "success": true,
+  "code": 0,
+  "message": "ok",
+  "result": {
+    "data": [
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-09-30 00:00:00",
+        "NOTICE_DATE": "2026-10-31 00:00:00",
+        "TOTAL_ASSETS": 13760456000000,
+        "TOTAL_LIABILITIES": 12369990000000,
+        "TOTAL_EQUITY": 1390466000000
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-06-30 00:00:00",
+        "NOTICE_DATE": "2026-08-29 00:00:00",
+        "TOTAL_ASSETS": 13785280000000,
+        "TOTAL_LIABILITIES": 12431979000000,
+        "TOTAL_EQUITY": 1353301000000
+      }
+    ]
+  }
+}

@@ -90,7 +90,12 @@ def refresh_market_data(
     saved = 0
     unchanged = 0
     for quote in batch.quotes:
-        if _save_quote(session, quote):
+        if _save_quote(
+            session,
+            quote,
+            source_attempt_id=collection.source_attempt_ids.get(quote.source),
+            source_snapshot_id=collection.source_snapshot_ids.get(quote.source),
+        ):
             saved += 1
         else:
             unchanged += 1
@@ -171,7 +176,12 @@ def refresh_instrument_quotes(
     saved = 0
     unchanged = 0
     for quote in batch.quotes:
-        if _save_quote(session, quote):
+        if _save_quote(
+            session,
+            quote,
+            source_attempt_id=collection.source_attempt_ids.get(quote.source),
+            source_snapshot_id=collection.source_snapshot_ids.get(quote.source),
+        ):
             saved += 1
         else:
             unchanged += 1
@@ -187,7 +197,13 @@ def refresh_instrument_quotes(
     )
 
 
-def _save_quote(session: Session, quote: QuoteData) -> bool:
+def _save_quote(
+    session: Session,
+    quote: QuoteData,
+    *,
+    source_attempt_id: int | None = None,
+    source_snapshot_id: int | None = None,
+) -> bool:
     existing = session.scalar(
         select(QuoteObservation).where(
             QuoteObservation.listing_id == quote.listing_id,
@@ -209,6 +225,8 @@ def _save_quote(session: Session, quote: QuoteData) -> bool:
             pb=quote.pb,
             source=quote.source,
             source_name=quote.source_name,
+            source_attempt_id=source_attempt_id,
+            source_snapshot_id=source_snapshot_id,
             raw=quote.raw,
         )
     )

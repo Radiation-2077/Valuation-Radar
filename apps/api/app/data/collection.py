@@ -18,6 +18,8 @@ class QuoteCollectionResult:
     missing_listing_ids: list[int]
     used_fallbacks: list[dict[str, str]] = field(default_factory=list)
     blocking_errors: list[dict[str, object]] = field(default_factory=list)
+    source_snapshot_ids: dict[str, int] = field(default_factory=dict)
+    source_attempt_ids: dict[str, int] = field(default_factory=dict)
 
 
 def collect_quote_batch(
@@ -49,6 +51,14 @@ def collect_quote_batch(
         )
         for capture in batch.captures
     ]
+    source_snapshot_ids: dict[str, int] = {}
+    source_attempt_ids: dict[str, int] = {}
+    for capture, attempt in zip(batch.captures, attempts, strict=True):
+        if attempt.outcome != "accepted":
+            continue
+        source_attempt_ids[capture.provider] = attempt.id
+        if attempt.snapshot_id is not None:
+            source_snapshot_ids[capture.provider] = attempt.snapshot_id
 
     quote_by_listing = {quote.listing_id: quote for quote in batch.quotes}
     missing = [
@@ -83,6 +93,8 @@ def collect_quote_batch(
         missing_listing_ids=missing,
         used_fallbacks=fallbacks,
         blocking_errors=blockers,
+        source_snapshot_ids=source_snapshot_ids,
+        source_attempt_ids=source_attempt_ids,
     )
 
 

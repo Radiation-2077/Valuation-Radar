@@ -1,0 +1,81 @@
+{
+  "success": true,
+  "code": 0,
+  "message": "ok",
+  "result": {
+    "data": [
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-09-30 00:00:00",
+        "NOTICE_DATE": "2026-10-31 00:00:00",
+        "CURRENCY": "CNY",
+        "TOTALOPERATEREVE": 264852000000,
+        "PARENTNETPROFIT": 116476000000,
+        "KCFJCXSYJLR": 116348000000,
+        "NETCASH_OPERATE_PK": 146188000000,
+        "TOTAL_EQUITY_PK": 1390466000000,
+        "TOTAL_ASSETS_PK": 13760456000000,
+        "LIABILITY": 12369990000000,
+        "EPSJB": 4.57,
+        "EPSKCJB": null,
+        "BPS": 46.87,
+        "ROEJQ": 10.1175,
+        "MGJYXJJE": 5.796510705789
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-06-30 00:00:00",
+        "NOTICE_DATE": "2026-08-29 00:00:00",
+        "CURRENCY": "CNY",
+        "TOTALOPERATEREVE": 178181000000,
+        "PARENTNETPROFIT": 76445000000,
+        "KCFJCXSYJLR": 76339000000,
+        "NETCASH_OPERATE_PK": 304611000000,
+        "TOTAL_EQUITY_PK": 1353301000000,
+        "TOTAL_ASSETS_PK": 13785280000000,
+        "LIABILITY": 12431979000000,
+        "EPSJB": 2.98,
+        "EPSKCJB": 2.98,
+        "BPS": 45.4,
+        "ROEJQ": 6.71,
+        "MGJYXJJE": 12.078152260111
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-03-31 00:00:00",
+        "NOTICE_DATE": "2026-04-29 00:00:00",
+        "CURRENCY": "CNY",
+        "TOTALOPERATEREVE": 86940000000,
+        "PARENTNETPROFIT": 37852000000,
+        "KCFJCXSYJLR": 37795000000,
+        "NETCASH_OPERATE_PK": 125849000000,
+        "TOTAL_EQUITY_PK": 1290585000000,
+        "TOTAL_ASSETS_PK": 13484882000000,
+        "LIABILITY": 12194297000000,
+        "EPSJB": 1.49,
+        "EPSKCJB": null,
+        "BPS": 44.9,
+        "ROEJQ": 3.37,
+        "MGJYXJJE": 4.990047581285
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2025-12-31 00:00:00",
+        "NOTICE_DATE": "2026-03-28 00:00:00",
+        "CURRENCY": "CNY",
+        "TOTALOPERATEREVE": 337532000000,
+        "PARENTNETPROFIT": 150181000000,
+        "KCFJCXSYJLR": 150007000000,
+        "NETCASH_OPERATE_PK": 451457000000,
+        "TOTAL_EQUITY_PK": 1280899000000,
+        "TOTAL_ASSETS_PK": 13070523000000,
+        "LIABILITY": 11789624000000,
+        "EPSJB": 5.7,
+        "EPSKCJB": 5.7,
+        "BPS": 43.43,
+        "ROEJQ": 13.44,
+        "MGJYXJJE": 17.900753370341
+      }
+    ]
+  }
+}

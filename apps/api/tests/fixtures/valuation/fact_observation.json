@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "fact_id": "fact:600036:revenue:2026-09-30:indicators",
+  "instrument_id": 101,
+  "provider": "eastmoney",
+  "adapter_id": "eastmoney.financials.indicators",
+  "metric_code": "revenue",
+  "period_start": "2026-01-01",
+  "period_end": "2026-09-30",
+  "period_type": "ytd",
+  "frequency": "quarterly",
+  "basis": "consolidated",
+  "currency": "CNY",
+  "unit": "CNY",
+  "numeric_value": 264852000000,
+  "text_value": null,
+  "observed_at": "2026-09-30",
+  "available_at": "2026-10-31",
+  "available_at_basis": "notice_date",
+  "backtest_eligible": true,
+  "source_snapshot_id": "snap:eastmoney-indicators",
+  "source_attempt_id": "attempt:eastmoney-indicators",
+  "source_locator": "Data[0].TOTALOPERATEREVE",
+  "parser_version": "eastmoney.financials.1.0.0",
+  "quality_status": "crosschecked",
+  "revision_of": null,
+  "metadata": {
+    "report_name": "RPT_F10_FINANCE_MAINFINADATA",
+    "raw_field": "TOTALOPERATEREVE"
+  }
+}

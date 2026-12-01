@@ -1,0 +1,41 @@
+{
+  "success": true,
+  "code": 0,
+  "message": "ok",
+  "result": {
+    "data": [
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-09-30 00:00:00",
+        "NOTICE_DATE": "2026-10-31 00:00:00",
+        "TOTAL_OPERATE_INCOME": 264852000000,
+        "PARENT_NETPROFIT": 116476000000,
+        "DEDUCT_PARENT_NETPROFIT": 116348000000
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-06-30 00:00:00",
+        "NOTICE_DATE": "2026-08-29 00:00:00",
+        "TOTAL_OPERATE_INCOME": 178181000000,
+        "PARENT_NETPROFIT": 76445000000,
+        "DEDUCT_PARENT_NETPROFIT": 76339000000
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-03-31 00:00:00",
+        "NOTICE_DATE": "2026-04-29 00:00:00",
+        "TOTAL_OPERATE_INCOME": 86940000000,
+        "PARENT_NETPROFIT": 37852000000,
+        "DEDUCT_PARENT_NETPROFIT": 37795000000
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2025-12-31 00:00:00",
+        "NOTICE_DATE": "2026-03-28 00:00:00",
+        "TOTAL_OPERATE_INCOME": 337532000000,
+        "PARENT_NETPROFIT": 150181000000,
+        "DEDUCT_PARENT_NETPROFIT": 150007000000
+      }
+    ]
+  }
+}

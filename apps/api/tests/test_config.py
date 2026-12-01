@@ -14,6 +14,8 @@ def test_snapshot_and_retry_policy_settings_are_typed() -> None:
     settings = Settings(
         snapshot_max_response_bytes=128,
         snapshot_max_decompressed_bytes=256,
+        financial_max_response_bytes=2048,
+        financial_max_decompressed_bytes=4096,
         snapshot_max_total_run_bytes=1024,
         snapshot_snippet_bytes=32,
         snapshot_retention_days=30,
@@ -23,5 +25,7 @@ def test_snapshot_and_retry_policy_settings_are_typed() -> None:
 
     assert settings.snapshot_limits.max_response_bytes == 128
     assert settings.snapshot_limits.max_total_run_snapshot_bytes == 1024
+    assert settings.financial_snapshot_limits.max_response_bytes == 2048
+    assert settings.financial_snapshot_limits.max_decompressed_bytes == 4096
     assert settings.quote_retry_policy.max_attempts == 3
     assert settings.quote_retry_policy.backoff_seconds == (0.1, 0.2)

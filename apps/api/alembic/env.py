@@ -10,6 +10,7 @@ from app.db.base import Base
 from app.models import (  # noqa: F401
     AdapterHealth,
     AiRun,
+    FactObservation,
     Instrument,
     JobRun,
     Listing,

@@ -1,0 +1,51 @@
+{
+  "success": true,
+  "code": 0,
+  "message": "ok",
+  "result": {
+    "data": [
+      {
+        "SECURITY_CODE": "600036",
+        "TRADE_DATE": "2026-12-01 00:00:00",
+        "CLOSE_PRICE": 42.34,
+        "TOTAL_MARKET_CAP": 1067808262746.34,
+        "NOTLIMITED_MARKETCAP_A": 873429507123.86,
+        "TOTAL_SHARES": 25219845601,
+        "FREE_SHARES_A": 20628944429,
+        "PE_TTM": 6.98438868,
+        "PE_LAR": 7.11014218,
+        "PB_MRQ": 0.90339338,
+        "PCF_OCF_TTM": 2.53328682,
+        "PS_TTM": 3.04250083
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "TRADE_DATE": "2026-11-30 00:00:00",
+        "CLOSE_PRICE": 41.99,
+        "TOTAL_MARKET_CAP": 1058981316785.99,
+        "NOTLIMITED_MARKETCAP_A": 866209376573.71,
+        "TOTAL_SHARES": 25219845601,
+        "FREE_SHARES_A": 20628944429,
+        "PE_TTM": 6.92665282,
+        "PE_LAR": 7.0513668,
+        "PB_MRQ": 0.89592555,
+        "PCF_OCF_TTM": 2.51234563,
+        "PS_TTM": 3.01735026
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "TRADE_DATE": "2026-11-27 00:00:00",
+        "CLOSE_PRICE": 42.58,
+        "TOTAL_MARKET_CAP": 1073861025690.58,
+        "NOTLIMITED_MARKETCAP_A": 878380453786.82,
+        "TOTAL_SHARES": 25219845601,
+        "FREE_SHARES_A": 20628944429,
+        "PE_TTM": 7.02397898,
+        "PE_LAR": 7.1504453,
+        "PB_MRQ": 0.90851417,
+        "PCF_OCF_TTM": 2.5476465,
+        "PS_TTM": 3.05974694
+      }
+    ]
+  }
+}

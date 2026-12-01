@@ -201,6 +201,14 @@ class QuoteObservation(Base):
     pb: Mapped[float | None] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(30))
     source_name: Mapped[str] = mapped_column(String(100), default="")
+    source_snapshot_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_snapshots.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    source_attempt_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_fetch_attempts.id", ondelete="SET NULL"),
+        index=True,
+    )
     raw: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
     listing: Mapped[Listing] = relationship(back_populates="quote_observations")
@@ -301,6 +309,51 @@ class AdapterHealth(Base):
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime)
     cooldown_until: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class FactObservation(Base):
+    __tablename__ = "fact_observations"
+    __table_args__ = (UniqueConstraint("fact_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    fact_key: Mapped[str] = mapped_column(String(64), index=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey("instruments.id", ondelete="CASCADE"),
+        index=True,
+    )
+    provider: Mapped[str] = mapped_column(String(50), index=True)
+    adapter_id: Mapped[str] = mapped_column(String(100), index=True)
+    metric_code: Mapped[str] = mapped_column(String(100), index=True)
+    period_start: Mapped[date | None] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date, index=True)
+    period_type: Mapped[str] = mapped_column(String(30), index=True)
+    frequency: Mapped[str] = mapped_column(String(30))
+    basis: Mapped[str] = mapped_column(String(30))
+    currency: Mapped[str] = mapped_column(String(10))
+    unit: Mapped[str] = mapped_column(String(30))
+    numeric_value: Mapped[float | None] = mapped_column(Float)
+    text_value: Mapped[str | None] = mapped_column(Text)
+    observed_at: Mapped[date] = mapped_column(Date, index=True)
+    available_at: Mapped[date] = mapped_column(Date, index=True)
+    available_at_basis: Mapped[str] = mapped_column(String(30))
+    backtest_eligible: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    source_snapshot_id: Mapped[int] = mapped_column(
+        ForeignKey("source_snapshots.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    source_attempt_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_fetch_attempts.id", ondelete="SET NULL"),
+        index=True,
+    )
+    source_locator: Mapped[str] = mapped_column(String(300))
+    parser_version: Mapped[str] = mapped_column(String(100))
+    quality_status: Mapped[str] = mapped_column(String(30), index=True)
+    revision_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("fact_observations.id", ondelete="SET NULL"),
+        index=True,
+    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class ScheduleSetting(TimestampMixin, Base):

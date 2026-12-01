@@ -1,0 +1,36 @@
+{
+  "success": true,
+  "code": 0,
+  "message": "ok",
+  "result": {
+    "data": [
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2026-06-30 00:00:00",
+        "NOTICE_DATE": "2026-03-28 00:00:00",
+        "PLAN_NOTICE_DATE": "2026-03-28 00:00:00",
+        "PRETAX_BONUS_RMB": null,
+        "DIVIDENT_RATIO": null,
+        "IMPL_PLAN_PROFILE": "现金分红金额占2026年半年度归属于本行普通股股东净利润的比例为35%"
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2025-12-31 00:00:00",
+        "NOTICE_DATE": "2026-07-04 00:00:00",
+        "PLAN_NOTICE_DATE": "2026-03-28 00:00:00",
+        "PRETAX_BONUS_RMB": 10.03,
+        "DIVIDENT_RATIO": 0.026711051931,
+        "IMPL_PLAN_PROFILE": "10派10.03元(含税)"
+      },
+      {
+        "SECURITY_CODE": "600036",
+        "REPORT_DATE": "2025-06-30 00:00:00",
+        "NOTICE_DATE": "2026-01-10 00:00:00",
+        "PLAN_NOTICE_DATE": "2025-12-30 00:00:00",
+        "PRETAX_BONUS_RMB": 10.13,
+        "DIVIDENT_RATIO": 0.025255547245,
+        "IMPL_PLAN_PROFILE": "10派10.13元(含税,扣税后9.117元)"
+      }
+    ]
+  }
+}

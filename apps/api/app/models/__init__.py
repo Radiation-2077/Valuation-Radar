@@ -1,6 +1,7 @@
 from app.models.entities import (
     AdapterHealth,
     AiRun,
+    FactObservation,
     Instrument,
     JobRun,
     Listing,
@@ -18,6 +19,7 @@ from app.models.entities import (
 __all__ = [
     "AdapterHealth",
     "AiRun",
+    "FactObservation",
     "Instrument",
     "JobRun",
     "Listing",

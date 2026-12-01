@@ -48,6 +48,7 @@
 | `source_fetch_attempts` | 每次外部请求、重试、换源和失败审计 |
 | `source_snapshots` | 原始响应内容、哈希、时效和验证状态 |
 | `adapter_health` | provider adapter 的连续失败与冷却状态 |
+| `fact_observations` | 具体期间、口径和来源上的不可变标准化事实 |
 | `ranking_runs` / `ranking_entries` | 每轮排名及四维评分快照 |
 | `schedule_settings` | 自动更新计划 |
 | `job_runs` | 任务状态、幂等键和结构化结果 |
@@ -69,10 +70,11 @@
 2. worker 建立 `storage/staging/job-{id}/`。
 3. 刷新行情并记录每个请求 attempt 和原始 snapshot；腾讯不可用时只允许对缺失标的调用已批准的新浪价格备用源。
 4. 复制 `common/` 中的新鲜宏观缓存，写入上一版数据卡、最新行情证据和 prompt；过期缓存只用于诊断。
-5. `codex exec` 在隔离目录运行，提示其调用 `value-investing` skill；Codex 运行环境必须能看到该项目级或全局 Skill，见 [Codex Skill 安装](CODEX_SKILLS.md)。
-6. Python 校验进程退出码、数据卡 schema、日期与标的名。
-7. 候选报告以 `needs_review` 状态写入数据库。
-8. 人工批准后才变为 `published`，随后重算排名。
+5. 财务、分红和历史估值 adapter 将原始响应解析为 fact；收入与归母净利润同时从指标接口和利润表接口核验。
+6. `codex exec` 在隔离目录运行，提示其调用 `value-investing` skill；Codex 运行环境必须能看到该项目级或全局 Skill，见 [Codex Skill 安装](CODEX_SKILLS.md)。
+7. Python 校验进程退出码、数据卡 schema、日期与标的名。
+8. 候选报告以 `needs_review` 状态写入数据库。
+9. 人工批准后才变为 `published`，随后重算排名。
 
 ## 失败策略
 
@@ -82,5 +84,7 @@
 - 主源失败：只对缺失标的调用已批准备用源；备用价格不自动补齐 PE/PB 等未取得字段。
 - 原始响应超过体积限制：记录 `response_too_large`，不解析为 fact。
 - 宏观缓存过期：不从缓存导入当前值，保留缓存用于诊断。
+- 财务事实冲突：记录 `conflicted`，不取平均、不取最新、不取主源，估值准备阶段必须阻塞。
+- 报告期累计值：中报/季报保留为 `ytd`，TTM 和单季值通过显式算法派生，不覆盖原始事实。
 - Codex 超时、退出异常或产物非法：候选被拒绝，不进入排名。
 - 同步/调度重复触发：数据库幂等键阻止重复任务。

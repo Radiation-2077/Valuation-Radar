@@ -40,9 +40,10 @@ Valuation Radar is built around long-term value investing: buy good companies at
 
 - Vue 3 ranking dashboard with conservative, balanced, and aggressive rankings, top-three picks, a scatter chart, filters, and the full ranking table.
 - Complete in-page valuation details: selecting a ranking entry opens fair-value range, current margin of safety, return breakdown, four-dimensional scoring, position sizing, risks, and A/H comparison.
-- SQLite data layer for historical valuation versions, market snapshots, quotes, macro data, ranking snapshots, jobs, AI run records, and raw-response audit trails.
+- SQLite data layer for historical valuation versions, market snapshots, normalized financial facts, quotes, macro data, ranking snapshots, jobs, AI run records, and raw-response audit trails.
 - Automatic post-close updates with a trading calendar, configurable scheduling, quote retrieval, bounded retries and price fallback, idempotent jobs, and ranking recalculation.
 - Data-failure isolation: stale or missing required data marks the valuation `blocked` instead of reusing old quotes; raw responses are hashed and size-limited per response and run.
+- Financial-fact verification: revenue and parent net profit are normalized from both indicator and income-statement endpoints; conflicts retain both facts as `conflicted` instead of silently choosing one.
 - Persistent Codex sessions: the first run stores a `thread_id`; paused, interrupted, or restarted jobs continue through `codex exec resume` with the original session and working directory, avoiding repeated research and calculations.
 - Job lifecycle management: valuation jobs can be paused, resumed, deleted individually, and tracked by cumulative runtime. Deleting a running job terminates its Codex process group before cleaning up records and staging data.
 - End-to-end Codex valuation workflow: an isolated staging directory invokes the `value-investing` skill, Python validates the output, and the result enters a manual review queue. Multiple runs of the same job appear as one logical session in Debug while preserving per-run audit details.

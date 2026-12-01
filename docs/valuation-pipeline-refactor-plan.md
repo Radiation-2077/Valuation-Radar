@@ -669,6 +669,7 @@ apps/api/app/
     source_fetch_attempt_v1.json
     collection_result_v1.json
     metric_collection_policy_v1.json
+    fact_observation_v1.json
     run_manifest_v1.json
     validation_report_v1.json
     valuation_packet_v1.json
@@ -2390,7 +2391,7 @@ Prompt 必须明确：
 任务：
 
 1. 新增 `schemas/valuation/source_snapshot_v1.json`。
-2. 新增 `schemas/valuation/source_fetch_attempt_v1.json`。
+2. 新增 `schemas/valuation/source_fetch_attempt_v1.json` 和 `fact_observation_v1.json`。
 3. 新增 `schemas/valuation/collection_result_v1.json`。
 4. 新增 `schemas/valuation/metric_collection_policy_v1.json`。
 5. 新增 `schemas/valuation/run_manifest_v1.json`。

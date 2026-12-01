@@ -48,6 +48,7 @@ The database is the source of truth for web queries. Valuation cards are an impo
 | `source_fetch_attempts` | Every request, retry, fallback, and failure |
 | `source_snapshots` | Raw response content, hashes, timing, and validation status |
 | `adapter_health` | Consecutive failures and cooldown state per provider adapter |
+| `fact_observations` | Immutable normalized facts with period, basis, unit, and lineage |
 | `ranking_runs` / `ranking_entries` | Ranking runs and four-dimensional score snapshots |
 | `schedule_settings` | Automatic update schedules |
 | `job_runs` | Job states, idempotency keys, and structured results |
@@ -69,10 +70,11 @@ When a market refresh is partial, retrieved quotes may still be stored, but a ne
 2. The worker creates `storage/staging/job-{id}/`.
 3. The worker refreshes quotes and records every fetch attempt and raw snapshot. If Tencent is unavailable, only missing listings may use the approved Sina price fallback.
 4. It copies fresh macro entries from `common/`, writes the previous valuation card, latest quote evidence, and the prompt. Expired cache entries are diagnostic only.
-5. `codex exec` runs in the isolated directory and is instructed to invoke the `value-investing` Skill. The Codex runtime must be able to see the project-level or global Skill; see [Codex Skill setup](CODEX_SKILLS.md).
-6. Python validates the exit code, valuation-card schema, dates, and instrument name.
-7. The candidate report is stored with `needs_review` status.
-8. Only a manual approval changes it to `published` and triggers ranking recalculation.
+5. Financial, dividend, and valuation-history adapters normalize raw responses into facts. Revenue and parent net profit are crosschecked through both the indicator and income-statement endpoints.
+6. `codex exec` runs in the isolated directory and is instructed to invoke the `value-investing` Skill. The Codex runtime must be able to see the project-level or global Skill; see [Codex Skill setup](CODEX_SKILLS.md).
+7. Python validates the exit code, valuation-card schema, dates, and instrument name.
+8. The candidate report is stored with `needs_review` status.
+9. Only a manual approval changes it to `published` and triggers ranking recalculation.
 
 ## Failure policy
 
@@ -82,5 +84,7 @@ When a market refresh is partial, retrieved quotes may still be stored, but a ne
 - Fallback adapters are called only for missing listings. A fallback price does not invent unavailable PE/PB fields.
 - Responses over the configured size limit fail with `response_too_large` and are not parsed into facts.
 - Expired macro cache entries are not imported as current values.
+- Conflicting financial facts are marked `conflicted`; the pipeline never averages, chooses the latest, or silently prefers the primary source.
+- Interim and quarterly cumulative values remain `ytd`; TTM and single-quarter values use explicit derivation helpers.
 - A Codex timeout, abnormal exit, or invalid artifact rejects the candidate and keeps it out of rankings.
 - Database idempotency keys prevent duplicate jobs from synchronized or repeated scheduler triggers.
