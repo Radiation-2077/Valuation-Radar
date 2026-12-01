@@ -31,6 +31,8 @@ from app.data.packet.metrics import (
 from app.data.packet.requirements import classify_path, requirements_for
 from app.data.policies import RetryPolicy, SnapshotLimits
 from app.db.base import Base
+from app.llm.executor import JudgmentExecutorResult
+from app.llm.usage import TokenUsage
 from app.models import (
     FactObservation,
     Instrument,
@@ -521,12 +523,106 @@ def test_shadow_pipeline_writes_audit_without_candidate_or_ranking(
     session.refresh(job)
     shadow = job.details["shadow_pipeline"]
     assert job.details["pipeline_mode"] == "shadow"
-    assert shadow["status"] == "accepted"
+    assert shadow["status"] == "awaiting_judgment"
+    assert shadow["judgment_status"] == "awaiting_judgment"
+    assert shadow["model_status"] == "not_run"
     assert shadow["candidate_created"] is False
     assert shadow["ranking_modified"] is False
     assert shadow["primary_report_id"] == 999
     assert (Path(shadow["artifact_dir"]) / "shadow_result.json").is_file()
     assert (Path(shadow["artifact_dir"]) / "valuation_packet.json").is_file()
+    assert session.query(ValuationReport).count() == 0
+
+
+class FakeShadowJudgmentExecutor:
+    def run(
+        self,
+        *,
+        cwd: Path,
+        prompt: str,
+        output_schema: Path,
+        output_path: Path,
+    ) -> JudgmentExecutorResult:
+        del prompt
+        assert output_schema.is_file()
+        summary = json.loads(
+            (cwd / "valuation_packet_summary.json").read_text(encoding="utf-8")
+        )
+        roe_ref = next(
+            item["ref"]
+            for item in summary["evidence_index"]
+            if "roe" in item["label"]
+        )
+        fixture = Path(__file__).parent / "fixtures" / "valuation" / "llm_judgment.json"
+        judgment = json.loads(fixture.read_text(encoding="utf-8"))
+        judgment["packet_sha256"] = summary["packet_sha256"]
+        judgment["path_decision"]["evidence_refs"] = [roe_ref]
+        for dimension in judgment["quality_judgment"]["dimensions"]:
+            dimension["evidence_refs"] = [roe_ref]
+        for assumption in judgment["assumptions"]:
+            assumption["evidence_refs"] = [roe_ref]
+        output_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "status": "completed",
+                    "payload": judgment,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        return JudgmentExecutorResult(
+            exit_code=0,
+            stdout_path=cwd / "fake.stdout",
+            stderr_path=cwd / "fake.stderr",
+            output_path=output_path,
+            usage=TokenUsage(
+                input_tokens=100,
+                cached_input_tokens=0,
+                output_tokens=40,
+            ),
+        )
+
+
+def test_shadow_pipeline_runs_judgment_and_selected_models_without_candidate(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    job = JobRun(
+        job_type="valuation_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument.id}",
+        status="running",
+        phase="valuing",
+        idempotency_key="shadow-model-audit",
+    )
+    session.add(job)
+    session.commit()
+    report = SimpleNamespace(id=1000)
+    result = run_valuation_with_shadow(
+        session,
+        job,
+        Settings(
+            storage_root=tmp_path,
+            valuation_pipeline_mode="shadow",
+            shadow_llm_enabled=True,
+        ),
+        legacy_runner=lambda _session, _job, _settings: report,
+        judgment_executor=FakeShadowJudgmentExecutor(),
+    )
+    assert result is report
+    session.refresh(job)
+    shadow = job.details["shadow_pipeline"]
+    assert shadow["status"] == "model_completed"
+    assert shadow["judgment_status"] == "completed"
+    assert shadow["model_status"] == "completed"
+    assert shadow["model_ids"] == ["pb_roe"]
+    assert shadow["llm_calls"] == 1
+    assert shadow["candidate_created"] is False
+    assert (Path(shadow["artifact_dir"]) / "llm_judgment.json").is_file()
+    assert (Path(shadow["artifact_dir"]) / "model_results.json").is_file()
+    assert (Path(shadow["artifact_dir"]) / "calculation_trace.json").is_file()
     assert session.query(ValuationReport).count() == 0
 
 

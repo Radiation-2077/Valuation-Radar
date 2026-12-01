@@ -96,7 +96,9 @@ The worker still uses the existing Codex valuation chain. The independent WP5-WP
 Production rollout currently has two stages:
 
 - `VALUATION_PIPELINE_MODE=legacy` is the default and runs only the existing production chain.
-- `VALUATION_PIPELINE_MODE=shadow` keeps legacy as the official result producer, then builds a new packet, runs its quality gate and change detector, and writes collection, packet, summary, pre-model change set, and shadow result into `storage/shadow_runs/job-{id}/`.
+- `VALUATION_PIPELINE_MODE=shadow` keeps legacy as the official result producer, then builds a new packet, runs its quality gate and change detector, and writes audit artifacts into `storage/shadow_runs/job-{id}/`.
+
+Shadow defaults to packet/change-set audit with `awaiting_judgment`, avoiding implicit Codex token use. With `SHADOW_LLM_ENABLED=true`, it runs the network-disabled judgment layer and then executes selected registry models, saving `llm_judgment.json`, `model_results.json`, and `calculation_trace.json`. Every model input must map to a packet fact or judgment assumption; missing inputs become structured blocks. Point-in-time planners currently cover PB-ROE, P/EV, normalized-earnings PE, Gordon, and PEG.
 
 Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, complete card-value sources, financial collection orchestration, and candidate publication still need to be wired to the worker.
 

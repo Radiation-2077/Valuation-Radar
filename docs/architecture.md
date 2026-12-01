@@ -96,9 +96,11 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 当前生产切换提供两档：
 
 - `VALUATION_PIPELINE_MODE=legacy`：默认值，只运行原有正式链路。
-- `VALUATION_PIPELINE_MODE=shadow`：旧链路继续生成正式候选；随后用数据库事实运行新 packet quality gate 和 change detector，只把 collection result、packet、summary、pre-model change set 和 shadow result 写入 `storage/shadow_runs/job-{id}/`。
+- `VALUATION_PIPELINE_MODE=shadow`：旧链路继续生成正式候选；随后用数据库事实运行新 packet quality gate 和 change detector，只把审计产物写入 `storage/shadow_runs/job-{id}/`。
 
-shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet 失败、阻塞或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，必须先完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
+shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，不会自动消耗 Codex token。设置 `SHADOW_LLM_ENABLED=true` 后，才运行无网络 judgment；判断完成后按模型 registry 计划并执行所选模型，写入 `llm_judgment.json`、`model_results.json` 和 `calculation_trace.json`。模型输入必须来自 packet 事实或 judgment 假设，缺值形成结构化 blocked，不允许猜测。当前已为 PB-ROE、P/EV、正常化盈利 PE、Gordon 和 PEG 提供 point-in-time 输入计划。
+
+shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
 
 ## 确定性模型引擎
 

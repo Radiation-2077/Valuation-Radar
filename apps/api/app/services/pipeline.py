@@ -15,10 +15,17 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.data.packet.builder import build_valuation_packet
 from app.llm.change_detector import detect_packet_changes
+from app.llm.context import build_judgment_context
+from app.llm.executor import CodexJudgmentExecutor, JudgmentExecutor
+from app.llm.judgment import carry_forward_judgment
+from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import Instrument, JobRun, ValuationReport, ValuationRun
 from app.services.job_events import append_job_event
 from app.services.revaluation import ValuationPaused, ValuationStopped
+from app.valuation.engine import execute_models_cached
+from app.valuation.model_planner import ModelPlanningError, plan_selected_models
 from app.valuation.publication import PublicationError, verify_publication_bundle
+from app.valuation.registry import REGISTRY_VERSION
 
 LegacyRunner = Callable[..., ValuationReport]
 
@@ -29,6 +36,7 @@ def run_valuation_with_shadow(
     settings: Settings,
     *,
     legacy_runner: LegacyRunner,
+    judgment_executor: JudgmentExecutor | None = None,
     **legacy_kwargs: Any,
 ) -> ValuationReport:
     try:
@@ -42,6 +50,7 @@ def run_valuation_with_shadow(
             settings,
             primary_report_id=None,
             primary_error=str(exc),
+            judgment_executor=judgment_executor,
         )
         raise
     _attach_shadow_audit(
@@ -50,6 +59,7 @@ def run_valuation_with_shadow(
         settings,
         primary_report_id=report.id,
         primary_error=None,
+        judgment_executor=judgment_executor,
     )
     return report
 
@@ -61,6 +71,7 @@ def run_shadow_audit(
     *,
     primary_report_id: int | None,
     primary_error: str | None,
+    judgment_executor: JudgmentExecutor | None = None,
 ) -> dict[str, Any]:
     instrument_id = _instrument_id(job.scope)
     instrument = session.get(Instrument, instrument_id)
@@ -116,6 +127,16 @@ def run_shadow_audit(
             )
         if change_set is not None:
             _write_json(staging / "change_set.pre_model.json", change_set)
+        trace_fields = _run_shadow_judgment_and_models(
+            session=session,
+            staging=staging,
+            settings=settings,
+            packet_result=packet_result,
+            change_set=change_set,
+            previous=previous,
+            shadow_id=shadow_id,
+            judgment_executor=judgment_executor,
+        )
         result: dict[str, Any] = {
             "schema_version": "1.0",
             "mode": "shadow",
@@ -124,11 +145,8 @@ def run_shadow_audit(
             "instrument_id": instrument_id,
             "instrument_name": instrument.name,
             "as_of": as_of.isoformat(),
-            "status": (
-                "accepted"
-                if packet_result.status == "accepted"
-                else "blocked"
-            ),
+            "status": _shadow_status(packet_result.status, trace_fields),
+            "packet_status": packet_result.status,
             "candidate_created": False,
             "ranking_modified": False,
             "primary_report_id": primary_report_id,
@@ -154,6 +172,7 @@ def run_shadow_audit(
             ),
             "previous_bundle_sha256": previous["bundle_sha256"],
             "previous_packet_available": previous["packet"] is not None,
+            **trace_fields,
             "artifacts": {
                 "collection_result": "collection_result.json",
                 "valuation_packet": (
@@ -169,6 +188,22 @@ def run_shadow_audit(
                 "change_set_pre_model": (
                     "change_set.pre_model.json"
                     if change_set is not None
+                    else None
+                ),
+                "llm_judgment": (
+                    "llm_judgment.json"
+                    if trace_fields.get("judgment_status")
+                    in {"carried_forward", "completed"}
+                    else None
+                ),
+                "model_results": (
+                    "model_results.json"
+                    if trace_fields.get("model_status") == "completed"
+                    else None
+                ),
+                "calculation_trace": (
+                    "calculation_trace.json"
+                    if trace_fields.get("model_status") == "completed"
                     else None
                 ),
             },
@@ -190,6 +225,180 @@ def run_shadow_audit(
     }
 
 
+def _run_shadow_judgment_and_models(
+    *,
+    session: Session,
+    staging: Path,
+    settings: Settings,
+    packet_result: Any,
+    change_set: dict[str, Any] | None,
+    previous: dict[str, Any],
+    shadow_id: str,
+    judgment_executor: JudgmentExecutor | None,
+) -> dict[str, Any]:
+    if packet_result.status != "accepted" or packet_result.packet is None:
+        return {
+            "judgment_status": "not_run",
+            "model_status": "not_run",
+            "llm_calls": 0,
+            "model_cache": {"computed": [], "reused": []},
+        }
+    if change_set is None or packet_result.summary is None:
+        return {
+            "judgment_status": "blocked",
+            "judgment_error": {
+                "error_code": "shadow_context_missing",
+                "message": "packet summary or change set is missing",
+            },
+            "model_status": "not_run",
+            "llm_calls": 0,
+            "model_cache": {"computed": [], "reused": []},
+        }
+    previous_judgment = previous.get("judgment")
+    judgment: dict[str, Any] | None = None
+    judgment_status = "not_run"
+    judgment_error = None
+    llm_calls = 0
+    if not change_set["requires_judgment_llm"] and previous_judgment is not None:
+        judgment = carry_forward_judgment(
+            previous_judgment,
+            change_set=change_set,
+            new_packet_sha256=packet_result.packet["packet_sha256"],
+        )
+        judgment_status = "carried_forward"
+    elif change_set["requires_judgment_llm"] and settings.shadow_llm_enabled:
+        try:
+            context = build_judgment_context(
+                packet_summary=packet_result.summary,
+                pre_model_change_set=change_set,
+                previous_judgment=previous_judgment,
+                evidence_by_ref=_evidence_by_ref(packet_result.packet),
+                max_input_tokens=settings.judgment_context_max_tokens,
+            )
+            result = run_judgment_task(
+                context=context,
+                base_judgment=previous_judgment,
+                output_dir=staging / "judgment",
+                executor=judgment_executor
+                or CodexJudgmentExecutor(
+                    binary=settings.codex_binary,
+                    timeout_seconds=settings.codex_timeout_seconds,
+                    model=settings.codex_model,
+                ),
+                model_name="codex",
+                model_version=settings.codex_model or "",
+            )
+            judgment = result.judgment
+            judgment_status = "completed"
+            llm_calls = 1
+        except JudgmentTaskBlocked as exc:
+            judgment_status = "blocked"
+            judgment_error = {
+                "error_code": "judgment_task_blocked",
+                "message": str(exc),
+                "details": exc.payload,
+            }
+            llm_calls = 1
+        except Exception as exc:
+            judgment_status = "blocked"
+            judgment_error = {
+                "error_code": "judgment_execution_error",
+                "message": str(exc),
+            }
+            llm_calls = 1
+    else:
+        judgment_status = "awaiting_judgment"
+    if judgment is not None:
+        _write_json(staging / "llm_judgment.json", judgment)
+    if judgment is None:
+        return {
+            "judgment_status": judgment_status,
+            "judgment_error": judgment_error,
+            "model_status": "not_run",
+            "llm_calls": llm_calls,
+            "model_cache": {"computed": [], "reused": []},
+        }
+    try:
+        planned = plan_selected_models(packet_result.packet, judgment)
+        model_results, trace, cache_stats = execute_models_cached(
+            run_id=shadow_id,
+            jobs=[
+                (item.definition, item.inputs)
+                for item in planned
+            ],
+            registry_version=REGISTRY_VERSION,
+        )
+    except ModelPlanningError as exc:
+        _write_json(
+            staging / "model_planning_errors.json",
+            {"errors": exc.errors},
+        )
+        return {
+            "judgment_status": judgment_status,
+            "judgment_error": judgment_error,
+            "model_status": "blocked",
+            "model_errors": exc.errors,
+            "llm_calls": llm_calls,
+            "model_cache": {"computed": [], "reused": []},
+        }
+    except Exception as exc:
+        return {
+            "judgment_status": judgment_status,
+            "judgment_error": judgment_error,
+            "model_status": "failed",
+            "model_error": str(exc),
+            "llm_calls": llm_calls,
+            "model_cache": {"computed": [], "reused": []},
+        }
+    _write_json(staging / "model_results.json", model_results)
+    _write_json(staging / "calculation_trace.json", trace)
+    return {
+        "judgment_status": judgment_status,
+        "judgment_error": judgment_error,
+        "model_status": "completed",
+        "model_ids": [item["model_id"] for item in model_results],
+        "model_cache": {
+            "computed": list(cache_stats.computed),
+            "reused": list(cache_stats.reused),
+        },
+        "llm_calls": llm_calls,
+        "card_status": "not_run_shadow_stage_2",
+    }
+
+
+def _shadow_status(
+    packet_status: str,
+    trace_fields: dict[str, Any],
+) -> str:
+    if packet_status != "accepted":
+        return "blocked"
+    judgment_status = trace_fields.get("judgment_status")
+    if judgment_status == "awaiting_judgment":
+        return "awaiting_judgment"
+    if judgment_status == "blocked":
+        return "blocked"
+    model_status = trace_fields.get("model_status")
+    if model_status == "completed":
+        return "model_completed"
+    if model_status in {"blocked", "failed"}:
+        return "blocked" if model_status == "blocked" else "failed"
+    return "audit_only"
+
+
+def _evidence_by_ref(packet: dict[str, Any]) -> dict[str, Any]:
+    evidence = {
+        str(fact["fact_id"]): fact
+        for fact in packet.get("facts", [])
+    }
+    evidence.update(
+        {
+            str(metric["metric_id"]): metric
+            for metric in packet.get("derived_metrics", [])
+        }
+    )
+    return evidence
+
+
 def _attach_shadow_audit(
     session: Session,
     job: JobRun,
@@ -197,6 +406,7 @@ def _attach_shadow_audit(
     *,
     primary_report_id: int | None,
     primary_error: str | None,
+    judgment_executor: JudgmentExecutor | None = None,
 ) -> None:
     if primary_error is not None:
         session.rollback()
@@ -206,6 +416,7 @@ def _attach_shadow_audit(
         settings,
         primary_report_id=primary_report_id,
         primary_error=primary_error,
+        judgment_executor=judgment_executor,
     )
     job.details = {
         **(job.details or {}),
@@ -237,20 +448,21 @@ def _previous_packet(
         .limit(1)
     )
     if previous_run is None or not previous_run.bundle_path:
-        return {"packet": None, "bundle_sha256": None}
+        return {"packet": None, "judgment": None, "bundle_sha256": None}
     bundle_path = (storage_root / previous_run.bundle_path).resolve()
     root = storage_root.resolve()
     if bundle_path != root and root not in bundle_path.parents:
-        return {"packet": None, "bundle_sha256": None}
+        return {"packet": None, "judgment": None, "bundle_sha256": None}
     try:
         verification = verify_publication_bundle(
             bundle_path,
             expected_sha256=previous_run.bundle_sha256,
         )
     except PublicationError:
-        return {"packet": None, "bundle_sha256": None}
+        return {"packet": None, "judgment": None, "bundle_sha256": None}
     return {
         "packet": verification.artifacts["valuation_packet"],
+        "judgment": verification.artifacts["llm_judgment"],
         "bundle_sha256": verification.bundle_sha256,
     }
 
