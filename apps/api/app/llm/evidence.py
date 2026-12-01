@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import re
 from pathlib import Path
@@ -62,7 +63,10 @@ def get_fact(session: Session, ref: str) -> dict[str, Any]:
 
 
 def get_metric(packet: dict[str, Any], ref: str) -> dict[str, Any]:
-    for metric in packet.get("derived_metrics", []):
+    metrics = packet.get("derived_metrics")
+    if not isinstance(metrics, list):
+        metrics = packet.get("key_metrics", [])
+    for metric in metrics:
         if metric.get("metric_id") == ref:
             return metric
     raise EvidenceLookupError(f"metric not found in packet: {ref}")
@@ -92,13 +96,7 @@ def get_snapshot_snippet(
         expected_sha256=snapshot.content_sha256,
         expected_bytes=snapshot.content_bytes,
     )
-    try:
-        text = content.decode(
-            snapshot.content_encoding or "utf-8",
-            errors="strict",
-        )
-    except (LookupError, UnicodeDecodeError) as exc:
-        raise EvidenceLookupError(f"snapshot cannot be decoded: {exc}") from exc
+    text = _decode_snapshot(content, snapshot)
     try:
         payload: Any = json.loads(text)
         selected = resolve_locator(payload, locator)
@@ -118,6 +116,41 @@ def get_snapshot_snippet(
         "truncated": truncated,
         "content": rendered[:max_chars],
     }
+
+
+def _decode_snapshot(
+    content: bytes,
+    snapshot: SourceSnapshot,
+) -> str:
+    decoded = content
+    if decoded.startswith(b"\x1f\x8b"):
+        try:
+            decoded = gzip.decompress(decoded)
+        except OSError as exc:
+            raise EvidenceLookupError(f"snapshot gzip cannot be decoded: {exc}") from exc
+    charsets = []
+    match = re.search(
+        r"charset=([A-Za-z0-9._-]+)",
+        snapshot.content_type or "",
+        flags=re.IGNORECASE,
+    )
+    if match:
+        charsets.append(match.group(1))
+    encoding = (snapshot.content_encoding or "").lower()
+    if encoding and encoding not in {"gzip", "identity", "br", "deflate"}:
+        charsets.append(encoding)
+    charsets.extend(("utf-8", "gb18030"))
+    seen: set[str] = set()
+    for charset in charsets:
+        normalized = charset.lower()
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        try:
+            return decoded.decode(charset, errors="strict")
+        except (LookupError, UnicodeDecodeError):
+            continue
+    raise EvidenceLookupError("snapshot cannot be decoded with advertised or fallback charset")
 
 
 def resolve_locator(payload: Any, locator: str) -> Any:

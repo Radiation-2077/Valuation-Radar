@@ -236,6 +236,11 @@ def _stable_prompt(*, previous: bool) -> str:
         "只输出 llm_task_result_v1 envelope："
         '{"schema_version":"1.0","status":"completed|blocked","payload":{}}。\n'
         f"completed payload 必须符合 {output}。所有关键判断必须带 evidence_refs。\n"
+        "quality_judgment.dimensions 必须恰好覆盖且使用以下 key："
+        "profit_cash_quality、balance_sheet、roe、moat、survival。\n"
+        "首次或完整 judgment 至少包含 long_term_growth、required_return、"
+        "expected_dividend、expected_growth、expected_fx、expected_valuation、"
+        "stress_price、dividend_tax_rate 这些假设；每个假设必须说明单位和证据。\n"
         + patch_rule
         +
         "证据查询失败时必须返回 status=blocked 和 llm_task_blocked payload。\n"

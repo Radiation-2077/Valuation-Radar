@@ -24,6 +24,11 @@ storage/logs/
 storage/source_snapshots/
 storage/samples/
 storage/staging/
+storage/runs/
+storage/shadow_runs/
+storage/shadow_bundles/
+storage/explain_runs/
+storage/valuation_runs/
 
 # Local configuration
 .env

@@ -628,11 +628,26 @@ def test_evidence_queries_facts_metrics_and_snippets(tmp_path: Path) -> None:
             max_chars=100,
         )
         assert snippet["content"].strip() == "116476000000"
+        snapshot.content_encoding = "gzip"
+        session.commit()
+        snippet = get_snapshot_snippet(
+            session,
+            storage_root=tmp_path,
+            snapshot_ref=f"snap:{snapshot.id}",
+            locator="result.data[0].PARENTNETPROFIT",
+            max_chars=100,
+        )
+        assert snippet["content"].strip() == "116476000000"
 
         metric = get_metric(
             load_fixture("financial_packet"),
             "metric:pb",
         )
         assert metric["value"] == 0.92
+        summary_metric = get_metric(
+            summarize_packet(load_fixture("financial_packet")),
+            "metric:pb",
+        )
+        assert summary_metric["value"] == 0.92
         with pytest.raises(EvidenceLookupError):
             get_metric(load_fixture("financial_packet"), "metric:missing")

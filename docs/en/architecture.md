@@ -108,6 +108,10 @@ When status is `card_completed`, shadow produces a complete `publication_bundle.
 
 Each shadow attempt is also indexed in the unified `valuation_runs` table with `shadow_completed`, `shadow_card_blocked`, `shadow_awaiting_judgment`, `shadow_blocked`, or `shadow_failed`. These rows have no ValuationReport and are never considered formal valuations by review or ranking. Jobs link through `related_valuation_run_id`; `GET /api/v1/instruments/{id}/valuation-runs` lists run history, and run detail, changes, and replay accept shadow run IDs. The formal published run remains separate.
 
+Developers can run one pilot with `python -m app.cli valuation shadow --instrument-id <id> [--llm] [--supplemental]`. A real China Merchants Bank pilot reached an accepted packet, network-disabled judgment, and PB-ROE/range/safety/after-tax-dividend/expected-return/position/drawdown models, then correctly stopped at `card_blocked` because A/H cards still lack market-level FX, PE/PB, after-tax yield, and percentile inputs. Shadow card assembly currently supports single-market cards only and never copies A-share values into an H-share market.
+
+Evidence lookup accepts both full packets and summary `key_metrics`. Snapshot text decoding prefers the `Content-Type` charset and decompresses only when gzip magic bytes are present, avoiding double decompression of bodies already decoded by the HTTP client.
+
 Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, complete card-value sources, financial collection orchestration, and candidate publication still need to be wired to the worker.
 
 ## Deterministic model engine

@@ -99,8 +99,13 @@
             ],
             "properties": {
               "key": {
-                "type": "string",
-                "minLength": 1
+                "enum": [
+                  "profit_cash_quality",
+                  "balance_sheet",
+                  "roe",
+                  "moat",
+                  "survival"
+                ]
               },
               "score": {
                 "type": "number",

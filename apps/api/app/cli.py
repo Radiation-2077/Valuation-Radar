@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,9 +25,10 @@ from app.llm.evidence import (
 )
 from app.llm.executor import CodexJudgmentExecutor
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
-from app.models import ValuationRun
+from app.models import JobRun, ValuationRun
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.importer import import_legacy_cards
+from app.services.pipeline import run_shadow_audit
 from app.services.run_diagnostics import explain_blocked_run
 from app.valuation.card_builder import (
     assemble_card,
@@ -178,6 +179,15 @@ def _add_valuation_commands(
     backtest.add_argument("--max-positions", type=int, default=10)
     backtest.add_argument("--out", type=Path)
 
+    shadow = subparsers.add_parser(
+        "shadow",
+        help="独立运行新链路影子审计，不创建候选或修改排名",
+    )
+    shadow.add_argument("--instrument-id", type=int, required=True)
+    shadow.add_argument("--llm", action="store_true")
+    shadow.add_argument("--supplemental", action="store_true")
+    shadow.add_argument("--out", type=Path)
+
 
 def _add_prepare_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--instrument-id", type=int, required=True)
@@ -213,6 +223,8 @@ def _dispatch_valuation(args: argparse.Namespace) -> None:
         _run_explain_blocked(args)
     elif args.valuation_command == "backtest":
         _run_backtest(args)
+    elif args.valuation_command == "shadow":
+        _run_shadow(args)
     else:
         raise SystemExit(f"unknown valuation command: {args.valuation_command}")
 
@@ -505,6 +517,65 @@ def _run_backtest(args: argparse.Namespace) -> None:
     if args.out is not None:
         _write_json(args.out, report)
     _print_json(report)
+
+
+def _run_shadow(args: argparse.Namespace) -> None:
+    settings = get_settings().model_copy(
+        update={
+            "valuation_pipeline_mode": "shadow",
+            "shadow_llm_enabled": args.llm,
+            "shadow_supplemental_refresh_enabled": args.supplemental,
+        }
+    )
+    now = datetime.now(UTC).replace(tzinfo=None).isoformat()
+    with SessionLocal() as session:
+        job = JobRun(
+            job_type="valuation_refresh",
+            trigger="manual",
+            scope=f"instrument:{args.instrument_id}",
+            status="running",
+            phase="shadow",
+            idempotency_key=f"shadow:{args.instrument_id}:{now}",
+            details={"instrument_id": args.instrument_id},
+        )
+        session.add(job)
+        session.commit()
+        report = run_shadow_audit(
+            session,
+            job,
+            settings,
+            primary_report_id=None,
+            primary_error=None,
+        )
+        job.status = (
+            "succeeded"
+            if report.get("status")
+            in {"card_completed", "model_completed", "awaiting_judgment"}
+            else "blocked"
+            if report.get("status") in {"blocked", "card_blocked"}
+            else "failed"
+        )
+        job.phase = "shadow_audit"
+        job.details = {
+            **(job.details or {}),
+            "pipeline_mode": "shadow",
+            "shadow_pipeline": report,
+        }
+        job.finished_at = datetime.now(UTC).replace(tzinfo=None)
+        session.commit()
+    payload = {
+        "job_id": job.id,
+        **report,
+    }
+    if args.out is not None:
+        _write_json(args.out, payload)
+    _print_json(payload)
+    if payload.get("status") not in {
+        "card_completed",
+        "model_completed",
+        "awaiting_judgment",
+    }:
+        raise SystemExit(2)
 
 
 def _resolve_selected_bundle(args: argparse.Namespace) -> Path:

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.data.financial_ingest import ingest_eastmoney_financials
 from app.data.packet.builder import build_valuation_packet
 from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
@@ -396,6 +397,16 @@ def _run_shadow_judgment_and_models(
                 ),
                 model_name="codex",
                 model_version=settings.codex_model or "",
+                required_assumptions=(
+                    "long_term_growth",
+                    "required_return",
+                    "expected_dividend",
+                    "expected_growth",
+                    "expected_fx",
+                    "expected_valuation",
+                    "stress_price",
+                    "dividend_tax_rate",
+                ),
             )
             judgment = result.judgment
             judgment_status = "completed"
@@ -849,9 +860,18 @@ def _refresh_shadow_supplemental(
         }
     security_code = listing.code.split(".", 1)[0]
     sources: list[dict[str, Any]] = []
-    for source_name, ingest in (
-        ("dividends", ingest_eastmoney_dividends),
-        ("valuation_history", ingest_eastmoney_valuation_history),
+    for source_name, ingest, limits in (
+        (
+            "financials",
+            ingest_eastmoney_financials,
+            settings.financial_snapshot_limits,
+        ),
+        ("dividends", ingest_eastmoney_dividends, settings.snapshot_limits),
+        (
+            "valuation_history",
+            ingest_eastmoney_valuation_history,
+            settings.snapshot_limits,
+        ),
     ):
         try:
             result = ingest(
@@ -861,9 +881,14 @@ def _refresh_shadow_supplemental(
                 security_code=security_code,
                 run_id=run_id,
                 market="A",
-                limits=settings.snapshot_limits,
+                limits=limits,
                 retry_policy=settings.quote_retry_policy,
             )
+            attempt_ids = [
+                attempt_id
+                for report in getattr(result, "reports", [])
+                for attempt_id in report.attempt_ids
+            ] or list(getattr(result, "attempt_ids", []))
             sources.append(
                 {
                     "source": source_name,
@@ -871,9 +896,9 @@ def _refresh_shadow_supplemental(
                     "fact_count": len(result.facts),
                     "attempt_ids": [
                         f"attempt:{attempt_id}"
-                        for attempt_id in result.attempt_ids
+                        for attempt_id in attempt_ids
                     ],
-                    "error_code": result.error_code,
+                    "error_code": getattr(result, "error_code", None),
                 }
             )
         except Exception as exc:

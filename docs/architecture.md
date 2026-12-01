@@ -108,6 +108,10 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 每次 shadow 运行还会写入统一 `valuation_runs` 审计索引，状态使用 `shadow_completed`、`shadow_card_blocked`、`shadow_awaiting_judgment`、`shadow_blocked` 或 `shadow_failed`。这些记录没有 ValuationReport，不会被复核或排名查询视为正式估值。任务会通过 `related_valuation_run_id` 关联 shadow run；`GET /api/v1/instruments/{id}/valuation-runs` 可列出运行历史，run detail、changes 和 replay 可直接使用 shadow run ID。正式版本仍拥有独立 published run。
 
+开发环境可使用 `python -m app.cli valuation shadow --instrument-id <id> [--llm] [--supplemental]` 运行单次试点。真实招商银行试点已跑通 accepted packet、无网络 judgment 和 PB-ROE/合理区间/安全边际/税后股息/预期收益/仓位/回撤模型，最终因 A/H 卡尚缺市场级汇率、PE/PB、税后股息率和历史分位而停在 `card_blocked`。当前 shadow 卡组装明确只支持单市场，不能把 A 股数值复制给 H 股。真实试点的下一次调用还可以复用上一版 shadow judgment，减少重复 token。
+
+证据查询同时兼容完整 packet 和 packet summary 的 `key_metrics`；快照读取优先使用 `Content-Type` charset，并只在检测到 gzip magic bytes 时解压，避免把已经由 HTTP 客户端解压的正文再次按 gzip 解码。
+
 shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
 
 ## 确定性模型引擎
