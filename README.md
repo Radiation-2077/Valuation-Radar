@@ -118,7 +118,7 @@ pnpm dev
 ```bash
 pnpm dev             # API、Web、worker、scheduler
 pnpm test            # 后端与前端单元测试
-pnpm test:e2e        # Edge 桌面/手机端到端测试
+pnpm test:e2e        # Edge 桌面/手机端到端测试（仅启动 Vite，使用隔离 API fixture）
 pnpm lint            # Ruff + ESLint
 pnpm typecheck       # mypy + vue-tsc
 pnpm build           # 生产前端构建

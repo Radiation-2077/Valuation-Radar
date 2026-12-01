@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("keeps the browser title in sync with routes and valuation drawer", async ({ page }) => {
   await page.goto("/");

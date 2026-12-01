@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("adds an instrument and queues a valuation job", async ({ page }) => {
   let submitted: Record<string, unknown> | null = null;

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("exposes both primary routes through the mobile navigation menu", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

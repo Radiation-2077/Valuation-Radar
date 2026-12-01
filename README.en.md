@@ -119,7 +119,7 @@ See the [Quick Start](docs/en/QUICKSTART.md) for full system setup, Codex login,
 ```bash
 pnpm dev             # API, web app, worker, and scheduler
 pnpm test            # Backend and frontend unit tests
-pnpm test:e2e        # Edge desktop and mobile end-to-end tests
+pnpm test:e2e        # Edge desktop/mobile E2E with Vite and isolated API fixtures
 pnpm lint            # Ruff + ESLint
 pnpm typecheck       # mypy + vue-tsc
 pnpm build           # Production frontend build

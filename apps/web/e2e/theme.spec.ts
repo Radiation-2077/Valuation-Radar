@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("follows the system theme until the user selects a mode", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });

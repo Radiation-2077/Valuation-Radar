@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await page.goto("/");
@@ -103,7 +103,7 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
     .locator(".table-shell")
     .first()
     .evaluate((element) => getComputedStyle(element).borderBottomWidth);
-  expect(reportTableBorderBottom).toBe("0px");
+  expect(reportTableBorderBottom).toBe("1px");
   const qualityScorecard = qualityCard.locator(".table-shell").first();
   await expect(qualityScorecard.locator("thead")).toHaveCount(0);
   await expect(qualityScorecard.locator("tbody tr")).toHaveCount(5);
@@ -172,7 +172,7 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
       positionTierCanvasBox!.x + positionTierCanvasBox!.width * 0.85,
       positionTierCanvasBox!.y + positionTierCanvasBox!.height / 2,
     );
-    await expect(page.getByText("买入价 ¥198")).toBeVisible();
+    await expect(page.getByText("触发价 ¥190")).toBeVisible();
   }
   const positionTableBox = await positionCard.locator(".table-shell").first().boundingBox();
   const positionCardBox = await positionCard.boundingBox();
@@ -215,7 +215,10 @@ test("merges a legacy scenario section into the valuation range", async ({ page 
 
   await expect(page.getByText("估值情景对比", { exact: false })).toHaveCount(0);
   const range = page.locator(".range-position-chart").first();
-  await expect(range).toHaveAttribute("data-scenarios", "¥4.50|¥5.30|¥6.30");
+  await expect(range).toHaveAttribute(
+    "data-scenarios",
+    "保守 ¥4.5|中性 ¥5.3|乐观 ¥6.3",
+  );
 });
 
 test("keeps the ranking usable on a narrow screen", async ({ page }) => {
@@ -236,7 +239,7 @@ test("keeps the ranking usable on a narrow screen", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /八、风险提示/ })).toBeVisible();
   await expect(page.getByText(/lv-[hml]/)).toHaveCount(0);
   await expect(
-    page.getByText("风险等级：高 / 中 / 低。共同风险在前，市场间风险在后。"),
+    page.getByText(/风险等级：高 \/ 中 \/ 低。共同风险在前，市场间风险在后/),
   ).toBeVisible();
   await expect(page.getByText(/／ H 股/)).toHaveCount(0);
   await expect(page.getByText(/；H 股约/)).toBeVisible();

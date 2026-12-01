@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("uses readable execution workflow text in light mode", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });

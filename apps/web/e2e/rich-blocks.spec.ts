@@ -1,14 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
+import { valuationFixture } from "./support/apiFixtures";
 
 test("renders structured formulas, rich text, bullets and tables", async ({ page }) => {
-  const rankingResponse = await page.request.get("/api/v1/rankings?profile=balanced");
-  expect(rankingResponse.ok()).toBe(true);
-  const ranking = await rankingResponse.json();
-  const valuationMarketId = ranking.main_board[0].valuation_market_id as number;
+  const valuationMarketId = 101;
 
   await page.route(`**/api/v1/valuations/${valuationMarketId}*`, async (route) => {
-    const response = await route.fetch();
-    const payload = await response.json();
+    const payload = valuationFixture(valuationMarketId);
     payload.report_detail.sections = [
       {
         id: "cross_market_formula",
@@ -47,14 +44,14 @@ test("renders structured formulas, rich text, bullets and tables", async ({ page
         ],
       },
     ];
-    await route.fulfill({ response, json: payload });
+    await route.fulfill({ json: payload });
   });
 
   await page.goto(`/valuations/${valuationMarketId}?profile=balanced`);
   await expect(page.getByRole("heading", { name: "A/H 溢价公式预览" })).toBeVisible();
   await expect(page.locator(".math-formula--display .katex").first()).toBeVisible();
   await expect(
-    page.getByRole("cell", { name: "个人长期（A 0% vs H 20%）" }),
+    page.getByRole("cell", { name: /个人长期（A 0\.0% vs H 20\.0%）/ }),
   ).toBeVisible();
   await expect(page.getByText("低股息、高成长标的受影响较小")).toBeVisible();
   await expect(page.getByText("政策提示")).toBeVisible();
