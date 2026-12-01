@@ -106,6 +106,8 @@ With `SHADOW_SUPPLEMENTAL_REFRESH_ENABLED=true`, shadow explicitly refreshes A-s
 
 When status is `card_completed`, shadow produces a complete `publication_bundle.json` under `storage/shadow_bundles/`, including packet, change sets, judgment, models, trace, card, validation, context, token usage, attempts, and raw source snapshots. The bundle supports the same verify/replay path as production publications but still never writes a formal ValuationRun, ValuationReport, or ranking.
 
+Each shadow attempt is also indexed in the unified `valuation_runs` table with `shadow_completed`, `shadow_card_blocked`, `shadow_awaiting_judgment`, `shadow_blocked`, or `shadow_failed`. These rows have no ValuationReport and are never considered formal valuations by review or ranking. Jobs link through `related_valuation_run_id`; `GET /api/v1/instruments/{id}/valuation-runs` lists run history, and run detail, changes, and replay accept shadow run IDs. The formal published run remains separate.
+
 Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, complete card-value sources, financial collection orchestration, and candidate publication still need to be wired to the worker.
 
 ## Deterministic model engine

@@ -42,6 +42,7 @@ from app.models import (
     QuoteObservation,
     SourceSnapshot,
     ValuationReport,
+    ValuationRun,
 )
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.pipeline import run_valuation_with_shadow
@@ -622,6 +623,14 @@ def test_shadow_pipeline_runs_judgment_and_selected_models_without_candidate(
     assert shadow["model_status"] == "completed"
     assert "pb_roe" in shadow["model_ids"]
     assert shadow["card_status"] == "blocked"
+    indexed = session.scalar(
+        select(ValuationRun).where(
+            ValuationRun.run_id == shadow["valuation_run_id"]
+        )
+    )
+    assert indexed is not None
+    assert indexed.status == "shadow_card_blocked"
+    assert job.related_valuation_run_id == indexed.id
     assert shadow["llm_calls"] == 1
     assert shadow["candidate_created"] is False
     assert (Path(shadow["artifact_dir"]) / "llm_judgment.json").is_file()
@@ -734,6 +743,15 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
         (artifact_dir / "card.json").read_text(encoding="utf-8")
     )
     assert shadow["replayable"] is True
+    indexed = session.scalar(
+        select(ValuationRun).where(
+            ValuationRun.run_id == shadow["valuation_run_id"]
+        )
+    )
+    assert indexed is not None
+    assert indexed.status == "shadow_completed"
+    assert indexed.bundle_sha256 == bundle["sha256"]
+    assert job.related_valuation_run_id == indexed.id
     assert shadow["candidate_created"] is False
     assert shadow["ranking_modified"] is False
     assert session.query(ValuationReport).count() == 0

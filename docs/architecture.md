@@ -106,6 +106,8 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 状态为 `card_completed` 时，影子流程会生成完整 `publication_bundle.json` 到 `storage/shadow_bundles/`，包含 packet、change set、judgment、模型、trace、卡片、验证报告、上下文、token usage、attempt 和原始来源快照。该 bundle 可执行与正式发布包相同的 verify/replay，但仍不会写入正式 `valuation_runs`、ValuationReport 或排名。
 
+每次 shadow 运行还会写入统一 `valuation_runs` 审计索引，状态使用 `shadow_completed`、`shadow_card_blocked`、`shadow_awaiting_judgment`、`shadow_blocked` 或 `shadow_failed`。这些记录没有 ValuationReport，不会被复核或排名查询视为正式估值。任务会通过 `related_valuation_run_id` 关联 shadow run；`GET /api/v1/instruments/{id}/valuation-runs` 可列出运行历史，run detail、changes 和 replay 可直接使用 shadow run ID。正式版本仍拥有独立 published run。
+
 shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
 
 ## 确定性模型引擎

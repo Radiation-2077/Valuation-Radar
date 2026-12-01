@@ -293,6 +293,26 @@ def run_shadow_audit(
             message=str(exc),
             instrument_id=instrument_id,
         )
+    try:
+        indexed = _record_shadow_run(
+            session,
+            settings=settings,
+            job=job,
+            shadow_id=shadow_id,
+            run_dir=run_dir,
+            result=result,
+        )
+        result["valuation_run_id"] = indexed.run_id
+        result["database_id"] = indexed.id
+        job.related_valuation_run_id = indexed.id
+        _write_json(run_dir / "shadow_result.json", result)
+        session.flush()
+    except Exception as exc:
+        result["index_error"] = {
+            "error_code": "shadow_index_error",
+            "message": str(exc),
+        }
+        _write_json(run_dir / "shadow_result.json", result)
     return {
         **result,
         "artifact_dir": str(run_dir),
@@ -685,6 +705,121 @@ def _publish_shadow_bundle(
         "path": str(publication.path.relative_to(settings.storage_root)),
         "sha256": publication.bundle_sha256,
     }
+
+
+def _record_shadow_run(
+    session: Session,
+    *,
+    settings: Settings,
+    job: JobRun,
+    shadow_id: str,
+    run_dir: Path,
+    result: dict[str, Any],
+) -> ValuationRun:
+    previous = session.scalar(
+        select(ValuationRun)
+        .join(ValuationReport, ValuationReport.valuation_run_id == ValuationRun.id)
+        .where(
+            ValuationRun.instrument_id == result["instrument_id"],
+            ValuationRun.status == "published",
+            ValuationReport.status == "published",
+        )
+        .order_by(ValuationRun.analysis_date.desc(), ValuationRun.id.desc())
+        .limit(1)
+    )
+    status = {
+        "card_completed": "shadow_completed",
+        "awaiting_judgment": "shadow_awaiting_judgment",
+        "card_blocked": "shadow_card_blocked",
+        "blocked": "shadow_blocked",
+        "failed": "shadow_failed",
+    }.get(str(result.get("status")), "shadow_audit")
+    now = datetime.now(ZoneInfo(settings.timezone)).replace(tzinfo=None)
+
+    def relative(path: Path) -> str:
+        return str(path.relative_to(settings.storage_root))
+
+    blocking_errors = [
+        *list(result.get("blocking_errors", [])),
+        *list(result.get("card_errors", [])),
+        *list(result.get("model_errors", [])),
+    ]
+    run = ValuationRun(
+        run_id=shadow_id,
+        instrument_id=int(result["instrument_id"]),
+        analysis_date=datetime.fromisoformat(str(result["as_of"])).date(),
+        as_of=datetime.fromisoformat(str(result["as_of"])).date(),
+        status=status,
+        stage=str(result.get("card_status") or result.get("judgment_status") or "shadow"),
+        code_commit=None,
+        registry_version=REGISTRY_VERSION,
+        collection_result_path=relative(run_dir / "collection_result.json"),
+        collection_result_sha256=result.get("collection_result_sha256"),
+        collection_config_sha256=None,
+        blocked_stage=(
+            "shadow_card" if status == "shadow_card_blocked" else None
+        ),
+        blocking_error_code=(
+            blocking_errors[0].get("code") or blocking_errors[0].get("error_code")
+            if blocking_errors
+            else None
+        ),
+        blocking_errors_json=blocking_errors,
+        retryable=False,
+        packet_path=(
+            relative(run_dir / "valuation_packet.json")
+            if (run_dir / "valuation_packet.json").is_file()
+            else None
+        ),
+        packet_sha256=result.get("packet_sha256"),
+        packet_summary_path=(
+            relative(run_dir / "valuation_packet_summary.json")
+            if (run_dir / "valuation_packet_summary.json").is_file()
+            else None
+        ),
+        packet_summary_sha256=None,
+        judgment_path=(
+            relative(run_dir / "llm_judgment.json")
+            if (run_dir / "llm_judgment.json").is_file()
+            else None
+        ),
+        judgment_sha256=None,
+        model_results_path=(
+            relative(run_dir / "model_results.json")
+            if (run_dir / "model_results.json").is_file()
+            else None
+        ),
+        model_results_sha256=None,
+        trace_path=(
+            relative(run_dir / "calculation_trace.json")
+            if (run_dir / "calculation_trace.json").is_file()
+            else None
+        ),
+        trace_sha256=None,
+        bundle_path=(
+            str(result["bundle"]["path"])
+            if isinstance(result.get("bundle"), dict)
+            and result["bundle"].get("status") == "completed"
+            else None
+        ),
+        bundle_sha256=(
+            str(result["bundle"]["sha256"])
+            if isinstance(result.get("bundle"), dict)
+            and result["bundle"].get("status") == "completed"
+            else None
+        ),
+        previous_published_run_id=previous.id if previous is not None else None,
+        created_at=job.started_at or now,
+        finished_at=now,
+        error=(
+            str(blocking_errors[0].get("message", ""))
+            if blocking_errors
+            else str(result.get("primary_error") or "")
+        ),
+    )
+    session.add(run)
+    session.flush()
+    return run
 
 
 def _refresh_shadow_supplemental(

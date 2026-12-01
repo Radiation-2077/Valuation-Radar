@@ -57,6 +57,8 @@ from app.schemas.api import (
     ValuationDetailOut,
     ValuationRunDetailOut,
     ValuationRunDiffOut,
+    ValuationRunListItemOut,
+    ValuationRunListOut,
 )
 from app.services.ask_codex import (
     AskCodexNotFound,
@@ -220,6 +222,50 @@ def compare_valuation_runs(
     except PublicationError as exc:
         raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
     return ValuationRunDiffOut(**report)
+
+
+@router.get(
+    "/instruments/{instrument_id}/valuation-runs",
+    response_model=ValuationRunListOut,
+)
+def valuation_runs_for_instrument(
+    instrument_id: int,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> ValuationRunListOut:
+    if session.get(Instrument, instrument_id) is None:
+        raise HTTPException(status_code=404, detail={"message": "标的不存在"})
+    runs = session.scalars(
+        select(ValuationRun)
+        .where(ValuationRun.instrument_id == instrument_id)
+        .order_by(ValuationRun.created_at.desc(), ValuationRun.id.desc())
+        .limit(limit)
+    ).all()
+    items = []
+    for run in runs:
+        previous = (
+            session.get(ValuationRun, run.previous_published_run_id)
+            if run.previous_published_run_id is not None
+            else None
+        )
+        items.append(
+            ValuationRunListItemOut(
+                run_id=run.run_id,
+                instrument_id=run.instrument_id,
+                analysis_date=run.analysis_date,
+                as_of=run.as_of,
+                status=run.status,
+                stage=run.stage,
+                replayable=run.status
+                in {"awaiting_review", "published", "shadow_completed"}
+                and bool(run.bundle_path),
+                bundle_available=bool(run.bundle_path),
+                previous_published_run_id=previous.run_id if previous is not None else None,
+                created_at=run.created_at,
+                finished_at=run.finished_at,
+            )
+        )
+    return ValuationRunListOut(items=items)
 
 
 @router.get("/valuation-runs/{run_id}", response_model=ValuationRunDetailOut)

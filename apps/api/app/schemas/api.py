@@ -420,6 +420,24 @@ class ValuationRunDiffOut(BaseModel):
     llm_usage: dict[str, Any]
 
 
+class ValuationRunListItemOut(BaseModel):
+    run_id: str
+    instrument_id: int
+    analysis_date: date
+    as_of: date
+    status: str
+    stage: str
+    replayable: bool
+    bundle_available: bool
+    previous_published_run_id: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class ValuationRunListOut(BaseModel):
+    items: list[ValuationRunListItemOut]
+
+
 class AskCodexConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     valuation_run_id: str
