@@ -16,6 +16,7 @@ from app.services.job_lifecycle import (
     accumulate_execution_seconds,
     recover_interrupted_jobs,
 )
+from app.services.pipeline import run_valuation_with_shadow
 from app.services.refresh import RefreshSummary, refresh_market_data
 from app.services.revaluation import (
     ValuationBlocked,
@@ -73,7 +74,16 @@ def process_next_job() -> bool:
                 job.details = {**job.details, **details}
                 append_job_event(job, "completed", "任务完成")
             elif job.job_type == "valuation_refresh":
-                report = run_valuation_refresh(session, job, get_settings())
+                settings = get_settings()
+                if settings.valuation_pipeline_mode == "shadow":
+                    report = run_valuation_with_shadow(
+                        session,
+                        job,
+                        settings,
+                        legacy_runner=run_valuation_refresh,
+                    )
+                else:
+                    report = run_valuation_refresh(session, job, settings)
                 job.status = "succeeded"
                 details = {
                     "report_id": report.id,

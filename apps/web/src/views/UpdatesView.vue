@@ -469,6 +469,32 @@ const jobColumns = computed<DataTableColumns<Job>>(() => {
     render: (job) => phaseLabel(job.phase),
   },
   {
+    title: "影子审计",
+    key: "shadow_audit",
+    width: 96,
+    render: (job) => {
+      const shadow = job.details.shadow_pipeline;
+      if (!shadow || typeof shadow !== "object" || !("status" in shadow)) {
+        return h("span", { class: "job-action-empty" }, "—");
+      }
+      const status = String(shadow.status);
+      return h(
+        NTag,
+        {
+          size: "small",
+          type:
+            status === "accepted"
+              ? "success"
+              : status === "blocked"
+                ? "warning"
+                : "error",
+          bordered: false,
+        },
+        { default: () => status },
+      );
+    },
+  },
+  {
     title: "运行证据",
     key: "valuation_run_id",
     width: 96,

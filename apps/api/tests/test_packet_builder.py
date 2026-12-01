@@ -4,6 +4,7 @@ import json
 from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -33,11 +34,15 @@ from app.db.base import Base
 from app.models import (
     FactObservation,
     Instrument,
+    JobRun,
     Listing,
     QuoteObservation,
     SourceSnapshot,
+    ValuationReport,
 )
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
+from app.services.pipeline import run_valuation_with_shadow
+from app.services.revaluation import ValuationBlocked
 
 EASTMONEY_FIXTURES = Path(__file__).parent / "fixtures" / "eastmoney"
 REPORT_FILES = {
@@ -486,3 +491,78 @@ def test_backtest_uses_historical_universe_and_never_future_facts(
     assert position["gross_return_pct"] == pytest.approx((50 / 42.58 - 1) * 100)
     assert position["transaction_cost_pct"] == pytest.approx(0.2)
     assert position["net_return_pct"] < position["gross_return_pct"]
+
+
+def test_shadow_pipeline_writes_audit_without_candidate_or_ranking(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    job = JobRun(
+        job_type="valuation_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument.id}",
+        status="running",
+        phase="valuing",
+        idempotency_key="shadow-audit",
+    )
+    session.add(job)
+    session.commit()
+    report = SimpleNamespace(id=999)
+    result = run_valuation_with_shadow(
+        session,
+        job,
+        Settings(
+            storage_root=tmp_path,
+            valuation_pipeline_mode="shadow",
+        ),
+        legacy_runner=lambda _session, _job, _settings: report,
+    )
+    assert result is report
+    session.refresh(job)
+    shadow = job.details["shadow_pipeline"]
+    assert job.details["pipeline_mode"] == "shadow"
+    assert shadow["status"] == "accepted"
+    assert shadow["candidate_created"] is False
+    assert shadow["ranking_modified"] is False
+    assert shadow["primary_report_id"] == 999
+    assert (Path(shadow["artifact_dir"]) / "shadow_result.json").is_file()
+    assert (Path(shadow["artifact_dir"]) / "valuation_packet.json").is_file()
+    assert session.query(ValuationReport).count() == 0
+
+
+def test_shadow_audit_preserves_primary_block_without_creating_candidate(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    job = JobRun(
+        job_type="valuation_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument.id}",
+        status="running",
+        phase="valuing",
+        idempotency_key="shadow-blocked",
+    )
+    session.add(job)
+    session.commit()
+
+    def blocked_legacy(_session, _job, _settings):
+        raise ValuationBlocked(
+            "primary legacy blocked",
+            error_code="source_timeout",
+        )
+
+    with pytest.raises(ValuationBlocked, match="primary legacy blocked"):
+        run_valuation_with_shadow(
+            session,
+            job,
+            Settings(
+                storage_root=tmp_path,
+                valuation_pipeline_mode="shadow",
+            ),
+            legacy_runner=blocked_legacy,
+        )
+    session.refresh(job)
+    shadow = job.details["shadow_pipeline"]
+    assert shadow["primary_error"] == "primary legacy blocked"
+    assert shadow["candidate_created"] is False
+    assert session.query(ValuationReport).count() == 0

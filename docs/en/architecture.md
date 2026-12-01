@@ -93,6 +93,13 @@ The quality gate checks required facts, units, periods, freshness, source confli
 
 The worker still uses the existing Codex valuation chain. The independent WP5-WP7 services now cover offline judgment, deterministic assembly, replay, targeted recomputation, and blocked-run diagnosis. Switching the production worker remains a separate integration step and must not happen before replay and diagnostics are wired in.
 
+Production rollout currently has two stages:
+
+- `VALUATION_PIPELINE_MODE=legacy` is the default and runs only the existing production chain.
+- `VALUATION_PIPELINE_MODE=shadow` keeps legacy as the official result producer, then builds a new packet, runs its quality gate and change detector, and writes collection, packet, summary, pre-model change set, and shadow result into `storage/shadow_runs/job-{id}/`.
+
+Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, complete card-value sources, financial collection orchestration, and candidate publication still need to be wired to the worker.
+
 ## Deterministic model engine
 
 `apps/api/app/valuation/registry.py` is the single registry for model IDs, formula versions, required inputs, outputs, and display LaTeX. The executor invokes explicit Python functions only; it accepts neither runtime expressions nor LLM-generated code.

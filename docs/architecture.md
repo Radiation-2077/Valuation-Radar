@@ -93,6 +93,13 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 
 当前 worker 仍使用原有 Codex 估值链。WP5–WP7 的独立服务已经可用，包括无网络判断、确定性组装、离线重放和局部重算；生产 worker 的主流程切换仍作为独立集成步骤，不能在重放或诊断未接通时提前切换。
 
+当前生产切换提供两档：
+
+- `VALUATION_PIPELINE_MODE=legacy`：默认值，只运行原有正式链路。
+- `VALUATION_PIPELINE_MODE=shadow`：旧链路继续生成正式候选；随后用数据库事实运行新 packet quality gate 和 change detector，只把 collection result、packet、summary、pre-model change set 和 shadow result 写入 `storage/shadow_runs/job-{id}/`。
+
+shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet 失败、阻塞或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，必须先完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。
+
 ## 确定性模型引擎
 
 `apps/api/app/valuation/registry.py` 是模型、公式版本、输入要求、输出字段和展示 LaTeX 的唯一注册表。执行器只调用显式 Python 函数，不接受运行时表达式或 LLM 生成的代码。

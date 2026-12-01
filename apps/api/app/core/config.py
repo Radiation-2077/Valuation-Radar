@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,6 +32,7 @@ class Settings(BaseSettings):
     codex_model: str | None = None
     codex_debug: bool = False
     codex_trace: bool = False
+    valuation_pipeline_mode: Literal["legacy", "shadow"] = "legacy"
     snapshot_max_response_bytes: int = Field(default=65_536, gt=0)
     snapshot_max_decompressed_bytes: int = Field(default=65_536, gt=0)
     financial_max_response_bytes: int = Field(default=2_097_152, gt=0)

@@ -172,7 +172,8 @@
             "approved_card",
             "synthetic",
             "live_run",
-            "backtest"
+            "backtest",
+            "shadow"
       ]
     }
   },
