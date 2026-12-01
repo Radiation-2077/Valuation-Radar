@@ -135,6 +135,7 @@ LLM 输出 patch，脚本只更新受影响章节。
 - `llm_judgment_v1`
 - `llm_judgment_patch_v1`
 - `llm_task_blocked_v1`
+- `llm_task_result_v1`
 - `model_result_v1`
 - `calculation_trace_v1`
 - `publication_bundle_v1`

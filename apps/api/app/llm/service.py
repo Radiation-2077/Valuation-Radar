@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from app.data.packet.contracts import validate_contract
+from app.llm.context import ContextBundle, estimate_tokens, write_context_bundle
+from app.llm.executor import JudgmentExecutor, read_envelope
+from app.llm.judgment import (
+    DEFAULT_ASSUMPTION_RANGES,
+    apply_judgment_patch,
+    validate_judgment,
+    validate_patch_evidence,
+)
+from app.llm.usage import TokenUsage, record_llm_usage
+from app.models import AiRun
+from app.valuation.engine import sha256_json
+
+
+class JudgmentExecutionError(RuntimeError):
+    pass
+
+
+class JudgmentTaskBlocked(RuntimeError):
+    def __init__(self, payload: dict[str, Any]) -> None:
+        super().__init__(str(payload.get("message") or "judgment task blocked"))
+        self.payload = payload
+
+
+@dataclass(frozen=True)
+class JudgmentRunResult:
+    status: str
+    judgment: dict[str, Any] | None
+    patch: dict[str, Any] | None
+    output_hash: str
+    warnings: list[str]
+    files: list[Path]
+    token_usage: TokenUsage
+
+
+def run_judgment_task(
+    *,
+    context: ContextBundle,
+    base_judgment: dict[str, Any] | None,
+    output_dir: Path,
+    executor: JudgmentExecutor,
+    assumption_ranges: dict[str, tuple[float, float]] | None = None,
+    required_assumptions: tuple[str, ...] = ("long_term_growth",),
+    ai_run: AiRun | None = None,
+    model_name: str = "codex",
+    model_version: str = "",
+) -> JudgmentRunResult:
+    if (context.previous_judgment is None) != (base_judgment is None):
+        raise JudgmentExecutionError(
+            "context mode and base judgment presence do not match"
+        )
+    if context.packet_summary["data_quality"]["status"] not in {
+        "complete",
+        "complete_with_optional_warnings",
+    }:
+        raise JudgmentExecutionError("packet quality is not accepted for LLM")
+    files = write_context_bundle(context, output_dir)
+    output_schema = output_dir / "llm_judgment.schema.json"
+    output_path = output_dir / "llm_task_result.json"
+    execution = executor.run(
+        cwd=output_dir,
+        prompt=context.prompt,
+        output_schema=output_schema,
+        output_path=output_path,
+    )
+    if execution.exit_code != 0:
+        raise JudgmentExecutionError(
+            execution.failure or f"judgment executor exited {execution.exit_code}"
+        )
+    if not output_path.is_file():
+        raise JudgmentExecutionError("judgment executor did not write task result")
+    envelope = read_envelope(output_path)
+    validate_contract("llm_task_result_v1", envelope)
+    usage = execution.usage or TokenUsage(
+        input_tokens=int(context.manifest["estimated_input_tokens"]),
+        cached_input_tokens=0,
+        output_tokens=estimate_tokens(
+            json.dumps(envelope, ensure_ascii=False, sort_keys=True)
+        ),
+    )
+    if envelope["status"] == "blocked":
+        blocked = envelope["payload"]
+        if not isinstance(blocked, dict):
+            raise JudgmentExecutionError("blocked payload must be an object")
+        validate_contract("llm_task_blocked_v1", blocked)
+        blocked_path = _write_json(output_dir / "llm_task_blocked.json", blocked)
+        if ai_run is not None:
+            record_llm_usage(
+                ai_run,
+                packet_sha256=context.packet_summary["packet_sha256"],
+                prompt=context.prompt,
+                output=blocked,
+                context_manifest=context.manifest,
+                context_manifest_path=str(
+                    output_dir / "context_manifest.json"
+                ),
+                token_usage=usage,
+                model_name=model_name,
+                model_version=model_version,
+                call_type="judgment_blocked",
+                affected_sections=context.change_set["affected_sections"],
+            )
+        files.append(blocked_path)
+        raise JudgmentTaskBlocked(blocked)
+
+    payload = envelope["payload"]
+    if not isinstance(payload, dict):
+        raise JudgmentExecutionError("completed payload must be an object")
+    patch_path: Path | None = None
+    patch: dict[str, Any] | None = None
+    if base_judgment is None:
+        judgment = payload
+    else:
+        patch = payload
+        validate_patch_evidence(
+            patch,
+            packet_summary=context.packet_summary,
+        )
+        judgment, _ = apply_judgment_patch(
+            base_judgment,
+            patch,
+            expected_base_sha256=context.manifest["previous_judgment_sha256"] or "",
+            expected_packet_sha256=context.packet_summary["packet_sha256"],
+        )
+    validation = validate_judgment(
+        judgment,
+        packet_summary=context.packet_summary,
+        allowed_model_registry=context.allowed_model_registry,
+        assumption_ranges=(
+            DEFAULT_ASSUMPTION_RANGES
+            if assumption_ranges is None
+            else assumption_ranges
+        ),
+        required_assumptions=required_assumptions,
+    )
+    if patch is not None:
+        patch_path = _write_json(
+            output_dir / "llm_judgment_patch.json",
+            patch,
+        )
+        files.append(patch_path)
+    judgment_path = _write_json(
+        output_dir / "llm_judgment.json",
+        judgment,
+    )
+    files.append(judgment_path)
+    output_hash = sha256_json(judgment)
+    if ai_run is not None:
+        record_llm_usage(
+            ai_run,
+            packet_sha256=context.packet_summary["packet_sha256"],
+            prompt=context.prompt,
+            output=judgment,
+            context_manifest=context.manifest,
+            context_manifest_path=str(output_dir / "context_manifest.json"),
+            token_usage=usage,
+            model_name=model_name,
+            model_version=model_version,
+            call_type="judgment",
+            affected_sections=context.change_set["affected_sections"],
+        )
+    return JudgmentRunResult(
+        status="completed",
+        judgment=judgment,
+        patch=patch,
+        output_hash=output_hash,
+        warnings=validation.warnings,
+        files=files,
+        token_usage=usage,
+    )
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> Path:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return path

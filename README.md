@@ -47,6 +47,8 @@
 - 估值包质量闸门：`prepare-valuation` 按资产路径检查必需事实、时效、跨源核验和快照完整性，通过后生成可哈希复现的 packet 与压缩摘要。
 - 确定性模型引擎：模型公式、版本、参数边界和展示 LaTeX 统一注册，执行结果包含输入哈希和逐节点 calculation trace。
 - 增量判断边界：变更检测分 pre-model 与 post-model 两阶段，按输入哈希和模型版本复用章节，并支持受基准哈希保护的 judgment patch 与只读 evidence 查询。
+- 无网络判断执行：Codex judgment 使用独立执行器并禁用网络，只接受完整 judgment、增量 patch 或结构化 blocked envelope。
+- judgment 准入校验：路径必须在 packet 候选内，模型必须属于当前路径 registry，假设必须落在配置范围，证据引用必须可解析。
 - Codex 持久会话：首次运行保存 `thread_id`，暂停、中断或服务重启后通过 `codex exec resume` 续接原会话和工作目录，避免重复取证与计算。
 - 任务生命周期：估值任务支持暂停、恢复、单任务删除和累计执行时间；删除运行中任务时会先终止 Codex 进程组，再清理任务记录和暂存目录。
 - Codex 估值闭环：隔离暂存目录调用 `value-investing` skill，Python 校验后进入人工复核队列；同一任务的多轮执行在 Debug 中合并为一个逻辑会话，同时保留逐次运行的审计明细。

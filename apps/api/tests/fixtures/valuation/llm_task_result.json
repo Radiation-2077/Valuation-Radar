@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "status": "completed",
+  "payload": {
+    "schema_version": "1.0",
+    "packet_sha256": "sha256:packet-financial",
+    "path_decision": {
+      "path": "financial",
+      "reason": "示例",
+      "evidence_refs": [
+        "fact:roe"
+      ]
+    }
+  }
+}

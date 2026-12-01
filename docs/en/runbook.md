@@ -156,6 +156,8 @@ pnpm test:e2e
 | Packet preparation is blocked | Inspect required facts, freshness, conflicts, and snapshot-integrity errors in `collection_result.json` |
 | A judgment patch is rejected | Check `base_judgment_sha256`, `packet_sha256`, and whether a protected field was modified |
 | A section cache entry is not reusable | Check input hashes, model versions, and `invalidated_at`; do not reuse by section key alone |
+| A judgment is blocked | Inspect `llm_task_blocked.json` for evidence refs, hashes, or context scope; no judgment is produced |
+| A judgment process attempts network access | Confirm the command includes `sandbox_workspace_write.network_access=false` |
 | Codex exits with a non-zero code | Inspect `codex.stderr.log`, `ai_runs`, and `codex login status` |
 | Codex reports that a Skill cannot be found | Check global links using [Codex Skill setup](CODEX_SKILLS.md) |
 | The API is unreachable | Check `127.0.0.1:8000/health` and the `pnpm dev:api` logs |

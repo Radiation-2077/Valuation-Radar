@@ -115,6 +115,16 @@ When an LLM is required, the context directory contains only the packet summary,
 
 A section cache entry is reusable only when its input hashes and model versions match. A judgment patch must match the base judgment and packet hashes and may modify only allowed judgment fields.
 
+The judgment layer uses a dedicated `CodexJudgmentExecutor` with `sandbox_workspace_write.network_access=false`. Codex returns only an `llm_task_result_v1` envelope; the service validates a completed payload as a full judgment or an incremental patch. Paths, models, assumption ranges, and evidence references are all checked before files are accepted.
+
+The judgment service writes context files into a dedicated directory and reads `llm_task_result.json` after Codex exits:
+
+- `completed`: first analysis writes `llm_judgment.json`; incremental analysis validates base hashes, then writes `llm_judgment_patch.json` and the updated judgment;
+- `blocked`: writes only `llm_task_blocked.json`, never a judgment;
+- invalid paths, models, assumption ranges, evidence refs, or schemas never produce an accepted judgment.
+
+Usage, prompt hash, packet hash, context manifest, and affected sections can be stored on `ai_runs`. The worker has not yet been switched to this judgment service.
+
 Read-only evidence queries:
 
 ```bash

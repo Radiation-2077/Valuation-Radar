@@ -115,6 +115,16 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 
 章节缓存只有在输入哈希和模型版本全部一致时才能复用。judgment patch 必须匹配当前 judgment 与 packet 的基准哈希，并且只能修改允许的判断字段。
 
+判断层使用独立 `CodexJudgmentExecutor`，启动参数强制 `sandbox_workspace_write.network_access=false`。Codex 只输出 `llm_task_result_v1` envelope；服务端再把 completed payload 校验为完整 judgment 或增量 patch。路径、模型、假设范围和证据引用在落盘前全部复核。
+
+判断服务把 context 文件写入独立目录，启动 Codex 后读取 `llm_task_result.json`：
+
+- `completed`：首次分析写入 `llm_judgment.json`，增量分析先校验 patch 基准哈希再写入 `llm_judgment_patch.json` 和更新后的 judgment；
+- `blocked`：只写 `llm_task_blocked.json`，不生成 judgment；
+- 任何路径、模型、假设范围、证据引用或 schema 校验失败都不会产生有效 judgment。
+
+usage、prompt hash、packet hash、context manifest 和受影响章节可写入 `ai_runs`。当前 worker 尚未切换到该判断服务。
+
 只读证据查询：
 
 ```bash

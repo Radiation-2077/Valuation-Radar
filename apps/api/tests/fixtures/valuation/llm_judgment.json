@@ -15,11 +15,43 @@
     "gate_pass": true,
     "dimensions": [
       {
+        "key": "profit_cash_quality",
+        "score": 8,
+        "assessment": "示例利润现金质量稳定",
+        "evidence_refs": [
+          "fact:roe"
+        ]
+      },
+      {
+        "key": "balance_sheet",
+        "score": 8,
+        "assessment": "示例资产负债表稳健",
+        "evidence_refs": [
+          "fact:book-value"
+        ]
+      },
+      {
+        "key": "roe",
+        "score": 8,
+        "assessment": "示例 ROE 处于中高水平",
+        "evidence_refs": [
+          "fact:roe"
+        ]
+      },
+      {
         "key": "moat",
         "score": 8,
         "assessment": "示例客户基础形成护城河",
         "evidence_refs": [
           "fact:roe"
+        ]
+      },
+      {
+        "key": "survival",
+        "score": 8,
+        "assessment": "示例资本充足且生存能力稳定",
+        "evidence_refs": [
+          "fact:book-value"
         ]
       }
     ]

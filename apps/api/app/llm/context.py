@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.data.packet.builder import sha256_without
 from app.data.packet.contracts import validate_contract
 from app.valuation.engine import sha256_json
 from app.valuation.registry import MODEL_REGISTRY
@@ -55,6 +56,14 @@ def build_judgment_context(
     evidence_by_ref: dict[str, Any] | None = None,
     max_input_tokens: int = 8000,
 ) -> ContextBundle:
+    validate_contract("valuation_packet_summary_v1", packet_summary)
+    if sha256_without(packet_summary, "summary_sha256") != packet_summary["summary_sha256"]:
+        raise ValueError("packet summary content hash does not match summary_sha256")
+    validate_contract("change_set_v1", pre_model_change_set)
+    if pre_model_change_set["current_packet_sha256"] != packet_summary["packet_sha256"]:
+        raise ValueError("change set packet hash does not match packet summary")
+    if previous_judgment is not None:
+        validate_contract("llm_judgment_v1", previous_judgment)
     if not pre_model_change_set["requires_judgment_llm"]:
         raise LLMNotRequired("change set does not require a judgment LLM call")
     selected_refs = sorted(
@@ -178,17 +187,25 @@ def write_context_bundle(bundle: ContextBundle, output_dir: Path) -> list[Path]:
         _write_json(output_dir / "allowed_tools.json", {"tools": ALLOWED_TOOLS}),
         _write_json(output_dir / "context_manifest.json", bundle.manifest),
     ]
-    schema_name = (
-        "llm_judgment_patch_v1"
-        if bundle.previous_judgment is not None
-        else "llm_judgment_v1"
-    )
-    schema_target = output_dir / f"{schema_name}.schema.json"
+    schema_name = "llm_task_result_v1"
+    schema_target = output_dir / "llm_judgment.schema.json"
     shutil.copyfile(
         PROJECT_ROOT / "schemas" / "valuation" / f"{schema_name}.json",
         schema_target,
     )
     written.append(schema_target)
+    payload_schema = (
+        "llm_judgment_patch_v1"
+        if bundle.previous_judgment is not None
+        else "llm_judgment_v1"
+    )
+    for auxiliary_schema in (payload_schema, "llm_task_blocked_v1"):
+        target = output_dir / f"{auxiliary_schema}.schema.json"
+        shutil.copyfile(
+            PROJECT_ROOT / "schemas" / "valuation" / f"{auxiliary_schema}.json",
+            target,
+        )
+        written.append(target)
     if bundle.previous_judgment is not None:
         written.append(
             _write_json(
@@ -205,12 +222,23 @@ def estimate_tokens(text: str) -> int:
 
 def _stable_prompt(*, previous: bool) -> str:
     output = "llm_judgment_patch_v1" if previous else "llm_judgment_v1"
+    patch_rule = (
+        "patch.base_judgment_sha256 必须等于 context_manifest."
+        "previous_judgment_sha256，patch.packet_sha256 必须等于当前 packet。\n"
+        if previous
+        else ""
+    )
     return (
         "你是估值判断层。只能使用当前工作目录内的 packet summary、"
         "change set、上一版相关 judgment 和按需查询的证据。\n"
         "禁止联网，禁止猜测缺失事实，禁止输出合理价格、倍数、"
         "安全边际、收益率或排名。\n"
-        f"只输出符合 {output} 的 JSON。所有关键判断必须带 evidence_refs。\n"
+        "只输出 llm_task_result_v1 envelope："
+        '{"schema_version":"1.0","status":"completed|blocked","payload":{}}。\n'
+        f"completed payload 必须符合 {output}。所有关键判断必须带 evidence_refs。\n"
+        + patch_rule
+        +
+        "证据查询失败时必须返回 status=blocked 和 llm_task_blocked payload。\n"
         "只更新受到本次变更影响的字段；未变化内容不得重写。"
     )
 

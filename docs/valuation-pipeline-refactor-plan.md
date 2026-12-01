@@ -679,6 +679,7 @@ apps/api/app/
     llm_judgment_v1.json
     llm_judgment_patch_v1.json
     llm_task_blocked_v1.json
+    llm_task_result_v1.json
     model_result_v1.json
     calculation_trace_v1.json
     publication_bundle_v1.json
@@ -1249,6 +1250,23 @@ LLM 第一阶段只输出判断和假设。
 ```
 
 该结果不包含估值结论、假设默认值或补写叙述。collector/parser/packet 失败不能进入 LLM 任务，因此不能使用本 schema 掩盖前置数据失败。
+
+#### 4.8.2 `llm_task_result` envelope
+
+Codex 执行输出统一包在最小 envelope 中：
+
+```json
+{
+  "schema_version": "1.0",
+  "status": "completed",
+  "payload": {}
+}
+```
+
+- `completed` 的 payload 由服务端按首次分析校验为 `llm_judgment_v1`，或按增量分析校验为 `llm_judgment_patch_v1`。
+- `blocked` 的 payload 必须符合 `llm_task_blocked_v1`。
+- envelope 本身不能携带事实更新、模型数值或任意工具结果。
+- Codex 运行必须使用 `sandbox_workspace_write.network_access=false`，且服务端不得执行联网预检来代替无网络沙箱。
 
 ### 4.9 `llm_judgment_patch` 和章节缓存
 

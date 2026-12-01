@@ -156,6 +156,8 @@ pnpm test:e2e
 | packet 准备返回 blocked | 查看 `collection_result.json` 的必需事实、时效、冲突和快照完整性错误 |
 | judgment patch 被拒绝 | 检查 `base_judgment_sha256`、`packet_sha256` 和是否尝试修改受保护字段 |
 | 章节缓存未命中 | 检查 input hash、model version 和 invalidated_at，不要仅凭 section key 复用 |
+| judgment 显示 blocked | 查看 `llm_task_blocked.json`，确认证据引用、哈希或上下文范围；该情况不会生成 judgment |
+| judgment 进程尝试联网 | 检查启动命令是否包含 `sandbox_workspace_write.network_access=false` |
 | Codex 退出码非零 | 查看 `codex.stderr.log`、`ai_runs` 和 `codex login status` |
 | Codex 提示找不到 Skill | 按 [Codex Skill 安装](CODEX_SKILLS.md) 检查全局链接 |
 | API 不可达 | 检查 `127.0.0.1:8000/health` 和 `pnpm dev:api` 日志 |

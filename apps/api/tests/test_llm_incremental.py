@@ -29,16 +29,23 @@ from app.llm.evidence import (
     get_metric,
     get_snapshot_snippet,
 )
+from app.llm.executor import (
+    JudgmentExecutorResult,
+    build_codex_judgment_command,
+)
 from app.llm.judgment import (
     InvalidPatch,
     PatchBaseMismatch,
     apply_judgment_patch,
+    validate_judgment,
+    validate_patch_evidence,
 )
 from app.llm.section_cache import (
     get_reusable_section,
     invalidate_sections,
     put_section,
 )
+from app.llm.service import JudgmentRunResult, run_judgment_task
 from app.llm.usage import TokenUsage, record_llm_usage
 from app.models import AiRun, FactObservation, Instrument, SourceSnapshot
 from app.valuation.engine import sha256_json
@@ -140,8 +147,10 @@ def test_context_is_filtered_deterministic_and_budgeted(tmp_path: Path) -> None:
     packet = load_fixture("financial_packet")
     summary = summarize_packet(packet)
     pre_model = detect_packet_changes(None, packet)
+    pre_model["affected_sections"] = ["model_analysis"]
+    for change in pre_model["changes"]:
+        change["affected_sections"] = ["model_analysis"]
     previous_judgment = load_fixture("llm_judgment")
-    previous_judgment["presentation"] = "DO_NOT_SEND"
     evidence = {
         "fact:roe": {
             "metric_code": "roe_weighted",
@@ -166,8 +175,7 @@ def test_context_is_filtered_deterministic_and_budgeted(tmp_path: Path) -> None:
     )
     assert first.prompt == second.prompt
     assert first.manifest == second.manifest
-    assert "presentation" not in first.prompt
-    assert "DO_NOT_SEND" not in first.prompt
+    assert "示例客户基础形成护城河" not in first.prompt
     assert summary["summary_sha256"] == first.manifest["packet_summary_sha256"]
 
     output_dir = tmp_path / "llm-context"
@@ -182,7 +190,7 @@ def test_context_is_filtered_deterministic_and_budgeted(tmp_path: Path) -> None:
         "allowed_model_registry.json",
         "allowed_tools.json",
         "context_manifest.json",
-        "llm_judgment_patch_v1.schema.json",
+        "llm_judgment.schema.json",
     }
     assert not (output_dir / "valuation_packet.json").exists()
 
@@ -280,6 +288,234 @@ def test_patch_application_checks_base_and_scope() -> None:
             expected_base_sha256=base_hash,
             expected_packet_sha256=judgment["packet_sha256"],
         )
+
+    unresolved_patch = copy.deepcopy(patch)
+    unresolved_patch["operations"][0]["evidence_refs"] = ["fact:missing"]
+    with pytest.raises(Exception, match="unresolved"):
+        validate_patch_evidence(
+            unresolved_patch,
+            packet_summary=summarize_packet(load_fixture("financial_packet")),
+        )
+
+
+def test_judgment_validation_checks_path_models_ranges_and_refs() -> None:
+    packet_summary = summarize_packet(load_fixture("financial_packet"))
+    allowed_registry = {
+        "pb_roe": {
+            "version": "1.0.0",
+            "paths": ["financial"],
+            "required_inputs": ["roe"],
+            "output_keys": ["fair_pb"],
+            "formula_id": "pb_roe.v1",
+            "latex": "$PB=ROE/r$",
+        }
+    }
+    judgment = load_fixture("llm_judgment")
+    validate_judgment(
+        judgment,
+        packet_summary=packet_summary,
+        allowed_model_registry=allowed_registry,
+    )
+
+    wrong_path = copy.deepcopy(judgment)
+    wrong_path["path_decision"]["path"] = "etf"
+    with pytest.raises(Exception, match="not a packet candidate"):
+        validate_judgment(
+            wrong_path,
+            packet_summary=packet_summary,
+            allowed_model_registry=allowed_registry,
+        )
+
+    wrong_model = copy.deepcopy(judgment)
+    wrong_model["model_selection"][0]["model_id"] = "unknown"
+    with pytest.raises(Exception, match="not allowed"):
+        validate_judgment(
+            wrong_model,
+            packet_summary=packet_summary,
+            allowed_model_registry=allowed_registry,
+        )
+
+    out_of_range = copy.deepcopy(judgment)
+    out_of_range["assumptions"][0]["value"] = 0.8
+    with pytest.raises(Exception, match="outside"):
+        validate_judgment(
+            out_of_range,
+            packet_summary=packet_summary,
+            allowed_model_registry=allowed_registry,
+            assumption_ranges={"long_term_growth": (-0.2, 0.3)},
+        )
+
+    unresolved = copy.deepcopy(judgment)
+    unresolved["assumptions"][0]["evidence_refs"] = ["fact:missing"]
+    with pytest.raises(Exception, match="unresolved"):
+        validate_judgment(
+            unresolved,
+            packet_summary=packet_summary,
+            allowed_model_registry=allowed_registry,
+        )
+
+    missing_assumption = copy.deepcopy(judgment)
+    missing_assumption["assumptions"] = []
+    with pytest.raises(Exception, match="missing required assumptions"):
+        validate_judgment(
+            missing_assumption,
+            packet_summary=packet_summary,
+            allowed_model_registry=allowed_registry,
+        )
+
+
+class FakeJudgmentExecutor:
+    def __init__(
+        self,
+        payload: dict[str, Any],
+        *,
+        status: str = "completed",
+        exit_code: int = 0,
+    ) -> None:
+        self.payload = payload
+        self.status = status
+        self.exit_code = exit_code
+
+    def run(
+        self,
+        *,
+        cwd: Path,
+        prompt: str,
+        output_schema: Path,
+        output_path: Path,
+    ) -> JudgmentExecutorResult:
+        del prompt
+        assert output_schema.is_file()
+        output_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "status": self.status,
+                    "payload": self.payload,
+                }
+            ),
+            encoding="utf-8",
+        )
+        stdout = cwd / "fake.stdout"
+        stderr = cwd / "fake.stderr"
+        stdout.write_text("", encoding="utf-8")
+        stderr.write_text("", encoding="utf-8")
+        return JudgmentExecutorResult(
+            exit_code=self.exit_code,
+            stdout_path=stdout,
+            stderr_path=stderr,
+            output_path=output_path,
+            usage=None,
+        )
+
+
+def test_fake_judgment_service_writes_first_and_incremental_results(
+    tmp_path: Path,
+) -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    initial = detect_packet_changes(None, packet)
+    first_context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=initial,
+    )
+    first = run_judgment_task(
+        context=first_context,
+        base_judgment=None,
+        output_dir=tmp_path / "first",
+        executor=FakeJudgmentExecutor(load_fixture("llm_judgment")),
+    )
+    assert first.status == "completed"
+    assert (tmp_path / "first" / "llm_judgment.json").is_file()
+    assert isinstance(first, JudgmentRunResult)
+
+    judgment = load_fixture("llm_judgment")
+    patch = load_fixture("llm_judgment_patch")
+    patch["base_judgment_sha256"] = sha256_json(judgment)
+    incremental_context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=initial,
+        previous_judgment=judgment,
+    )
+    incremental = run_judgment_task(
+        context=incremental_context,
+        base_judgment=judgment,
+        output_dir=tmp_path / "incremental",
+        executor=FakeJudgmentExecutor(patch),
+    )
+    assert incremental.judgment is not None
+    assert incremental.judgment["assumptions"][0]["value"] == 2.5
+    assert incremental.patch == patch
+    assert (tmp_path / "incremental" / "llm_judgment_patch.json").is_file()
+
+
+def test_fake_judgment_service_preserves_blocked_result(tmp_path: Path) -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    change_set = detect_packet_changes(None, packet)
+    context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=change_set,
+    )
+    with pytest.raises(Exception, match="审计证据"):
+        run_judgment_task(
+            context=context,
+            base_judgment=None,
+            output_dir=tmp_path / "blocked",
+            executor=FakeJudgmentExecutor(
+                load_fixture("llm_task_blocked"),
+                status="blocked",
+                exit_code=0,
+            ),
+        )
+    assert (tmp_path / "blocked" / "llm_task_blocked.json").is_file()
+    assert not (tmp_path / "blocked" / "llm_judgment.json").exists()
+
+
+def test_invalid_llm_output_does_not_create_judgment(tmp_path: Path) -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    change_set = detect_packet_changes(None, packet)
+    context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=change_set,
+    )
+    invalid = load_fixture("llm_judgment")
+    invalid["model_selection"][0]["model_id"] = "not_registered"
+    with pytest.raises(Exception, match="not allowed"):
+        run_judgment_task(
+            context=context,
+            base_judgment=None,
+            output_dir=tmp_path / "invalid",
+            executor=FakeJudgmentExecutor(invalid),
+        )
+    assert not (tmp_path / "invalid" / "llm_judgment.json").exists()
+
+
+def test_judgment_service_rejects_nonaccepted_packet_summary(tmp_path: Path) -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    summary["data_quality"]["status"] = "blocked"
+    change_set = detect_packet_changes(None, packet)
+    with pytest.raises(ValueError, match="data_quality"):
+        build_judgment_context(
+            packet_summary=summary,
+            pre_model_change_set=change_set,
+        )
+
+
+def test_codex_judgment_command_disables_network() -> None:
+    command = build_codex_judgment_command(
+        binary="codex",
+        cwd=Path("/tmp/run"),
+        prompt="prompt",
+        output_schema=Path("/tmp/run/schema.json"),
+        output_path=Path("/tmp/run/result.json"),
+    )
+    assert "sandbox_workspace_write.network_access=false" in command
+    assert "--sandbox" in command
+    assert "workspace-write" in command
+    assert command[-1] == "prompt"
 
 
 def test_llm_usage_is_persisted_on_ai_run() -> None:

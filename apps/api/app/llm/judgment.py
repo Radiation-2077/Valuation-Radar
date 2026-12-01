@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from typing import Any
 
 from app.data.packet.contracts import validate_contract
@@ -13,6 +14,16 @@ ALLOWED_TOP_LEVEL = {
     "model_selection",
     "warnings",
 }
+QUALITY_DIMENSION_KEYS = {
+    "profit_cash_quality",
+    "balance_sheet",
+    "roe",
+    "moat",
+    "survival",
+}
+DEFAULT_ASSUMPTION_RANGES = {
+    "long_term_growth": (-5.0, 20.0),
+}
 
 
 class PatchBaseMismatch(ValueError):
@@ -21,6 +32,121 @@ class PatchBaseMismatch(ValueError):
 
 class InvalidPatch(ValueError):
     pass
+
+
+class JudgmentValidationError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class JudgmentValidation:
+    warnings: list[str]
+
+
+def validate_judgment(
+    judgment: dict[str, Any],
+    *,
+    packet_summary: dict[str, Any],
+    allowed_model_registry: dict[str, Any],
+    assumption_ranges: dict[str, tuple[float, float]] | None = None,
+    required_assumptions: tuple[str, ...] = ("long_term_growth",),
+) -> JudgmentValidation:
+    validate_contract("llm_judgment_v1", judgment)
+    if judgment["packet_sha256"] != packet_summary["packet_sha256"]:
+        raise JudgmentValidationError("judgment packet hash does not match summary")
+
+    allowed_paths = {
+        candidate["path"]
+        for candidate in packet_summary.get("path_candidates", [])
+    }
+    selected_path = judgment["path_decision"]["path"]
+    if selected_path not in allowed_paths:
+        raise JudgmentValidationError(
+            f"path {selected_path} is not a packet candidate"
+        )
+
+    allowed_refs = _allowed_refs(packet_summary)
+    _validate_refs(
+        judgment["path_decision"]["evidence_refs"],
+        allowed_refs,
+        "path_decision",
+    )
+    for dimension in judgment["quality_judgment"]["dimensions"]:
+        _validate_refs(
+            dimension["evidence_refs"],
+            allowed_refs,
+            f"quality_judgment.{dimension['key']}",
+        )
+    dimension_keys = [
+        dimension["key"]
+        for dimension in judgment["quality_judgment"]["dimensions"]
+    ]
+    if len(dimension_keys) != len(set(dimension_keys)):
+        raise JudgmentValidationError("quality dimension keys must be unique")
+    if set(dimension_keys) != QUALITY_DIMENSION_KEYS:
+        raise JudgmentValidationError(
+            "quality judgment must cover all five standard dimensions"
+        )
+
+    ranges = DEFAULT_ASSUMPTION_RANGES if assumption_ranges is None else assumption_ranges
+    assumption_keys: list[str] = []
+    for assumption in judgment["assumptions"]:
+        key = assumption["key"]
+        assumption_keys.append(key)
+        if key not in ranges:
+            raise JudgmentValidationError(
+                f"assumption has no configured range: {key}"
+            )
+        low, high = ranges[key]
+        if not low <= float(assumption["value"]) <= high:
+            raise JudgmentValidationError(
+                f"assumption {key} is outside [{low}, {high}]"
+            )
+        _validate_refs(
+            assumption["evidence_refs"],
+            allowed_refs,
+            f"assumption.{key}",
+        )
+    if len(assumption_keys) != len(set(assumption_keys)):
+        raise JudgmentValidationError("assumption keys must be unique")
+    missing_assumptions = set(required_assumptions) - set(assumption_keys)
+    if missing_assumptions:
+        raise JudgmentValidationError(
+            "missing required assumptions: "
+            + ", ".join(sorted(missing_assumptions))
+        )
+
+    model_ids = [selection["model_id"] for selection in judgment["model_selection"]]
+    if len(model_ids) != len(set(model_ids)):
+        raise JudgmentValidationError("selected model IDs must be unique")
+    for model_id in model_ids:
+        definition = allowed_model_registry.get(model_id)
+        if definition is None:
+            raise JudgmentValidationError(
+                f"model is not allowed for this packet: {model_id}"
+            )
+        if selected_path not in definition["paths"]:
+            raise JudgmentValidationError(
+                f"model {model_id} does not support path {selected_path}"
+            )
+    return JudgmentValidation(
+        warnings=[str(item) for item in judgment.get("warnings", [])],
+    )
+
+
+def validate_patch_evidence(
+    patch: dict[str, Any],
+    *,
+    packet_summary: dict[str, Any],
+) -> None:
+    validate_contract("llm_judgment_patch_v1", patch)
+    allowed_refs = _allowed_refs(packet_summary)
+    for index, operation in enumerate(patch["operations"]):
+        _validate_refs(
+            operation["evidence_refs"],
+            allowed_refs,
+            f"operations[{index}]",
+        )
 
 
 def apply_judgment_patch(
@@ -135,3 +261,32 @@ def _list_index(token: str, parent: list[Any], *, allow_end: bool) -> int:
     if index < 0 or index > limit:
         raise InvalidPatch(f"list index out of range: {index}")
     return index
+
+
+def _validate_refs(
+    refs: list[str],
+    allowed_refs: set[str],
+    location: str,
+) -> None:
+    unresolved = sorted(set(refs) - allowed_refs)
+    if unresolved:
+        raise JudgmentValidationError(
+            f"{location} has unresolved evidence refs: {', '.join(unresolved)}"
+        )
+
+
+def _allowed_refs(packet_summary: dict[str, Any]) -> set[str]:
+    refs = {
+        entry["ref"]
+        for entry in packet_summary.get("evidence_index", [])
+    }
+    refs.update(
+        entry["source_id"]
+        for entry in packet_summary.get("evidence_index", [])
+        if entry.get("source_id")
+    )
+    refs.update(
+        metric["metric_id"]
+        for metric in packet_summary.get("key_metrics", [])
+    )
+    return refs
