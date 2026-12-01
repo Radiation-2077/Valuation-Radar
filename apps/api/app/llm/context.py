@@ -1,0 +1,292 @@
+from __future__ import annotations
+
+import json
+import math
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from app.data.packet.contracts import validate_contract
+from app.valuation.engine import sha256_json
+from app.valuation.registry import MODEL_REGISTRY
+
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+
+SKILL_NAME = "valuation-judgment"
+SKILL_VERSION = "1.0.0"
+PROMPT_VERSION = "judgment.1.0.0"
+ALLOWED_TOOLS = [
+    {"name": "evidence.fact", "read_only": True},
+    {"name": "evidence.metric", "read_only": True},
+    {"name": "evidence.snippet", "read_only": True, "max_chars": 4000},
+]
+
+
+class LLMNotRequired(RuntimeError):
+    pass
+
+
+class ContextBudgetExceeded(RuntimeError):
+    def __init__(self, *, estimated_tokens: int, max_tokens: int) -> None:
+        super().__init__(
+            f"context budget exceeded: {estimated_tokens} > {max_tokens}"
+        )
+        self.estimated_tokens = estimated_tokens
+        self.max_tokens = max_tokens
+
+
+@dataclass(frozen=True)
+class ContextBundle:
+    prompt: str
+    manifest: dict[str, Any]
+    packet_summary: dict[str, Any]
+    change_set: dict[str, Any]
+    previous_judgment: dict[str, Any] | None
+    affected_evidence: dict[str, Any]
+    allowed_model_registry: dict[str, Any]
+
+
+def build_judgment_context(
+    *,
+    packet_summary: dict[str, Any],
+    pre_model_change_set: dict[str, Any],
+    previous_judgment: dict[str, Any] | None = None,
+    evidence_by_ref: dict[str, Any] | None = None,
+    max_input_tokens: int = 8000,
+) -> ContextBundle:
+    if not pre_model_change_set["requires_judgment_llm"]:
+        raise LLMNotRequired("change set does not require a judgment LLM call")
+    selected_refs = sorted(
+        {
+            ref
+            for change in pre_model_change_set["changes"]
+            for ref in change["node_refs"]
+        }
+    )
+    evidence = {
+        ref: (evidence_by_ref or {}).get(ref)
+        for ref in selected_refs
+    }
+    filtered_previous = (
+        _filter_previous_judgment(
+            previous_judgment,
+            set(pre_model_change_set["affected_sections"]),
+        )
+        if previous_judgment is not None
+        else None
+    )
+    allowed_paths = {
+        candidate["path"]
+        for candidate in packet_summary.get("path_candidates", [])
+    }
+    allowed_registry = {
+        model_id: {
+            "version": definition.version,
+            "paths": sorted(definition.paths),
+            "required_inputs": list(definition.required_inputs),
+            "output_keys": list(definition.output_keys),
+            "formula_id": definition.formula.formula_id,
+            "latex": definition.formula.latex,
+        }
+        for model_id, definition in sorted(MODEL_REGISTRY.items())
+        if definition.paths & allowed_paths
+    }
+    stable_prefix = _stable_prompt(
+        previous=previous_judgment is not None,
+    )
+    variable_context = _variable_context(
+        packet_summary=packet_summary,
+        change_set=pre_model_change_set,
+        previous_judgment=filtered_previous,
+        evidence=evidence,
+    )
+    prompt = stable_prefix + "\n\n[本次增量上下文]\n" + variable_context
+    estimated_tokens = estimate_tokens(prompt)
+    if estimated_tokens > max_input_tokens:
+        raise ContextBudgetExceeded(
+            estimated_tokens=estimated_tokens,
+            max_tokens=max_input_tokens,
+        )
+    manifest: dict[str, Any] = {
+        "schema_version": "1.0",
+        "skill_name": SKILL_NAME,
+        "skill_version": SKILL_VERSION,
+        "skill_sha256": sha256_json(
+            {
+                "name": SKILL_NAME,
+                "version": SKILL_VERSION,
+            }
+        ),
+        "prompt_version": PROMPT_VERSION,
+        "base_instruction_sha256": sha256_json(stable_prefix),
+        "model_registry_sha256": sha256_json(allowed_registry),
+        "packet_summary_sha256": packet_summary["summary_sha256"],
+        "change_set_sha256": sha256_json(pre_model_change_set),
+        "previous_judgment_sha256": (
+            sha256_json(previous_judgment)
+            if previous_judgment is not None
+            else None
+        ),
+        "selected_evidence_refs": selected_refs,
+        "allowed_tools_sha256": sha256_json(ALLOWED_TOOLS),
+        "tool_trace_sha256": sha256_json([]),
+        "estimated_input_tokens": estimated_tokens,
+        "max_input_tokens": max_input_tokens,
+        "cache_prefix_sha256": sha256_json(stable_prefix),
+    }
+    validate_contract("context_manifest_v1", manifest)
+    return ContextBundle(
+        prompt=prompt,
+        manifest=manifest,
+        packet_summary=packet_summary,
+        change_set=pre_model_change_set,
+        previous_judgment=filtered_previous,
+        affected_evidence=evidence,
+        allowed_model_registry=allowed_registry,
+    )
+
+
+def write_context_bundle(bundle: ContextBundle, output_dir: Path) -> list[Path]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    run_brief = {
+        "instrument": bundle.packet_summary["instrument"],
+        "as_of": bundle.packet_summary["as_of"],
+        "packet_sha256": bundle.packet_summary["packet_sha256"],
+        "affected_sections": bundle.change_set["affected_sections"],
+        "previous_judgment": bundle.previous_judgment is not None,
+    }
+    written = [
+        _write_json(output_dir / "run_brief.json", run_brief),
+        _write_text(output_dir / "prompt.md", bundle.prompt),
+        _write_json(
+            output_dir / "valuation_packet_summary.json",
+            bundle.packet_summary,
+        ),
+        _write_json(
+            output_dir / "change_set.pre_model.json",
+            bundle.change_set,
+        ),
+        _write_json(
+            output_dir / "affected_evidence.json",
+            bundle.affected_evidence,
+        ),
+        _write_json(
+            output_dir / "allowed_model_registry.json",
+            bundle.allowed_model_registry,
+        ),
+        _write_json(output_dir / "allowed_tools.json", {"tools": ALLOWED_TOOLS}),
+        _write_json(output_dir / "context_manifest.json", bundle.manifest),
+    ]
+    schema_name = (
+        "llm_judgment_patch_v1"
+        if bundle.previous_judgment is not None
+        else "llm_judgment_v1"
+    )
+    schema_target = output_dir / f"{schema_name}.schema.json"
+    shutil.copyfile(
+        PROJECT_ROOT / "schemas" / "valuation" / f"{schema_name}.json",
+        schema_target,
+    )
+    written.append(schema_target)
+    if bundle.previous_judgment is not None:
+        written.append(
+            _write_json(
+                output_dir / "previous_judgment.json",
+                bundle.previous_judgment,
+            )
+        )
+    return written
+
+
+def estimate_tokens(text: str) -> int:
+    return max(1, math.ceil(len(text) / 3))
+
+
+def _stable_prompt(*, previous: bool) -> str:
+    output = "llm_judgment_patch_v1" if previous else "llm_judgment_v1"
+    return (
+        "你是估值判断层。只能使用当前工作目录内的 packet summary、"
+        "change set、上一版相关 judgment 和按需查询的证据。\n"
+        "禁止联网，禁止猜测缺失事实，禁止输出合理价格、倍数、"
+        "安全边际、收益率或排名。\n"
+        f"只输出符合 {output} 的 JSON。所有关键判断必须带 evidence_refs。\n"
+        "只更新受到本次变更影响的字段；未变化内容不得重写。"
+    )
+
+
+def _variable_context(
+    *,
+    packet_summary: dict[str, Any],
+    change_set: dict[str, Any],
+    previous_judgment: dict[str, Any] | None,
+    evidence: dict[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "packet_summary="
+            + json.dumps(
+                packet_summary,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            "change_set="
+            + json.dumps(
+                change_set,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            "previous_judgment="
+            + (
+                json.dumps(
+                    previous_judgment,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                if previous_judgment is not None
+                else "null"
+            ),
+            "affected_evidence="
+            + json.dumps(
+                evidence,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        )
+    )
+
+
+def _filter_previous_judgment(
+    judgment: dict[str, Any],
+    affected_sections: set[str],
+) -> dict[str, Any]:
+    selected: dict[str, Any] = {}
+    if affected_sections & {"quality", "cycle", "conclusion"}:
+        for key in ("path_decision", "quality_judgment", "warnings"):
+            if key in judgment:
+                selected[key] = judgment[key]
+    if affected_sections & {"model_analysis", "valuation", "risks", "conclusion"}:
+        for key in ("assumptions", "model_selection", "warnings"):
+            if key in judgment:
+                selected[key] = judgment[key]
+    selected["schema_version"] = judgment.get("schema_version", "1.0")
+    selected["packet_sha256"] = judgment.get("packet_sha256", "")
+    return selected
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> Path:
+    return _write_text(
+        path,
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+    )
+
+
+def _write_text(path: Path, text: str) -> Path:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
+    return path

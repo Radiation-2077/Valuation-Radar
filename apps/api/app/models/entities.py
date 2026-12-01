@@ -356,6 +356,26 @@ class FactObservation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
+class AnalysisSectionCache(Base):
+    __tablename__ = "analysis_section_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey("instruments.id", ondelete="CASCADE"),
+        index=True,
+    )
+    section_key: Mapped[str] = mapped_column(String(100), index=True)
+    content_json: Mapped[dict[str, Any]] = mapped_column(JSON)
+    input_refs_json: Mapped[list[str]] = mapped_column(JSON)
+    input_hashes_json: Mapped[dict[str, str]] = mapped_column(JSON)
+    model_versions_json: Mapped[dict[str, str]] = mapped_column(JSON)
+    text_sha256: Mapped[str] = mapped_column(String(64))
+    created_from_run_id: Mapped[str] = mapped_column(String(100), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    invalidation_reason: Mapped[str] = mapped_column(String(300), default="")
+
+
 class ScheduleSetting(TimestampMixin, Base):
     __tablename__ = "schedule_settings"
 
@@ -411,6 +431,18 @@ class AiRun(Base):
     stderr: Mapped[str] = mapped_column(Text, default="")
     error_code: Mapped[str | None] = mapped_column(String(50), index=True)
     error_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    input_packet_sha256: Mapped[str | None] = mapped_column(String(100))
+    prompt_sha256: Mapped[str | None] = mapped_column(String(100))
+    output_sha256: Mapped[str | None] = mapped_column(String(100))
+    model_name: Mapped[str | None] = mapped_column(String(100))
+    model_version: Mapped[str | None] = mapped_column(String(100))
+    call_type: Mapped[str | None] = mapped_column(String(30))
+    context_manifest_path: Mapped[str | None] = mapped_column(String(500))
+    context_manifest_sha256: Mapped[str | None] = mapped_column(String(100))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    cached_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    affected_sections_json: Mapped[list[str] | None] = mapped_column(JSON)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)

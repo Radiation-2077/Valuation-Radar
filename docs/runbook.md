@@ -100,6 +100,18 @@ node scripts/python.mjs -m app.cli prepare-valuation \
 
 若命令以退出码 2 结束，查看 `collection_result.json` 的 `blocking_errors`；不会生成 packet 或 summary。
 
+证据查询：
+
+```bash
+node scripts/python.mjs -m app.cli evidence fact --id fact:123
+node scripts/python.mjs -m app.cli evidence metric \
+  --packet storage/runs/run-20261201-001/valuation_packet.json --id metric:pb
+node scripts/python.mjs -m app.cli evidence snippet \
+  --snapshot-id snap:456 --locator 'result.data[0].PARENTNETPROFIT'
+```
+
+snippet 最大返回 4000 字符；超限时响应标记 `truncated=true`。
+
 ## 数据库迁移
 
 ```bash
@@ -142,6 +154,8 @@ pnpm test:e2e
 | 财务事实状态为 `conflicted` | 检查两个来源的报告期、单位和原始 locator，不要手工改成平均值 |
 | 中报/季报被当成全年 | 检查 `period_type`，中报和季报应为 `ytd`；TTM 只能由派生指标计算 |
 | packet 准备返回 blocked | 查看 `collection_result.json` 的必需事实、时效、冲突和快照完整性错误 |
+| judgment patch 被拒绝 | 检查 `base_judgment_sha256`、`packet_sha256` 和是否尝试修改受保护字段 |
+| 章节缓存未命中 | 检查 input hash、model version 和 invalidated_at，不要仅凭 section key 复用 |
 | Codex 退出码非零 | 查看 `codex.stderr.log`、`ai_runs` 和 `codex login status` |
 | Codex 提示找不到 Skill | 按 [Codex Skill 安装](CODEX_SKILLS.md) 检查全局链接 |
 | API 不可达 | 检查 `127.0.0.1:8000/health` 和 `pnpm dev:api` 日志 |

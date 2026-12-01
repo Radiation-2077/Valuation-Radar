@@ -50,6 +50,7 @@ The database is the source of truth for web queries. Valuation cards are an impo
 | `source_snapshots` | Raw response content, hashes, timing, and validation status |
 | `adapter_health` | Consecutive failures and cooldown state per provider adapter |
 | `fact_observations` | Immutable normalized facts with period, basis, unit, and lineage |
+| `analysis_section_cache` | Section reuse gated by input hashes and model versions |
 | `valuation_packet` files | Frozen model input and source references after quality gating |
 | `ranking_runs` / `ranking_entries` | Ranking runs and four-dimensional score snapshots |
 | `schedule_settings` | Automatic update schedules |
@@ -102,6 +103,27 @@ Each model execution produces:
 - `calculation_trace`: model versions, input hashes, all nodes, and a trace hash.
 
 The registry currently includes safety margin, expected return, position tranches, PB-ROE, normalized-earnings PE, EV/EBITDA, ETF harmonic PB, NAV premium/discount, index percentile, Gordon, PEG, P/EV, and A/H premium decomposition. Model results are not yet connected to card assembly.
+
+## Incremental LLM context
+
+`change_detector` runs in two phases:
+
+- pre-model: price, financial-period, restatement, formula-version, and classification changes determine whether a judgment LLM call is required;
+- post-model: actual model outputs, conclusion thresholds, and risk logic determine whether narrative sections must be refreshed.
+
+When an LLM is required, the context directory contains only the packet summary, pre-model change set, filtered prior judgment, affected evidence, allowed models/tools, and prompt. The full packet, unchanged sections, and all source snapshots are excluded.
+
+A section cache entry is reusable only when its input hashes and model versions match. A judgment patch must match the base judgment and packet hashes and may modify only allowed judgment fields.
+
+Read-only evidence queries:
+
+```bash
+node scripts/python.mjs -m app.cli evidence fact --id fact:123
+node scripts/python.mjs -m app.cli evidence metric \
+  --packet storage/runs/run-x/valuation_packet.json --id metric:pb
+node scripts/python.mjs -m app.cli evidence snippet \
+  --snapshot-id snap:456 --locator 'result.data[0].PARENTNETPROFIT'
+```
 
 ## Failure policy
 

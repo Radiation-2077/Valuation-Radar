@@ -100,6 +100,18 @@ node scripts/python.mjs -m app.cli prepare-valuation \
 
 If the command exits with code 2, inspect `blocking_errors` in `collection_result.json`; no packet or summary is generated.
 
+Evidence queries:
+
+```bash
+node scripts/python.mjs -m app.cli evidence fact --id fact:123
+node scripts/python.mjs -m app.cli evidence metric \
+  --packet storage/runs/run-20261201-001/valuation_packet.json --id metric:pb
+node scripts/python.mjs -m app.cli evidence snippet \
+  --snapshot-id snap:456 --locator 'result.data[0].PARENTNETPROFIT'
+```
+
+Snippets are capped at 4,000 characters and return `truncated=true` when clipped.
+
 ## Database migrations
 
 ```bash
@@ -142,6 +154,8 @@ pnpm test:e2e
 | A financial fact is `conflicted` | Inspect the two sources' periods, units, and raw locators; never replace it with an average |
 | Interim data is treated as annual | Check `period_type`; interim and quarterly reports must remain `ytd`, with TTM derived separately |
 | Packet preparation is blocked | Inspect required facts, freshness, conflicts, and snapshot-integrity errors in `collection_result.json` |
+| A judgment patch is rejected | Check `base_judgment_sha256`, `packet_sha256`, and whether a protected field was modified |
+| A section cache entry is not reusable | Check input hashes, model versions, and `invalidated_at`; do not reuse by section key alone |
 | Codex exits with a non-zero code | Inspect `codex.stderr.log`, `ai_runs`, and `codex login status` |
 | Codex reports that a Skill cannot be found | Check global links using [Codex Skill setup](CODEX_SKILLS.md) |
 | The API is unreachable | Check `127.0.0.1:8000/health` and the `pnpm dev:api` logs |

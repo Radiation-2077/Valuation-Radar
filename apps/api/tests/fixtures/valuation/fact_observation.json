@@ -20,7 +20,7 @@
   "backtest_eligible": true,
   "source_snapshot_id": "snap:eastmoney-indicators",
   "source_attempt_id": "attempt:eastmoney-indicators",
-  "source_locator": "Data[0].TOTALOPERATEREVE",
+  "source_locator": "result.data[0].TOTALOPERATEREVE",
   "parser_version": "eastmoney.financials.1.0.0",
   "quality_status": "crosschecked",
   "revision_of": null,

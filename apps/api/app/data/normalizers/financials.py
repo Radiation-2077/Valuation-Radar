@@ -83,7 +83,7 @@ def normalize_financial_rows(
                     backtest_eligible=available_at_basis == "notice_date",
                     source_snapshot_id=source_snapshot_id,
                     source_attempt_id=source_attempt_id,
-                    source_locator=f"Data[{index}].{field_name}",
+                    source_locator=f"result.data[{index}].{field_name}",
                     parser_version=FINANCIAL_PARSER_VERSION,
                     quality_status="single_source",
                     metadata={

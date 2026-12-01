@@ -57,7 +57,7 @@ def normalize_valuation_history_rows(
                     backtest_eligible=False,
                     source_snapshot_id=source_snapshot_id,
                     source_attempt_id=source_attempt_id,
-                    source_locator=f"Data[{index}].{field_name}",
+                    source_locator=f"result.data[{index}].{field_name}",
                     parser_version=VALUATION_PARSER_VERSION,
                     quality_status="single_source",
                     metadata={
@@ -117,7 +117,7 @@ def normalize_component_rows(
                     unit="%",
                     numeric_value=weight,
                     text_value=None,
-                    source_locator=f"Data[{index}].WEIGHT_PCT",
+                    source_locator=f"result.data[{index}].WEIGHT_PCT",
                 )
             )
         if pb is not None:
@@ -128,7 +128,7 @@ def normalize_component_rows(
                     unit="x",
                     numeric_value=pb,
                     text_value=None,
-                    source_locator=f"Data[{index}].PB",
+                    source_locator=f"result.data[{index}].PB",
                 )
             )
     return drafts

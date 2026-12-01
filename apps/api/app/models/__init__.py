@@ -1,6 +1,7 @@
 from app.models.entities import (
     AdapterHealth,
     AiRun,
+    AnalysisSectionCache,
     FactObservation,
     Instrument,
     JobRun,
@@ -19,6 +20,7 @@ from app.models.entities import (
 __all__ = [
     "AdapterHealth",
     "AiRun",
+    "AnalysisSectionCache",
     "FactObservation",
     "Instrument",
     "JobRun",

@@ -57,7 +57,7 @@ def normalize_dividend_rows(
                     unit="%",
                     numeric_value=dividend_ratio * 100,
                     text_value=None,
-                    source_locator=f"Data[{index}].DIVIDENT_RATIO",
+                    source_locator=f"result.data[{index}].DIVIDENT_RATIO",
                 )
             )
         pretax_bonus = _number(row.get("PRETAX_BONUS_RMB"))
@@ -69,7 +69,7 @@ def normalize_dividend_rows(
                     unit="CNY/share",
                     numeric_value=pretax_bonus / 10,
                     text_value=None,
-                    source_locator=f"Data[{index}].PRETAX_BONUS_RMB",
+                    source_locator=f"result.data[{index}].PRETAX_BONUS_RMB",
                 )
             )
         plan = row.get("IMPL_PLAN_PROFILE")
@@ -81,7 +81,7 @@ def normalize_dividend_rows(
                     unit="text",
                     numeric_value=None,
                     text_value=plan,
-                    source_locator=f"Data[{index}].IMPL_PLAN_PROFILE",
+                    source_locator=f"result.data[{index}].IMPL_PLAN_PROFILE",
                 )
             )
     return drafts

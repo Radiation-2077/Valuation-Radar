@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     quote_retry_backoff_seconds: list[float] = Field(
         default_factory=lambda: [0.5, 1.5]
     )
+    judgment_context_max_tokens: int = Field(default=8_000, gt=0)
+    section_evidence_max_tokens: int = Field(default=4_000, gt=0)
+    narrative_context_max_tokens: int = Field(default=4_000, gt=0)
     frontend_dist: Path = PROJECT_ROOT / "apps" / "web" / "dist"
     storage_root: Path = PROJECT_ROOT / "storage"
 

@@ -50,6 +50,7 @@
 | `source_snapshots` | 原始响应内容、哈希、时效和验证状态 |
 | `adapter_health` | provider adapter 的连续失败与冷却状态 |
 | `fact_observations` | 具体期间、口径和来源上的不可变标准化事实 |
+| `analysis_section_cache` | 带输入哈希和模型版本约束的章节复用缓存 |
 | `valuation_packet` 文件 | 通过 quality gate 后冻结的模型输入与来源引用 |
 | `ranking_runs` / `ranking_entries` | 每轮排名及四维评分快照 |
 | `schedule_settings` | 自动更新计划 |
@@ -102,6 +103,27 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 - `calculation_trace`：模型版本、输入哈希、全部节点和 trace 哈希。
 
 当前已注册安全边际、预期收益、仓位节奏、PB-ROE、正常化盈利 PE、EV/EBITDA、ETF 调和 PB、净值折溢价、指数分位、Gordon、PEG、P/EV 和 A/H 溢价分解模型。模型结果尚未接入卡片组装。
+
+## 增量 LLM 上下文
+
+`change_detector` 在模型执行前后分两次判断：
+
+- pre-model：价格、财务期间、重述、公式版本和路径分类变化决定是否需要 judgment LLM；
+- post-model：实际模型输出、结论阈值和风险逻辑决定是否需要刷新叙述章节。
+
+需要 LLM 时，上下文目录只写 packet summary、pre-model change set、筛选后的上一版 judgment、受影响证据、允许的模型/工具和 prompt。完整 packet、未变化章节和全量快照不会进入 LLM 工作目录。
+
+章节缓存只有在输入哈希和模型版本全部一致时才能复用。judgment patch 必须匹配当前 judgment 与 packet 的基准哈希，并且只能修改允许的判断字段。
+
+只读证据查询：
+
+```bash
+node scripts/python.mjs -m app.cli evidence fact --id fact:123
+node scripts/python.mjs -m app.cli evidence metric \
+  --packet storage/runs/run-x/valuation_packet.json --id metric:pb
+node scripts/python.mjs -m app.cli evidence snippet \
+  --snapshot-id snap:456 --locator 'result.data[0].PARENTNETPROFIT'
+```
 
 ## 失败策略
 
