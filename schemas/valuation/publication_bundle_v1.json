@@ -87,6 +87,26 @@
             }
           ]
         },
+        "assembly_input": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/artifact"
+            }
+          ]
+        },
+        "llm_usage": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/artifact"
+            }
+          ]
+        },
         "llm_judgment": {
           "$ref": "#/$defs/artifact"
         },

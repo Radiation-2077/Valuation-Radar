@@ -298,6 +298,24 @@ def card_section_key(section_or_role: Mapping[str, Any] | str, market: str | Non
     return role if market in {None, "common"} else f"{role}:{market}"
 
 
+def build_card_assembly_input(
+    *,
+    market_sources: list[dict[str, Any]],
+    macro_refs: Mapping[str, str],
+    generated_at: str,
+    reusable_sections: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "schema_version": "1.0",
+        "generated_at": generated_at,
+        "macro_refs": dict(macro_refs),
+        "market_sources": copy.deepcopy(market_sources),
+        "reusable_sections": copy.deepcopy(dict(reusable_sections or {})),
+    }
+    validate_contract("card_assembly_input_v1", payload)
+    return payload
+
+
 def build_card_validation_report(
     *,
     run_id: str,

@@ -46,6 +46,8 @@
 - 财务事实核验：收入与归母净利润分别从财务指标和利润表接口解析，冲突时保留双方并标记 `conflicted`，不会自动挑一个值。
 - 估值包质量闸门：`prepare-valuation` 按资产路径检查必需事实、时效、跨源核验和快照完整性，通过后生成可哈希复现的 packet 与压缩摘要。
 - 确定性模型引擎：模型公式、版本、参数边界和展示 LaTeX 统一注册，执行结果包含输入哈希和逐节点 calculation trace。
+- 确定性卡片与发布包：卡片只从 packet、judgment 和模型输出组装，发布包提供规范化 JSON、逐文件哈希、bundle 哈希、快照完整性和数据库失败孤儿标记。
+- 离线审计能力：支持 run replay、trace 输入引用校验、两次 run 的 fact/假设/模型/文字差异、chapter 复用原因、token 预算和 blocked 证据链诊断。
 - 增量判断边界：变更检测分 pre-model 与 post-model 两阶段，按输入哈希和模型版本复用章节，并支持受基准哈希保护的 judgment patch 与只读 evidence 查询。
 - 无网络判断执行：Codex judgment 使用独立执行器并禁用网络，只接受完整 judgment、增量 patch 或结构化 blocked envelope。
 - judgment 准入校验：路径必须在 packet 候选内，模型必须属于当前路径 registry，假设必须落在配置范围，证据引用必须可解析。

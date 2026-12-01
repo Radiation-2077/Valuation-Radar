@@ -45,6 +45,10 @@ def publish_candidate_run(
     bundle_card = artifacts.get("card")
     if not isinstance(bundle_card, dict) or bundle_card != report.raw_card:
         raise ValuationRunStateError("bundle card does not match report raw_card")
+    if not isinstance(artifacts.get("assembly_input"), dict):
+        raise ValuationRunStateError(
+            "new candidates require card_assembly_input_v1"
+        )
     try:
         validate_v1_2_card(bundle_card)
     except CardContractError as exc:

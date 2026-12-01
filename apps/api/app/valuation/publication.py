@@ -25,13 +25,15 @@ ARTIFACT_FILES = {
     "change_set_pre_model": "change_set.pre_model.json",
     "change_set": "change_set.json",
     "context_manifest": "context_manifest.json",
+    "assembly_input": "card_assembly_input.json",
+    "llm_usage": "llm_usage.json",
     "llm_judgment": "llm_judgment.json",
     "model_results": "model_results.json",
     "calculation_trace": "calculation_trace.json",
     "card": "card.json",
     "validation_report": "validation_report.json",
 }
-OPTIONAL_ARTIFACTS = {"context_manifest"}
+OPTIONAL_ARTIFACTS = {"context_manifest", "assembly_input", "llm_usage"}
 BUNDLE_FILENAME = "publication_bundle.json"
 BUNDLE_ALGORITHM = "sha256-canonical-manifest-v1"
 class PublicationError(ValueError):
@@ -277,6 +279,8 @@ def _verify_lineage(
     card = _object_artifact(artifacts, "card")
     validation = _object_artifact(artifacts, "validation_report")
     collection = _object_artifact(artifacts, "collection_result")
+    assembly_input = artifacts.get("assembly_input")
+    llm_usage = artifacts.get("llm_usage")
     try:
         validate_contract("run_manifest_v1", run_manifest)
         validate_contract("collection_result_v1", collection)
@@ -285,6 +289,10 @@ def _verify_lineage(
         validate_contract("calculation_trace_v1", trace)
         validate_contract("validation_report_v1", validation)
         validate_v1_2_card(card)
+        if assembly_input is not None:
+            validate_contract("card_assembly_input_v1", assembly_input)
+        if llm_usage is not None:
+            validate_contract("llm_usage_v1", llm_usage)
     except (PacketContractError, CardContractError) as exc:
         raise PublicationError(
             "bundle_artifact_contract_failed",
@@ -342,6 +350,19 @@ def _verify_lineage(
         raise PublicationError(
             "bundle_lineage_mismatch",
             "card name does not match packet instrument",
+        )
+    if (
+        assembly_input is not None
+        and assembly_input.get("generated_at") != card.get("generated_at")
+    ):
+        raise PublicationError(
+            "bundle_lineage_mismatch",
+            "card assembly input generated_at does not match card",
+        )
+    if llm_usage is not None and llm_usage.get("run_id") != manifest["run_id"]:
+        raise PublicationError(
+            "bundle_lineage_mismatch",
+            "LLM usage summary belongs to another run",
         )
     if validation.get("run_id") != manifest["run_id"]:
         raise PublicationError(

@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/card_assembly_input_v1.json",
+  "title": "Card assembly input v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "macro_refs",
+    "market_sources",
+    "reusable_sections"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "macro_refs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rf_cny",
+        "rf_usd",
+        "usd_cny",
+        "hkd_cny",
+        "as_of"
+      ],
+      "properties": {
+        "rf_cny": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rf_usd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "usd_cny": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hkd_cny": {
+          "type": "string",
+          "minLength": 1
+        },
+        "as_of": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "market_sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "market",
+          "code",
+          "currency",
+          "price_ref",
+          "fair_low_ref",
+          "fair_mid_ref",
+          "fair_high_ref",
+          "pe_ref",
+          "pb_ref",
+          "dividend_yield_after_tax_ref",
+          "percentile_ref",
+          "safety_margin_ref",
+          "downside_ref",
+          "expected_return_refs",
+          "tranche_refs"
+        ],
+        "properties": {
+          "market": {
+            "enum": [
+              "A",
+              "H",
+              "US",
+              "CN"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1
+          },
+          "price_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "fair_low_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "fair_mid_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "fair_high_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "pe_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "pb_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "dividend_yield_after_tax_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "percentile_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "safety_margin_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "downside_ref": {
+            "$ref": "#/$defs/ref"
+          },
+          "expected_return_refs": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "dividend",
+              "growth",
+              "valuation",
+              "fx",
+              "total"
+            ],
+            "properties": {
+              "dividend": {
+                "$ref": "#/$defs/ref"
+              },
+              "growth": {
+                "$ref": "#/$defs/ref"
+              },
+              "valuation": {
+                "$ref": "#/$defs/ref"
+              },
+              "fx": {
+                "$ref": "#/$defs/ref"
+              },
+              "total": {
+                "$ref": "#/$defs/ref"
+              }
+            }
+          },
+          "tranche_refs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "price_ref",
+                "allocation_ref"
+              ],
+              "properties": {
+                "price_ref": {
+                  "$ref": "#/$defs/ref"
+                },
+                "allocation_ref": {
+                  "$ref": "#/$defs/ref"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reusable_sections": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    }
+  },
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

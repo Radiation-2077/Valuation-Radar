@@ -3,6 +3,8 @@ from __future__ import annotations
 from app.valuation.contracts import ModelDefinition
 from app.valuation.models.common import (
     EXPECTED_RETURN_DEFINITION,
+    MAX_DRAWDOWN_DEFINITION,
+    POSITION_PRICE_LADDER_DEFINITION,
     POSITION_TRANCHES_DEFINITION,
     SAFETY_MARGIN_DEFINITION,
 )
@@ -22,7 +24,7 @@ from app.valuation.models.etf import (
 from app.valuation.models.financial import PB_ROE_DEFINITION, PEV_DEFINITION
 from app.valuation.models.stable import GORDON_DEFINITION, PEG_DEFINITION
 
-REGISTRY_VERSION = "1.0.0"
+REGISTRY_VERSION = "1.1.0"
 
 MODEL_REGISTRY: dict[str, ModelDefinition] = {
     definition.model_id: definition
@@ -30,6 +32,8 @@ MODEL_REGISTRY: dict[str, ModelDefinition] = {
         SAFETY_MARGIN_DEFINITION,
         EXPECTED_RETURN_DEFINITION,
         POSITION_TRANCHES_DEFINITION,
+        POSITION_PRICE_LADDER_DEFINITION,
+        MAX_DRAWDOWN_DEFINITION,
         PB_ROE_DEFINITION,
         NORMALIZED_PE_DEFINITION,
         EV_EBITDA_DEFINITION,

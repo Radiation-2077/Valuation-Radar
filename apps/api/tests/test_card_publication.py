@@ -3,7 +3,10 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from datetime import UTC, datetime
+import os
+import subprocess
+import sys
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,27 +17,37 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.base import Base
 from app.llm.judgment import JudgmentCarryForwardError, carry_forward_judgment
-from app.models import Instrument
+from app.models import (
+    Instrument,
+    SourceFetchAttempt,
+    SourceSnapshot,
+    ValuationRun,
+)
 from app.services.importer import import_candidate_card
 from app.services.reviews import approve_review, reject_review
+from app.services.run_diagnostics import explain_blocked_run
 from app.services.valuation_runs import publish_candidate_run
 from app.valuation.card_builder import (
     CardAssemblyBlocked,
     assemble_card,
+    build_card_assembly_input,
     build_card_validation_report,
 )
 from app.valuation.contracts import ModelInputs
 from app.valuation.engine import (
     build_calculation_trace,
+    execute_models_cached,
     run_model,
     sha256_json,
 )
 from app.valuation.models.common import (
     EXPECTED_RETURN_DEFINITION,
+    MAX_DRAWDOWN_DEFINITION,
+    POSITION_PRICE_LADDER_DEFINITION,
     POSITION_TRANCHES_DEFINITION,
     SAFETY_MARGIN_DEFINITION,
 )
-from app.valuation.models.financial import PB_ROE_DEFINITION
+from app.valuation.models.financial import PB_ROE_DEFINITION, PEV_DEFINITION
 from app.valuation.publication import (
     BUNDLE_FILENAME,
     PublicationError,
@@ -42,6 +55,13 @@ from app.valuation.publication import (
     canonical_json_bytes,
     publish_publication_bundle,
     verify_publication_bundle,
+)
+from app.valuation.registry import REGISTRY_VERSION
+from app.valuation.replay import (
+    diff_publication_bundles,
+    read_context_budget,
+    replay_publication,
+    verify_trace,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -67,40 +87,18 @@ def _model_inputs(
     )
 
 
-def _add_model_node(
-    result: dict[str, Any],
-    node_id: str,
-    output: float,
-) -> None:
-    result["outputs"][node_id.rsplit(".", 1)[-1]] = output
-    result["nodes"].append(
-        {
-            "node_id": node_id,
-            "kind": "result",
-            "formula_id": None,
-            "inputs": {
-                "source": "fact:quote-a",
-            },
-            "output": output,
-            "output_hash": sha256_json(
-                {
-                    "node_id": node_id,
-                    "formula_id": None,
-                    "inputs": {"source": "fact:quote-a"},
-                    "output": output,
-                }
-            ),
-        }
-    )
-
-
-def _model_results() -> list[dict[str, Any]]:
+def _model_results(
+    *,
+    current_price: float = 10.5,
+    growth: float = 3.0,
+    run_id: str = RUN_ID,
+) -> list[dict[str, Any]]:
     pb_roe = run_model(
         PB_ROE_DEFINITION,
         _model_inputs(
             {
                 "roe": 12.0,
-                "growth": 3.0,
+                "growth": growth,
                 "required_return": 9.0,
                 "book_value_per_share": 17.3333333333,
             },
@@ -111,26 +109,36 @@ def _model_results() -> list[dict[str, Any]]:
                 "book_value_per_share": "fact:book-value",
             },
         ),
-        run_id=RUN_ID,
+        run_id=run_id,
     )
-    _add_model_node(pb_roe, "pb_roe.fair_price_low", 22.0)
-    _add_model_node(pb_roe, "pb_roe.fair_price_mid", 26.0)
-    _add_model_node(pb_roe, "pb_roe.fair_price_high", 30.0)
-    _add_model_node(pb_roe, "pb_roe.tranche_price_valuation", 10.5)
-    _add_model_node(pb_roe, "pb_roe.tranche_price_evidence", 20.0)
-    _add_model_node(pb_roe, "pb_roe.tranche_price_stabilization", 18.0)
-    _add_model_node(pb_roe, "pb_roe.tranche_price_catalyst", 16.0)
-    _add_model_node(pb_roe, "pb_roe.max_drawdown_pct", -25.0)
+    pev = run_model(
+        PEV_DEFINITION,
+        _model_inputs(
+            {
+                "ev_per_share": 20.0,
+                "pev_low": 1.1,
+                "pev_mid": 1.3,
+                "pev_high": 1.5,
+            },
+            refs={
+                "ev_per_share": "fact:book-value",
+                "pev_low": "assumption:pev_low",
+                "pev_mid": "assumption:pev_mid",
+                "pev_high": "assumption:pev_high",
+            },
+        ),
+        run_id=run_id,
+    )
     safety = run_model(
         SAFETY_MARGIN_DEFINITION,
         _model_inputs(
-            {"fair_value": 26.0, "current_price": 10.5},
+            {"fair_value": 26.0, "current_price": current_price},
             refs={
-                "fair_value": "model:pb_roe.outputs.fair_price_mid",
+                "fair_value": "model:pev_sensitivity.outputs.fair_price_mid",
                 "current_price": "fact:quote-a",
             },
         ),
-        run_id=RUN_ID,
+        run_id=run_id,
     )
     expected = run_model(
         EXPECTED_RETURN_DEFINITION,
@@ -145,17 +153,39 @@ def _model_results() -> list[dict[str, Any]]:
                 "dividend": "metric:dividend-yield",
                 "growth": "assumption:long_term_growth",
                 "fx": "macro:hkd_cny",
-                "valuation": "model:pb_roe.outputs.fair_price_mid",
+                "valuation": "model:pev_sensitivity.outputs.fair_price_mid",
             },
         ),
-        run_id=RUN_ID,
+        run_id=run_id,
     )
     position = run_model(
         POSITION_TRANCHES_DEFINITION,
         _model_inputs({}),
-        run_id=RUN_ID,
+        run_id=run_id,
     )
-    return [pb_roe, safety, expected, position]
+    ladder = run_model(
+        POSITION_PRICE_LADDER_DEFINITION,
+        _model_inputs(
+            {"current_price": current_price, "fair_low": 22.0},
+            refs={
+                "current_price": "fact:quote-a",
+                "fair_low": "model:pev_sensitivity.outputs.fair_price_low",
+            },
+        ),
+        run_id=run_id,
+    )
+    drawdown = run_model(
+        MAX_DRAWDOWN_DEFINITION,
+        _model_inputs(
+            {"stress_value": 7.9, "current_price": current_price},
+            refs={
+                "stress_value": "assumption:stress_value",
+                "current_price": "fact:quote-a",
+            },
+        ),
+        run_id=run_id,
+    )
+    return [pb_roe, pev, safety, expected, position, ladder, drawdown]
 
 
 def _source_refs() -> list[dict[str, Any]]:
@@ -165,15 +195,15 @@ def _source_refs() -> list[dict[str, Any]]:
             "code": "600000.SH",
             "currency": "CNY",
             "price_ref": "fact:quote-a",
-            "fair_low_ref": "model:pb_roe.outputs.fair_price_low",
-            "fair_mid_ref": "model:pb_roe.outputs.fair_price_mid",
-            "fair_high_ref": "model:pb_roe.outputs.fair_price_high",
+            "fair_low_ref": "model:pev_sensitivity.outputs.fair_price_low",
+            "fair_mid_ref": "model:pev_sensitivity.outputs.fair_price_mid",
+            "fair_high_ref": "model:pev_sensitivity.outputs.fair_price_high",
             "pe_ref": "metric:pe",
             "pb_ref": "metric:pb",
             "dividend_yield_after_tax_ref": "metric:dividend-yield",
             "percentile_ref": "metric:valuation-percentile",
             "safety_margin_ref": "model:safety_margin.outputs.safety_margin",
-            "downside_ref": "model:pb_roe.outputs.max_drawdown_pct",
+            "downside_ref": "model:maximum_drawdown.outputs.max_drawdown_pct",
             "expected_return_refs": {
                 "dividend": "model:expected_return_total.outputs.dividend",
                 "growth": "model:expected_return_total.outputs.growth",
@@ -183,27 +213,25 @@ def _source_refs() -> list[dict[str, Any]]:
             },
             "tranche_refs": [
                 {
-                    "price_ref": "model:pb_roe.outputs.tranche_price_valuation",
+                    "price_ref": "model:position_price_ladder.outputs.tranche_price_1",
                     "allocation_ref": (
                         "model:position_tranches.outputs.tranche_valuation"
                     ),
                 },
                 {
-                    "price_ref": "model:pb_roe.outputs.tranche_price_evidence",
+                    "price_ref": "model:position_price_ladder.outputs.tranche_price_2",
                     "allocation_ref": (
                         "model:position_tranches.outputs.tranche_evidence"
                     ),
                 },
                 {
-                    "price_ref": (
-                        "model:pb_roe.outputs.tranche_price_stabilization"
-                    ),
+                    "price_ref": "model:position_price_ladder.outputs.tranche_price_3",
                     "allocation_ref": (
                         "model:position_tranches.outputs.tranche_stabilization"
                     ),
                 },
                 {
-                    "price_ref": "model:pb_roe.outputs.tranche_price_catalyst",
+                    "price_ref": "model:position_price_ladder.outputs.tranche_price_4",
                     "allocation_ref": (
                         "model:position_tranches.outputs.tranche_catalyst"
                     ),
@@ -657,9 +685,11 @@ def _artifacts(
     judgment: dict[str, Any],
     model_results: list[dict[str, Any]],
     card: dict[str, Any],
+    *,
+    run_id: str = RUN_ID,
 ) -> dict[str, Any]:
     collection = copy.deepcopy(load_fixture("collection_accepted_fallback"))
-    collection["run_id"] = RUN_ID
+    collection["run_id"] = run_id
     collection["as_of"] = "2026-11-28"
     collection["accepted_fact_ids"] = [
         fact["fact_id"] for fact in packet["facts"]
@@ -675,14 +705,14 @@ def _artifacts(
     )
     summary = summarize_packet(packet)
     trace = build_calculation_trace(
-        run_id=RUN_ID,
+        run_id=run_id,
         model_results=model_results,
-        registry_version="1.0.0",
+        registry_version=REGISTRY_VERSION,
     )
     run_manifest = copy.deepcopy(load_fixture("run_manifest_accepted"))
     run_manifest.update(
         {
-            "run_id": RUN_ID,
+            "run_id": run_id,
             "instrument_id": 101,
             "analysis_date": "2026-11-28",
             "as_of": "2026-11-28",
@@ -691,15 +721,27 @@ def _artifacts(
             "collection_result_sha256": collection["collection_result_sha256"],
             "packet_sha256": packet["packet_sha256"],
             "bundle_sha256": None,
+            "registry_version": REGISTRY_VERSION,
             "blocking_error": None,
         }
     )
     validation_report = build_card_validation_report(
-        run_id=RUN_ID,
+        run_id=run_id,
         card=card,
         packet=packet,
         judgment=judgment,
         model_results=model_results,
+    )
+    assembly_input = build_card_assembly_input(
+        market_sources=_source_refs(),
+        macro_refs={
+            "rf_cny": "fact:rf-cny",
+            "rf_usd": "fact:rf-usd",
+            "usd_cny": "fact:fx-usd-cny",
+            "hkd_cny": "fact:fx-hkd-cny",
+            "as_of": "fact:rf-cny",
+        },
+        generated_at=card["generated_at"],
     )
     return {
         "run_manifest": run_manifest,
@@ -710,9 +752,394 @@ def _artifacts(
         "change_set_pre_model": load_fixture("change_set_pre_model"),
         "change_set": load_fixture("change_set_final"),
         "context_manifest": load_fixture("context_manifest"),
+        "assembly_input": assembly_input,
         "llm_judgment": judgment,
+        "llm_usage": {
+            "schema_version": "1.0",
+            "run_id": run_id,
+            "calls": [
+                {
+                    "call_type": "judgment",
+                    "model_name": "codex",
+                    "model_version": "test",
+                    "prompt_sha256": "sha256:test-prompt",
+                    "input_tokens": 120,
+                    "cached_input_tokens": 20,
+                    "output_tokens": 30,
+                    "affected_sections": ["quality", "valuation"],
+                }
+            ],
+        },
         "model_results": model_results,
         "calculation_trace": trace,
         "card": card,
         "validation_report": validation_report,
     }
+
+
+def _publish_fixture_bundle(
+    tmp_path: Path,
+    *,
+    run_id: str = RUN_ID,
+    current_price: float = 10.5,
+    growth: float = 3.0,
+    llm_calls: bool = True,
+):
+    packet, snapshot_files = _augmented_packet()
+    packet["run_id"] = run_id
+    next(
+        fact
+        for fact in packet["facts"]
+        if fact["fact_id"] == "fact:quote-a"
+    )["value"] = current_price
+    packet["packet_sha256"] = sha256_json(
+        {**packet, "packet_sha256": ""}
+    )
+    judgment = _judgment(packet)
+    next(
+        assumption
+        for assumption in judgment["assumptions"]
+        if assumption["key"] == "long_term_growth"
+    )["value"] = growth
+    model_results = _model_results(
+        current_price=current_price,
+        growth=growth,
+        run_id=run_id,
+    )
+    card = _build_card(packet, judgment, model_results)
+    artifacts = _artifacts(
+        packet,
+        judgment,
+        model_results,
+        card,
+        run_id=run_id,
+    )
+    if not llm_calls:
+        artifacts["llm_usage"]["calls"] = []
+        artifacts["change_set"] = _price_only_change_set(packet)
+    publication = publish_publication_bundle(
+        output_root=tmp_path / "runs",
+        run_id=run_id,
+        instrument_id=101,
+        analysis_date="2026-11-28",
+        created_at=CREATED_AT,
+        artifacts=artifacts,
+        snapshot_files=snapshot_files,
+    )
+    return publication, artifacts
+
+
+def _price_only_change_set(packet: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema_version": "1.0",
+        "phase": "final",
+        "base_bundle_sha256": "sha256:previous",
+        "current_packet_sha256": packet["packet_sha256"],
+        "changes": [
+            {
+                "change_type": "price_changed",
+                "node_refs": ["fact:quote-a"],
+                "affected_metrics": ["current_price", "safety_margin"],
+                "affected_models": ["safety_margin", "position_price_ladder"],
+                "affected_sections": ["dashboard-a", "valuation-a"],
+                "materiality": "low",
+                "requires_judgment_llm": False,
+                "requires_narrative_refresh": False,
+                "reason": "仅现价变化，结论未跨档",
+            }
+        ],
+        "affected_sections": ["dashboard-a", "valuation-a"],
+        "requires_judgment_llm": False,
+        "requires_narrative_refresh": False,
+    }
+
+
+def test_trace_verification_replay_and_context_budget(tmp_path: Path) -> None:
+    publication, artifacts = _publish_fixture_bundle(tmp_path)
+    report = verify_trace(publication.path)
+    assert report["status"] == "passed"
+    assert report["model_cache_keys"]["pb_roe"].startswith("sha256:")
+
+    replay = replay_publication(publication.path, output_dir=tmp_path / "replay")
+    assert replay.card == artifacts["card"]
+    assert replay.trace == artifacts["calculation_trace"]
+    assert replay.source_hashes["card"] == sha256_json(artifacts["card"])
+    assert (tmp_path / "replay" / "card.json").is_file()
+
+    budget = read_context_budget(publication.path)
+    assert budget["usage"] == {
+        "available": True,
+        "calls": 1,
+        "input_tokens": 120,
+        "cached_input_tokens": 20,
+        "output_tokens": 30,
+    }
+
+
+def test_valuation_cli_verify_trace_and_replay(tmp_path: Path) -> None:
+    publication, _ = _publish_fixture_bundle(tmp_path)
+    environment = {
+        **os.environ,
+        "PYTHONPATH": str(ROOT / "apps" / "api"),
+    }
+    verified = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "app.cli",
+            "valuation",
+            "verify-trace",
+            "--bundle",
+            str(publication.path),
+        ],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert verified.returncode == 0, verified.stderr
+    assert json.loads(verified.stdout)["status"] == "passed"
+
+    replay_dir = tmp_path / "cli-replay"
+    replayed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "app.cli",
+            "valuation",
+            "replay",
+            "--bundle",
+            str(publication.path),
+            "--out",
+            str(replay_dir),
+        ],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert replayed.returncode == 0, replayed.stderr
+    assert json.loads(replayed.stdout)["status"] == "passed"
+    assert (replay_dir / "card.json").is_file()
+
+
+def test_trace_verification_detects_model_input_tampering(tmp_path: Path) -> None:
+    publication, _ = _publish_fixture_bundle(tmp_path)
+    model_results_path = publication.path / "model_results.json"
+    model_results = json.loads(model_results_path.read_text(encoding="utf-8"))
+    model_results[0]["input_values"]["roe"] = 13.0
+    model_results_path.write_bytes(canonical_json_bytes(model_results))
+
+    manifest_path = publication.path / BUNDLE_FILENAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    content = model_results_path.read_bytes()
+    manifest["files"]["model_results"] = {
+        "path": "model_results.json",
+        "bytes": len(content),
+        "sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+    }
+    manifest["bundle_sha256"] = bundle_hash(manifest)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+
+    report = verify_trace(publication.path)
+    assert report["status"] == "failed"
+    assert any(
+        failure["code"] == "model:pb_roe:input_hash"
+        for failure in report["failures"]
+    )
+
+
+def test_model_cache_only_recomputes_affected_model() -> None:
+    jobs = [
+        (
+            PB_ROE_DEFINITION,
+            _model_inputs(
+                {
+                    "roe": 12.0,
+                    "growth": 3.0,
+                    "required_return": 9.0,
+                    "book_value_per_share": 17.3333333333,
+                }
+            ),
+        ),
+        (
+            SAFETY_MARGIN_DEFINITION,
+            _model_inputs({"fair_value": 26.0, "current_price": 10.5}),
+        ),
+    ]
+    cache: dict[str, dict[str, Any]] = {}
+    _, _, first = execute_models_cached(
+        run_id="run:cache-1",
+        jobs=jobs,
+        registry_version=REGISTRY_VERSION,
+        cache=cache,
+    )
+    assert first.computed == ("pb_roe", "safety_margin")
+
+    changed_jobs = [
+        (
+            PB_ROE_DEFINITION,
+            _model_inputs(
+                {
+                    "roe": 12.0,
+                    "growth": 3.2,
+                    "required_return": 9.0,
+                    "book_value_per_share": 17.3333333333,
+                }
+            ),
+        ),
+        jobs[1],
+    ]
+    results, _, second = execute_models_cached(
+        run_id="run:cache-2",
+        jobs=changed_jobs,
+        registry_version=REGISTRY_VERSION,
+        cache=cache,
+    )
+    assert second.computed == ("pb_roe",)
+    assert second.reused == ("safety_margin",)
+    assert {result["run_id"] for result in results} == {"run:cache-2"}
+
+
+def test_run_diff_lists_fact_assumption_model_and_text_changes(
+    tmp_path: Path,
+) -> None:
+    previous, _ = _publish_fixture_bundle(tmp_path)
+    current, _ = _publish_fixture_bundle(
+        tmp_path,
+        run_id="run:financial-next",
+        current_price=10.0,
+        growth=3.2,
+    )
+    report = diff_publication_bundles(previous.path, current.path)
+    assert report["summary"]["facts"] >= 1
+    assert report["summary"]["assumptions"] >= 1
+    assert report["summary"]["model_outputs"] >= 1
+    assert report["summary"]["card_text"] >= 1
+    assert any(item["id"] == "fact:quote-a" for item in report["facts"])
+    assert any(
+        item["id"] == "long_term_growth"
+        for item in report["assumptions"]
+    )
+    assert any(
+        item["section"] == "dashboard:A"
+        for item in report["card_text"]
+    )
+    assert report["section_lineage"]["invalidated"]
+
+
+def test_price_only_run_diff_proves_zero_llm_calls(tmp_path: Path) -> None:
+    previous, _ = _publish_fixture_bundle(tmp_path)
+    current, _ = _publish_fixture_bundle(
+        tmp_path,
+        run_id="run:financial-price-only",
+        current_price=10.0,
+        llm_calls=False,
+    )
+    report = diff_publication_bundles(previous.path, current.path)
+    assert report["llm_usage"]["to"]["calls"] == 0
+    assert report["llm_usage"]["price_only_zero_llm_calls"] is True
+
+
+def test_blocked_diagnosis_exposes_attempt_and_snapshot_chains(
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'blocked-diagnosis.db'}")
+    Base.metadata.create_all(engine)
+    storage = tmp_path / "storage"
+    run_dir = storage / "runs" / "blocked"
+    run_dir.mkdir(parents=True)
+    collection = copy.deepcopy(load_fixture("collection_blocked_parse_failures"))
+    collection["run_id"] = "run:blocked-diagnosis"
+    collection["blocking_errors"][0]["attempt_ids"] = ["attempt:1"]
+    collection["blocking_errors"][0]["snapshot_ids"] = ["snap:1"]
+    collection["blocking_errors"][1]["attempt_ids"] = ["attempt:1"]
+    collection["blocking_errors"][1]["snapshot_ids"] = ["snap:1"]
+    collection["blocking_errors"][2]["attempt_ids"] = ["attempt:1"]
+    collection["blocking_errors"][2]["snapshot_ids"] = ["snap:1"]
+    (run_dir / "collection_result.json").write_bytes(
+        canonical_json_bytes(collection)
+    )
+    (run_dir / "validation_report.json").write_bytes(
+        canonical_json_bytes(load_fixture("validation_report_failed"))
+    )
+
+    with Session(engine, autoflush=False) as session:
+        session.add(Instrument(id=101, name="示例银行"))
+        session.add(
+            SourceSnapshot(
+                id=1,
+                instrument_id=101,
+                provider="tencent",
+                adapter_id="quote",
+                adapter_version="1.0.0",
+                retrieved_at=datetime(2026, 11, 28, 1, 30),
+                observed_at=date(2026, 11, 27),
+                available_at=date(2026, 11, 27),
+                available_at_basis="fetched_at",
+                content_type="application/json",
+                content_encoding="utf-8",
+                content_bytes=10,
+                content_complete=True,
+                content_sha256="a" * 64,
+                storage_path="source_snapshots/a.json",
+                validation_passed=False,
+                parser_version="quote.1.0.0",
+            )
+        )
+        session.flush()
+        session.add(
+            SourceFetchAttempt(
+                run_id="run:blocked-diagnosis",
+                instrument_id=101,
+                metric_group="quote",
+                market="A",
+                provider="tencent",
+                adapter_id="quote",
+                adapter_version="1.0.0",
+                request_fingerprint="b" * 64,
+                request_json={},
+                attempt_number=1,
+                started_at=datetime(2026, 11, 28, 1, 30),
+                finished_at=datetime(2026, 11, 28, 1, 30, 1),
+                http_status=200,
+                outcome="failed",
+                error_code="empty_response",
+                error_message="HTTP 200 但响应为空",
+                retryable=True,
+                snapshot_id=1,
+            )
+        )
+        session.add(
+            ValuationRun(
+                run_id="run:blocked-diagnosis",
+                instrument_id=101,
+                analysis_date=date(2026, 11, 28),
+                as_of=date(2026, 11, 28),
+                status="blocked",
+                stage="collecting",
+                registry_version=REGISTRY_VERSION,
+                collection_result_path="runs/blocked/collection_result.json",
+                blocked_stage="collect",
+                blocking_error_code="empty_response",
+                blocking_errors_json=[],
+                retryable=True,
+                error="HTTP 200 但响应为空",
+            )
+        )
+        session.commit()
+        report = explain_blocked_run(
+            session,
+            run_id="run:blocked-diagnosis",
+            storage_root=storage,
+        )
+
+    assert report["replayable"] is False
+    assert report["error_code"] == "empty_response"
+    assert report["attempt_chain"][0]["attempt_id"] == "attempt:1"
+    assert report["snapshot_chain"][0]["exists"] is True
+    assert report["repair_suggestions"]

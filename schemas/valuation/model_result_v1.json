@@ -37,6 +37,24 @@
     "parameters": {
       "type": "object"
     },
+    "parameters_hash": {
+      "type": "string",
+      "minLength": 1
+    },
+    "input_values": {
+      "type": "object"
+    },
+    "input_refs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "cache_key": {
+      "type": "string",
+      "minLength": 1
+    },
     "outputs": {
       "type": "object",
       "minProperties": 1,

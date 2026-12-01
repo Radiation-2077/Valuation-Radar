@@ -91,7 +91,7 @@ valuation_packet_summary.json
 
 quality gate 会检查必需事实、单位、期间、时效、来源冲突、跨源核验和原始快照完整性。任一必需项失败时只输出 blocked collection result，不生成 packet 或 summary。
 
-当前 worker 仍使用原有 Codex 估值链。WP5 和 WP6 的独立服务已经可用，但要到 WP7 完成主流程切换、重放和局部重算后，生产 worker 才会停止依赖联网 Codex 直接组装卡片。
+当前 worker 仍使用原有 Codex 估值链。WP5–WP7 的独立服务已经可用，包括无网络判断、确定性组装、离线重放和局部重算；生产 worker 的主流程切换仍作为独立集成步骤，不能在重放或诊断未接通时提前切换。
 
 ## 确定性模型引擎
 
@@ -102,7 +102,7 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 - `model_result`：版本、参数、输入哈希、数值输出和计算节点；
 - `calculation_trace`：模型版本、输入哈希、全部节点和 trace 哈希。
 
-当前已注册安全边际、预期收益、仓位节奏、PB-ROE、正常化盈利 PE、EV/EBITDA、ETF 调和 PB、净值折溢价、指数分位、Gordon、PEG、P/EV 和 A/H 溢价分解模型。模型结果通过 `valuation/card_builder.py` 接入 schema 1.2 卡片组装。
+当前已注册安全边际、预期收益、仓位节奏、仓位价格阶梯、最大回撤、PB-ROE、正常化盈利 PE、EV/EBITDA、ETF 调和 PB、净值折溢价、指数分位、Gordon、PEG、P/EV 和 A/H 溢价分解模型。模型结果通过 `valuation/card_builder.py` 接入 schema 1.2 卡片组装。
 
 ## 增量 LLM 上下文
 
@@ -143,6 +143,8 @@ valuation_packet_summary.json
 change_set.pre_model.json
 change_set.json
 context_manifest.json
+card_assembly_input.json
+llm_usage.json
 llm_judgment.json
 model_results.json
 calculation_trace.json
@@ -157,6 +159,34 @@ snapshots/*
 `valuation_reports.valuation_run_id` 关联新发布的 run。批准新报告时会重新校验 bundle hash、逐文件 hash、schema 1.2、packet/judgment/model/trace 血缘和快照完整性；没有 `valuation_run_id` 的历史报告仍按原有流程审批。`blocked`、`failed` run 不进入复核队列，也不触发排名重算。
 
 仅价格、利率、汇率或模型输出变化且结论未跨档时，`carry_forward_judgment` 可以保留原判断并只重绑定 packet hash；任何要求 LLM 复核的变更都会拒绝该快捷路径。
+
+## 离线重放、差异与阻塞诊断
+
+`valuation replay --bundle ...` 会先验证 publication bundle，再使用 model result 中冻结的 `input_values`、`input_refs` 和 `parameters` 重新调用版本化 Python 模型，重建 calculation trace 和卡片。重算模型、trace 或卡片与 bundle 任一字节不一致时命令失败。
+
+`valuation verify-trace` 校验 packet hash、judgment 绑定、模型版本、输入哈希、参数哈希、缓存键、事实/指标/假设/宏观引用、节点哈希和 trace 哈希。模型缓存键固定为：
+
+```text
+sha256(input_hash + model_version + parameters_hash)
+```
+
+`valuation changes` 比较两次 run 的 fact、derived metric、assumption、model output 和卡片文字，列出复用章节、失效章节及变更原因。根据 change set 和 `llm_usage.json` 可以判断纯价格更新是否确实为 0 次 LLM 调用。
+
+`valuation explain-blocked` 只读取 blocked/failed run 的 collection result、run manifest、validation report、attempt 和 snapshot 链，返回主错误、可重试性、证据和修复建议，并明确 `replayable=false`。它不会把失败 run 伪装成有效估值。
+
+CLI 其他入口：
+
+```bash
+python -m app.cli valuation prepare ...
+python -m app.cli valuation judge ... [--dry-run]
+python -m app.cli valuation calculate ...
+python -m app.cli valuation assemble ...
+python -m app.cli valuation replay --run-id ... | --bundle ...
+python -m app.cli valuation verify-trace --run-id ... | --bundle ...
+python -m app.cli valuation changes --from-run ... --to-run ...
+python -m app.cli valuation budget --run-id ... | --bundle ...
+python -m app.cli valuation explain-blocked --run-id ...
+```
 
 只读证据查询：
 

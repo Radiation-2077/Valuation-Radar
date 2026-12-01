@@ -91,7 +91,7 @@ valuation_packet_summary.json
 
 The quality gate checks required facts, units, periods, freshness, source conflicts, crosschecks, and raw-snapshot integrity. If any required item fails, only a blocked collection result is written; no packet or summary is generated.
 
-The worker still uses the existing Codex valuation chain. The independent WP5 and WP6 services are available; WP7 will switch the main flow to replay, targeted recomputation, offline LLM judgment, and deterministic assembly.
+The worker still uses the existing Codex valuation chain. The independent WP5-WP7 services now cover offline judgment, deterministic assembly, replay, targeted recomputation, and blocked-run diagnosis. Switching the production worker remains a separate integration step and must not happen before replay and diagnostics are wired in.
 
 ## Deterministic model engine
 
@@ -102,7 +102,7 @@ Each model execution produces:
 - `model_result`: version, parameters, input hash, numeric outputs, and calculation nodes;
 - `calculation_trace`: model versions, input hashes, all nodes, and a trace hash.
 
-The registry currently includes safety margin, expected return, position tranches, PB-ROE, normalized-earnings PE, EV/EBITDA, ETF harmonic PB, NAV premium/discount, index percentile, Gordon, PEG, P/EV, and A/H premium decomposition. `valuation/card_builder.py` connects model results to schema 1.2 card assembly.
+The registry currently includes safety margin, expected return, position tranches, a position-price ladder, maximum drawdown, PB-ROE, normalized-earnings PE, EV/EBITDA, ETF harmonic PB, NAV premium/discount, index percentile, Gordon, PEG, P/EV, and A/H premium decomposition. `valuation/card_builder.py` connects model results to schema 1.2 card assembly.
 
 ## Incremental LLM context
 
@@ -136,6 +136,22 @@ A judgment now carries qualitative industry stage, per-market certainty, risk st
 `valuation_reports.valuation_run_id` links new reports to their run. Approval rechecks the bundle hash, every file hash, schema 1.2, packet/judgment/model/trace lineage, and snapshot completeness. Historical reports without a run ID retain the legacy approval path. Blocked or failed runs never enter review or trigger ranking.
 
 When only prices, rates, FX, or model outputs change and the conclusion does not cross a decision threshold, `carry_forward_judgment` can retain the prior qualitative judgment and rebind the packet hash. Any change requiring LLM review rejects that shortcut.
+
+## Offline replay, diffs, and blocked-run diagnosis
+
+`valuation replay --bundle ...` verifies the publication bundle, then reruns registered Python models from the frozen `input_values`, `input_refs`, and `parameters`. It rebuilds the calculation trace and card. Any byte-level difference in models, trace, or card fails the command.
+
+`valuation verify-trace` checks packet hashes, judgment binding, model versions, input and parameter hashes, cache keys, fact/metric/assumption/macro references, node hashes, and the trace hash. The model cache key is:
+
+```text
+sha256(input_hash + model_version + parameters_hash)
+```
+
+`valuation changes` compares facts, derived metrics, assumptions, model outputs, and card text across two runs, then reports reused and invalidated sections with reasons. Combined with `llm_usage.json`, it proves whether a price-only update made zero LLM calls.
+
+`valuation explain-blocked` reads only collection results, run manifests, validation reports, attempts, and snapshot chains for blocked or failed runs. It returns the primary error, retryability, evidence, and repair hints with `replayable=false`; it never presents a failed run as a valid valuation.
+
+Other CLI entry points include `prepare`, `judge` with optional `--dry-run`, `calculate`, `assemble`, `budget`, and the replay/verify commands described above.
 
 Read-only evidence queries:
 

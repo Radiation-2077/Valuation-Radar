@@ -46,6 +46,8 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Financial-fact verification: revenue and parent net profit are normalized from both indicator and income-statement endpoints; conflicts retain both facts as `conflicted` instead of silently choosing one.
 - Valuation-packet quality gate: `prepare-valuation` checks path-specific requirements, freshness, crosschecks, and snapshot integrity before producing deterministic packet and summary hashes.
 - Deterministic model engine: model formulas, versions, parameter boundaries, and display LaTeX share one registry; results include input hashes and node-level calculation traces.
+- Deterministic cards and publication bundles: cards are assembled only from packets, judgments, and model outputs; bundles provide canonical JSON, per-file and bundle hashes, snapshot integrity checks, and orphan markers when database linking fails.
+- Offline audit support: run replay, trace-reference verification, fact/assumption/model/text diffs, section reuse reasons, token budgets, and blocked-run evidence-chain diagnosis.
 - Incremental judgment boundary: pre-model and post-model change detection gate narrative refresh; section caches require matching input hashes and model versions, with hash-protected patches and read-only evidence queries.
 - Offline judgment execution: a dedicated Codex executor disables network access and accepts only a full judgment, an incremental patch, or a structured blocked envelope.
 - Judgment admission checks: paths must be packet candidates, models must belong to the current path registry, assumptions must stay in configured ranges, and every evidence reference must resolve.

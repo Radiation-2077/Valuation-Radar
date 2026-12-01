@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from typing import Any
 
 from app.data.packet.contracts import validate_contract
@@ -16,6 +17,12 @@ from app.valuation.contracts import (
 
 class ModelExecutionError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class ModelCacheStats:
+    computed: tuple[str, ...]
+    reused: tuple[str, ...]
 
 
 def run_model(
@@ -35,6 +42,14 @@ def run_model(
         **definition.parameter_defaults,
         **inputs.parameters,
     }
+    input_identity = merge_model_inputs(inputs, parameters)
+    input_hash = sha256_json(input_identity)
+    parameters_hash = sha256_json(parameters)
+    cache_key = model_cache_key(
+        input_hash=input_hash,
+        model_version=definition.version,
+        parameters_hash=parameters_hash,
+    )
     calculation = definition.calculator(
         ModelInputs(
             values=dict(inputs.values),
@@ -48,14 +63,12 @@ def run_model(
         "run_id": run_id,
         "model_id": definition.model_id,
         "model_version": definition.version,
-        "input_hash": sha256_json(
-            {
-                "values": inputs.values,
-                "refs": inputs.refs,
-                "parameters": parameters,
-            }
-        ),
+        "input_hash": input_hash,
+        "parameters_hash": parameters_hash,
+        "input_values": dict(inputs.values),
+        "input_refs": dict(inputs.refs),
         "parameters": parameters,
+        "cache_key": cache_key,
         "outputs": calculation.outputs,
         "nodes": [
             {
@@ -124,6 +137,78 @@ def execute_models(
         registry_version=registry_version,
     )
     return results, trace
+
+
+def execute_models_cached(
+    *,
+    run_id: str,
+    jobs: list[tuple[ModelDefinition, ModelInputs]],
+    registry_version: str,
+    cache: dict[str, dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any], ModelCacheStats]:
+    result_cache = cache if cache is not None else {}
+    results: list[dict[str, Any]] = []
+    computed: list[str] = []
+    reused: list[str] = []
+    for definition, inputs in jobs:
+        parameters = {
+            **definition.parameter_defaults,
+            **inputs.parameters,
+        }
+        input_hash = sha256_json(merge_model_inputs(inputs, parameters))
+        parameters_hash = sha256_json(parameters)
+        cache_key = model_cache_key(
+            input_hash=input_hash,
+            model_version=definition.version,
+            parameters_hash=parameters_hash,
+        )
+        cached = result_cache.get(cache_key)
+        if cached is not None:
+            result = dict(cached)
+            result["run_id"] = run_id
+            reused.append(definition.model_id)
+        else:
+            result = run_model(definition, inputs, run_id=run_id)
+            result_cache[cache_key] = json.loads(
+                json.dumps(result, ensure_ascii=False, sort_keys=True)
+            )
+            computed.append(definition.model_id)
+        results.append(result)
+    trace = build_calculation_trace(
+        run_id=run_id,
+        model_results=results,
+        registry_version=registry_version,
+    )
+    return results, trace, ModelCacheStats(
+        computed=tuple(computed),
+        reused=tuple(reused),
+    )
+
+
+def merge_model_inputs(
+    inputs: ModelInputs,
+    parameters: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "values": inputs.values,
+        "refs": inputs.refs,
+        "parameters": parameters,
+    }
+
+
+def model_cache_key(
+    *,
+    input_hash: str,
+    model_version: str,
+    parameters_hash: str,
+) -> str:
+    return sha256_json(
+        {
+            "input_hash": input_hash,
+            "model_version": model_version,
+            "parameters_hash": parameters_hash,
+        }
+    )
 
 
 def registry_fingerprint(definitions: list[ModelDefinition]) -> str:

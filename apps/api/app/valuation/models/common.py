@@ -165,6 +165,103 @@ POSITION_TRANCHES_DEFINITION = ModelDefinition(
 )
 
 
+MAX_DRAWDOWN_FORMULA = _formula(
+    "maximum_drawdown.v1",
+    r"$MD=\frac{P_{stress}-P}{P}$",
+    "最大回撤等于压力情景价格相对当前价格的跌幅。",
+)
+
+
+def _max_drawdown(inputs: ModelInputs) -> ModelCalculation:
+    stress_value = _positive(inputs, "stress_value")
+    current_price = _positive(inputs, "current_price")
+    drawdown = (stress_value - current_price) / current_price * 100
+    if drawdown > 0:
+        raise ValueError("stress_value must not exceed current_price")
+    return ModelCalculation(
+        outputs={"max_drawdown_pct": drawdown},
+        nodes=(
+            make_node(
+                MAX_DRAWDOWN_DEFINITION,
+                node_id="drawdown.maximum",
+                inputs={
+                    "stress_value": _ref(inputs, "stress_value"),
+                    "current_price": _ref(inputs, "current_price"),
+                },
+                output=drawdown,
+            ),
+        ),
+    )
+
+
+MAX_DRAWDOWN_DEFINITION = ModelDefinition(
+    model_id="maximum_drawdown",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=("stress_value", "current_price"),
+    output_keys=("max_drawdown_pct",),
+    formula=MAX_DRAWDOWN_FORMULA,
+    calculator=_max_drawdown,
+)
+
+
+POSITION_PRICE_LADDER_FORMULA = _formula(
+    "position_price_ladder.v1",
+    r"$P_1=\min(P,FV_{low}),\quad P_{i+1}=P_i(1-d_i)$",
+    "首档取现价与合理下沿的较低值，后续档位按固定回撤间距生成。",
+)
+
+
+def _position_price_ladder(inputs: ModelInputs) -> ModelCalculation:
+    first = min(
+        _positive(inputs, "current_price"),
+        _positive(inputs, "fair_low"),
+    )
+    outputs = {
+        f"tranche_price_{level}": first
+        * (1 - float(inputs.parameters.get(f"step_{level}", 0)))
+        for level in range(1, 5)
+    }
+    return ModelCalculation(
+        outputs=outputs,
+        nodes=tuple(
+            make_node(
+                POSITION_PRICE_LADDER_DEFINITION,
+                node_id=f"position.tranche_price_{level}",
+                inputs={
+                    "current_price": _ref(inputs, "current_price"),
+                    "fair_low": _ref(inputs, "fair_low"),
+                    "step": f"parameter:step_{level}",
+                },
+                output=outputs[f"tranche_price_{level}"],
+            )
+            for level in range(1, 5)
+        ),
+    )
+
+
+POSITION_PRICE_LADDER_DEFINITION = ModelDefinition(
+    model_id="position_price_ladder",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=("current_price", "fair_low"),
+    output_keys=(
+        "tranche_price_1",
+        "tranche_price_2",
+        "tranche_price_3",
+        "tranche_price_4",
+    ),
+    formula=POSITION_PRICE_LADDER_FORMULA,
+    calculator=_position_price_ladder,
+    parameter_defaults={
+        "step_1": 0.0,
+        "step_2": 0.08,
+        "step_3": 0.14,
+        "step_4": 0.20,
+    },
+)
+
+
 def _number(inputs: ModelInputs, key: str) -> float:
     value = inputs.values.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):

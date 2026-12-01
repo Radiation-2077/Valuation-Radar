@@ -27,6 +27,11 @@ QUALITY_DIMENSION_KEYS = {
 }
 DEFAULT_ASSUMPTION_RANGES = {
     "long_term_growth": (-5.0, 20.0),
+    "required_return": (0.0, 30.0),
+    "pev_low": (0.0, 5.0),
+    "pev_mid": (0.0, 5.0),
+    "pev_high": (0.0, 5.0),
+    "stress_value": (0.0, 10_000_000.0),
 }
 
 

@@ -28,8 +28,10 @@ SCHEMA_NAMES = {
     "context_manifest_v1",
     "llm_judgment_v1",
     "llm_judgment_patch_v1",
+    "llm_usage_v1",
     "model_result_v1",
     "calculation_trace_v1",
+    "card_assembly_input_v1",
     "publication_bundle_v1",
 }
 
