@@ -156,7 +156,7 @@ def verify_trace(bundle_path: Path) -> dict[str, Any]:
         )
 
     result_by_id = {
-        str(result.get("model_id")): result
+        _result_key(result): result
         for result in model_results
         if isinstance(result, dict)
     }
@@ -208,6 +208,7 @@ def verify_trace(bundle_path: Path) -> dict[str, Any]:
             values=dict(result["input_values"]),
             refs=dict(result["input_refs"]),
             parameters=parameters,
+            market=result.get("market"),
         )
         missing_inputs = set(definition.required_inputs) - set(inputs.values)
         _record_check(
@@ -242,8 +243,9 @@ def verify_trace(bundle_path: Path) -> dict[str, Any]:
             input_hash=input_hash,
             model_version=definition.version,
             parameters_hash=result["parameters_hash"],
+            market=result.get("market"),
         )
-        model_cache_keys[model_id] = expected_cache_key
+        model_cache_keys[_result_key(result)] = expected_cache_key
         _record_check(
             checks,
             failures,
@@ -354,6 +356,7 @@ def replay_publication(
                 values=dict(result["input_values"]),
                 refs=dict(result["input_refs"]),
                 parameters=dict(result["parameters"]),
+                market=result.get("market"),
             ),
             run_id=str(packet["run_id"]),
         )
@@ -609,6 +612,12 @@ def _model_ref_exists(
             node.get("node_id") == node_id for node in result.get("nodes", [])
         )
     return False
+
+
+def _result_key(result: dict[str, Any]) -> str:
+    model_id = str(result.get("model_id"))
+    market = result.get("market")
+    return f"{model_id}@{market}" if market else model_id
 
 
 def _diff_indexed(

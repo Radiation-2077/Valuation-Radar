@@ -345,6 +345,364 @@ def plan_shadow_card_models(
     return planned
 
 
+def plan_market_card_models(
+    packet: dict[str, Any],
+    judgment: dict[str, Any],
+    analysis_results: list[dict[str, Any]],
+) -> list[PlannedModel]:
+    facts = _latest_facts(packet)
+    assumptions = {
+        str(item["key"]): item
+        for item in judgment.get("assumptions", [])
+    }
+    errors: list[dict[str, str]] = []
+    planned: list[PlannedModel] = []
+    range_result = next(
+        (
+            result
+            for result in analysis_results
+            if result.get("market") is None
+            and {
+                "fair_price_low",
+                "fair_price_mid",
+                "fair_price_high",
+            }.issubset(result.get("outputs", {}))
+        ),
+        None,
+    )
+    if range_result is None:
+        fair_result = next(
+            (
+                result
+                for result in analysis_results
+                if result.get("market") is None
+                and (
+                    isinstance(
+                        result.get("outputs", {}).get("fair_price"),
+                        (int, float),
+                    )
+                    or isinstance(
+                        result.get("outputs", {}).get("fair_value"),
+                        (int, float),
+                    )
+                )
+            ),
+            None,
+        )
+        if fair_result is None:
+            raise ModelPlanningError(
+                [
+                    _error(
+                        "fair_value_range",
+                        "fair_value",
+                        "selected analysis models produced no fair value",
+                    )
+                ]
+            )
+        output_key = (
+            "fair_price"
+            if "fair_price" in fair_result["outputs"]
+            else "fair_value"
+        )
+        fair_value = float(fair_result["outputs"][output_key])
+        fair_ref = f"model:{fair_result['model_id']}.outputs.{output_key}"
+        planned.append(
+            PlannedModel(
+                definition=get_model("fair_value_range"),
+                inputs=ModelInputs(
+                    values={"fair_value": fair_value},
+                    refs={"fair_value": fair_ref},
+                ),
+            )
+        )
+        range_id = "fair_value_range"
+        range_refs = {
+            key: f"model:{range_id}.outputs.{key}"
+            for key in (
+                "fair_price_low",
+                "fair_price_mid",
+                "fair_price_high",
+            )
+        }
+        range_values = {
+            "fair_price_low": fair_value * 0.85,
+            "fair_price_mid": fair_value,
+            "fair_price_high": fair_value * 1.15,
+        }
+    else:
+        range_id = str(range_result["model_id"])
+        range_refs = {
+            key: f"model:{range_id}.outputs.{key}"
+            for key in (
+                "fair_price_low",
+                "fair_price_mid",
+                "fair_price_high",
+            )
+        }
+        range_values = {
+            key: float(range_result["outputs"][key])
+            for key in range_refs
+        }
+    bps = _first_fact(facts, ("book_value_per_share",))
+    eps = _first_fact(facts, ("eps_deduct_basic", "eps_basic"))
+    dividend = _first_fact(facts, ("dividend.cash_per_share_pretax",))
+    tax_rate = _assumption(
+        assumptions,
+        "dividend_tax_rate",
+        errors,
+        "market_valuation_metrics",
+    )
+    for label, fact in (
+        ("book_value_per_share", bps),
+        ("eps", eps),
+        ("dividend_per_share", dividend),
+    ):
+        if fact is None:
+            errors.append(
+                _error(
+                    "market_valuation_metrics",
+                    label,
+                    f"missing {label} fact",
+                )
+            )
+    for market in sorted(packet["codes"]):
+        price = _first_fact(facts, (f"quote.price_{market.lower()}",))
+        if price is None:
+            errors.append(
+                _error("market_valuation_metrics", "price_local", f"missing {market} price")
+            )
+            continue
+        if market == "H":
+            fx_fact = _first_fact(facts, ("macro.hkd_cny",))
+            fx_value = (
+                float(fx_fact["value"])
+                if fx_fact is not None
+                else None
+            )
+            fx_ref = str(fx_fact["fact_id"]) if fx_fact is not None else ""
+            if fx_value is None:
+                errors.append(
+                    _error("market_valuation_metrics", "fx_to_cny", "missing HKD/CNY")
+                )
+                continue
+        else:
+            fx_value = 1.0
+            fx_ref = "parameter:fx_to_cny"
+        if (
+            bps is None
+            or eps is None
+            or dividend is None
+            or tax_rate is None
+        ):
+            continue
+        planned.append(
+            PlannedModel(
+                definition=get_model("market_valuation_metrics"),
+                inputs=ModelInputs(
+                    values={
+                        "price_local": float(price["value"]),
+                        "fx_to_cny": fx_value,
+                        "eps": float(eps["value"]),
+                        "book_value_per_share": float(bps["value"]),
+                        "dividend_per_share": float(dividend["value"]),
+                        "tax_rate": tax_rate / 100,
+                    },
+                    refs={
+                        "price_local": str(price["fact_id"]),
+                        "fx_to_cny": fx_ref,
+                        "eps": str(eps["fact_id"]),
+                        "book_value_per_share": str(bps["fact_id"]),
+                        "dividend_per_share": str(dividend["fact_id"]),
+                        "tax_rate": "assumption:dividend_tax_rate",
+                    },
+                    parameters={"fx_to_cny": 1.0} if market != "H" else {},
+                    market=market,
+                ),
+            )
+        )
+        market_range_refs = dict(range_refs)
+        market_range_values = dict(range_values)
+        if market == "H":
+            planned.append(
+                PlannedModel(
+                    definition=get_model("currency_convert_range"),
+                    inputs=ModelInputs(
+                        values={
+                            "low": range_values["fair_price_low"],
+                            "mid": range_values["fair_price_mid"],
+                            "high": range_values["fair_price_high"],
+                            "fx_to_cny": fx_value,
+                        },
+                        refs={
+                            "low": range_refs["fair_price_low"],
+                            "mid": range_refs["fair_price_mid"],
+                            "high": range_refs["fair_price_high"],
+                            "fx_to_cny": fx_ref,
+                        },
+                        market=market,
+                    ),
+                )
+            )
+            market_range_refs = {
+                key: f"model:currency_convert_range@{market}.outputs.{key}"
+                for key in range_refs
+            }
+            market_range_values = {
+                key: value / fx_value
+                for key, value in range_values.items()
+            }
+        planned.append(
+            PlannedModel(
+                definition=get_model("safety_margin"),
+                inputs=ModelInputs(
+                    values={
+                        "fair_value": market_range_values["fair_price_mid"],
+                        "current_price": float(price["value"]),
+                    },
+                    refs={
+                        "fair_value": market_range_refs["fair_price_mid"],
+                        "current_price": str(price["fact_id"]),
+                    },
+                    market=market,
+                ),
+            )
+        )
+        market_dividend_yield = (
+            float(dividend["value"])
+            * (1 - tax_rate / 100)
+            / (float(price["value"]) * fx_value)
+            * 100
+        )
+        expected_values = {
+            "dividend": market_dividend_yield,
+            "growth": _assumption_or_fact(
+                assumptions,
+                facts,
+                "expected_growth",
+                (),
+                errors,
+                "expected_return_total",
+            ),
+            "fx": _assumption_or_fact(
+                assumptions,
+                facts,
+                "expected_fx",
+                (),
+                errors,
+                "expected_return_total",
+            ),
+            "valuation": _assumption_or_fact(
+                assumptions,
+                facts,
+                "expected_valuation",
+                (),
+                errors,
+                "expected_return_total",
+            ),
+        }
+        planned.append(
+            PlannedModel(
+                definition=get_model("expected_return_total"),
+                inputs=ModelInputs(
+                    values=expected_values,
+                    refs={
+                        "dividend": (
+                            "model:market_valuation_metrics@"
+                            f"{market}.outputs.dividend_yield_after_tax"
+                        ),
+                        "growth": "assumption:expected_growth",
+                        "fx": "assumption:expected_fx",
+                        "valuation": "assumption:expected_valuation",
+                    },
+                    market=market,
+                ),
+            )
+        )
+        planned.append(
+            PlannedModel(
+                definition=get_model("position_tranches"),
+                inputs=ModelInputs(values={}, market=market),
+            )
+        )
+        planned.append(
+            PlannedModel(
+                definition=get_model("position_price_ladder"),
+                inputs=ModelInputs(
+                    values={
+                        "current_price": float(price["value"]),
+                        "fair_low": market_range_values["fair_price_low"],
+                    },
+                    refs={
+                        "current_price": str(price["fact_id"]),
+                        "fair_low": market_range_refs["fair_price_low"],
+                    },
+                    market=market,
+                ),
+            )
+        )
+        stress_price = _assumption(
+            assumptions,
+            "stress_price",
+            [],
+            "maximum_drawdown",
+        )
+        if stress_price is not None:
+            local_stress = (
+                stress_price / fx_value
+                if market == "H"
+                else stress_price
+            )
+            planned.append(
+                PlannedModel(
+                    definition=get_model("maximum_drawdown"),
+                    inputs=ModelInputs(
+                        values={
+                            "stress_value": local_stress,
+                            "current_price": float(price["value"]),
+                        },
+                        refs={
+                            "stress_value": "assumption:stress_price",
+                            "current_price": str(price["fact_id"]),
+                        },
+                        market=market,
+                    ),
+                )
+            )
+    if {"A", "H"}.issubset(packet["codes"]):
+        price_a = _first_fact(facts, ("quote.price_a",))
+        price_h = _first_fact(facts, ("quote.price_h",))
+        hkd_cny = _first_fact(facts, ("macro.hkd_cny",))
+        if price_a is None or price_h is None or hkd_cny is None:
+            errors.append(
+                _error(
+                    "nominal_premium",
+                    "price_h",
+                    "A/H nominal premium requires A/H prices and HKD/CNY",
+                )
+            )
+        else:
+            planned.append(
+                PlannedModel(
+                    definition=get_model("nominal_premium"),
+                    inputs=ModelInputs(
+                        values={
+                            "price_a": float(price_a["value"]),
+                            "price_h": float(price_h["value"]),
+                            "hkd_cny": float(hkd_cny["value"]),
+                        },
+                        refs={
+                            "price_a": str(price_a["fact_id"]),
+                            "price_h": str(price_h["fact_id"]),
+                            "hkd_cny": str(hkd_cny["fact_id"]),
+                        },
+                    ),
+                )
+            )
+    if errors:
+        raise ModelPlanningError(errors)
+    return planned
+
+
 def _build_pb_roe(
     *,
     packet: dict[str, Any],

@@ -31,151 +31,39 @@ def build_shadow_card(
     model_results: list[dict[str, Any]],
     generated_at: str,
 ) -> ShadowCardResult:
-    if len(packet["codes"]) != 1:
-        raise ShadowCardBlocked(
-            "multi_market_card_not_supported",
-            "shadow card assembly currently requires one market",
-        )
-    market, code = next(iter(packet["codes"].items()))
     facts = _latest_facts(packet)
-    metrics = {
-        str(metric["metric_id"]): metric
-        for metric in packet.get("derived_metrics", [])
-    }
     results = {
-        str(result["model_id"]): result
+        _result_key(result): result
         for result in model_results
     }
-    required_results = {
-        "safety_margin",
-        "expected_return_total",
-        "position_tranches",
-        "position_price_ladder",
-        "maximum_drawdown",
-    }
-    missing_results = sorted(required_results - set(results))
-    if missing_results:
-        raise ShadowCardBlocked(
-            "shadow_card_model_missing",
-            "shadow card is missing model results: "
-            + ", ".join(missing_results),
-        )
-    range_result = _range_result(model_results)
-    if range_result is None:
-        raise ShadowCardBlocked(
-            "shadow_card_range_missing",
-            "shadow card is missing fair low/mid/high outputs",
-        )
-    price = _first_fact(
-        facts,
-        (
-            f"quote.price_{market.lower()}",
-            "quote.price_cn",
-            "quote.price_a",
-            "quote.price_h",
-            "quote.price_us",
-        ),
-    )
-    pe = _first_fact(facts, ("valuation.pe_ttm", "valuation.pe_lar"))
-    pb_fact = _first_fact(facts, ("valuation.pb_mrq",))
-    pb_metric = metrics.get("metric:pb")
-    dividend = _first_fact(facts, ("dividend.yield_after_tax",))
-    after_tax_dividend_result = results.get("after_tax_dividend_yield")
-    percentile = _first_fact(facts, ("valuation.pb_percentile",))
     macro = {
         key: _first_fact(facts, (f"macro.{key}",))
         for key in ("rf_cny", "rf_usd", "usd_cny", "hkd_cny")
     }
-    missing = {
-        "price": price,
-        "pe": pe,
-        "pb": pb_fact or pb_metric,
-        "dividend_yield_after_tax": dividend or after_tax_dividend_result,
-        "percentile": percentile,
-        **macro,
-    }
-    missing_names = sorted(
-        key
-        for key, value in missing.items()
-        if value is None
-    )
-    if missing_names:
+    missing_macro = sorted(key for key, value in macro.items() if value is None)
+    if missing_macro:
         raise ShadowCardBlocked(
-            "shadow_card_input_missing",
-            "shadow card inputs are missing: " + ", ".join(missing_names),
+            "shadow_card_macro_missing",
+            "shadow card macro inputs are missing: "
+            + ", ".join(missing_macro),
         )
-    assert price is not None
-    assert pe is not None
-    assert percentile is not None
-    range_id = str(range_result["model_id"])
-    safety = results["safety_margin"]["outputs"]
-    expected = results["expected_return_total"]["outputs"]
-    allocation = results["position_tranches"]["outputs"]
-    ladder = results["position_price_ladder"]["outputs"]
-    drawdown = results["maximum_drawdown"]["outputs"]
-    pb_ref = (
-        str(pb_fact["fact_id"])
-        if pb_fact is not None
-        else "metric:pb"
-    )
-    dividend_ref = (
-        str(dividend["fact_id"])
-        if dividend is not None
-        else "model:after_tax_dividend_yield.outputs.dividend_yield_after_tax"
-    )
     macro_refs = {
         key: str(fact["fact_id"])
         for key, fact in macro.items()
         if fact is not None
     }
     macro_refs["as_of"] = macro_refs["rf_cny"]
-    market_source = {
-        "market": market,
-        "code": code,
-        "currency": _currency_from_price(price),
-        "price_ref": str(price["fact_id"]),
-        "fair_low_ref": f"model:{range_id}.outputs.fair_price_low",
-        "fair_mid_ref": f"model:{range_id}.outputs.fair_price_mid",
-        "fair_high_ref": f"model:{range_id}.outputs.fair_price_high",
-        "pe_ref": str(pe["fact_id"]),
-        "pb_ref": pb_ref,
-        "dividend_yield_after_tax_ref": dividend_ref,
-        "percentile_ref": str(percentile["fact_id"]),
-        "safety_margin_ref": "model:safety_margin.outputs.safety_margin",
-        "downside_ref": "model:maximum_drawdown.outputs.max_drawdown_pct",
-        "expected_return_refs": {
-            "dividend": "model:expected_return_total.outputs.dividend",
-            "growth": "model:expected_return_total.outputs.growth",
-            "valuation": "model:expected_return_total.outputs.valuation",
-            "fx": "model:expected_return_total.outputs.fx",
-            "total": (
-                "model:expected_return_total.outputs.expected_return_total"
-            ),
-        },
-        "tranche_refs": [
-            {
-                "price_ref": (
-                    f"model:position_price_ladder.outputs.tranche_price_{level}"
-                ),
-                "allocation_ref": (
-                    "model:position_tranches.outputs."
-                    + key
-                ),
-            }
-            for level, key in enumerate(
-                (
-                    "tranche_valuation",
-                    "tranche_evidence",
-                    "tranche_stabilization",
-                    "tranche_catalyst",
-                ),
-                start=1,
-            )
-        ],
-    }
-    del safety, expected, allocation, ladder, drawdown
+    market_sources = [
+        _market_source(
+            market=market,
+            code=code,
+            facts=facts,
+            results=results,
+        )
+        for market, code in sorted(packet["codes"].items())
+    ]
     assembly_input = build_card_assembly_input(
-        market_sources=[market_source],
+        market_sources=market_sources,
         macro_refs=macro_refs,
         generated_at=generated_at,
     )
@@ -202,21 +90,153 @@ def build_shadow_card(
     )
 
 
-def _range_result(
-    results: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    return next(
+def _market_source(
+    *,
+    market: str,
+    code: str,
+    facts: dict[str, dict[str, Any]],
+    results: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    price = _first_fact(facts, (f"quote.price_{market.lower()}",))
+    if price is None:
+        raise ShadowCardBlocked(
+            "shadow_card_price_missing",
+            f"{market} price is missing",
+        )
+    percentile = _first_fact(
+        facts,
         (
-            result
-            for result in results
-            if {
-                "fair_price_low",
-                "fair_price_mid",
-                "fair_price_high",
-            }.issubset(result.get("outputs", {}))
+            f"valuation.{market.lower()}.pb_percentile",
+            *(
+                ("valuation.pb_percentile",)
+                if market == "A"
+                else ()
+            ),
         ),
-        None,
     )
+    if percentile is None:
+        raise ShadowCardBlocked(
+            "shadow_card_percentile_missing",
+            f"{market} PB percentile is missing",
+        )
+    required_models = {
+        "market_valuation_metrics",
+        "safety_margin",
+        "expected_return_total",
+        "position_tranches",
+        "position_price_ladder",
+        "maximum_drawdown",
+    }
+    missing_models = sorted(
+        model_id
+        for model_id in required_models
+        if f"{model_id}@{market}" not in results
+    )
+    if missing_models:
+        raise ShadowCardBlocked(
+            "shadow_card_model_missing",
+            f"{market} shadow card is missing models: "
+            + ", ".join(missing_models),
+        )
+    range_id = (
+        "currency_convert_range"
+        if market == "H"
+        else _global_range_result_id(results)
+    )
+    range_prefix = _model_prefix(range_id, market if market == "H" else None)
+    metrics_prefix = _model_prefix("market_valuation_metrics", market)
+    return {
+        "market": market,
+        "code": code,
+        "currency": _currency_from_price(price),
+        "price_ref": str(price["fact_id"]),
+        "fair_low_ref": f"{range_prefix}.outputs.fair_price_low",
+        "fair_mid_ref": f"{range_prefix}.outputs.fair_price_mid",
+        "fair_high_ref": f"{range_prefix}.outputs.fair_price_high",
+        "pe_ref": f"{metrics_prefix}.outputs.pe",
+        "pb_ref": f"{metrics_prefix}.outputs.pb",
+        "dividend_yield_after_tax_ref": (
+            f"{metrics_prefix}.outputs.dividend_yield_after_tax"
+        ),
+        "percentile_ref": str(percentile["fact_id"]),
+        "safety_margin_ref": (
+            f"{_model_prefix('safety_margin', market)}.outputs.safety_margin"
+        ),
+        "downside_ref": (
+            f"{_model_prefix('maximum_drawdown', market)}"
+            ".outputs.max_drawdown_pct"
+        ),
+        "expected_return_refs": {
+            "dividend": (
+                f"{_model_prefix('expected_return_total', market)}"
+                ".outputs.dividend"
+            ),
+            "growth": (
+                f"{_model_prefix('expected_return_total', market)}"
+                ".outputs.growth"
+            ),
+            "valuation": (
+                f"{_model_prefix('expected_return_total', market)}"
+                ".outputs.valuation"
+            ),
+            "fx": (
+                f"{_model_prefix('expected_return_total', market)}"
+                ".outputs.fx"
+            ),
+            "total": (
+                f"{_model_prefix('expected_return_total', market)}"
+                ".outputs.expected_return_total"
+            ),
+        },
+        "tranche_refs": [
+            {
+                "price_ref": (
+                    f"{_model_prefix('position_price_ladder', market)}"
+                    f".outputs.tranche_price_{level}"
+                ),
+                "allocation_ref": (
+                    f"{_model_prefix('position_tranches', market)}"
+                    f".outputs.{key}"
+                ),
+            }
+            for level, key in enumerate(
+                (
+                    "tranche_valuation",
+                    "tranche_evidence",
+                    "tranche_stabilization",
+                    "tranche_catalyst",
+                ),
+                start=1,
+            )
+        ],
+    }
+
+
+def _global_range_result_id(
+    results: dict[str, dict[str, Any]],
+) -> str:
+    for model_id in ("fair_value_range", "pev_sensitivity", "normalized_earnings_pe"):
+        result = results.get(model_id)
+        if result is not None and {
+            "fair_price_low",
+            "fair_price_mid",
+            "fair_price_high",
+        }.issubset(result.get("outputs", {})):
+            return model_id
+    raise ShadowCardBlocked(
+        "shadow_card_range_missing",
+        "shadow card is missing fair low/mid/high outputs",
+    )
+
+
+def _model_prefix(model_id: str, market: str | None) -> str:
+    return f"model:{model_id}@{market}" if market else f"model:{model_id}"
+
+
+def _result_key(result: dict[str, Any]) -> str:
+    model_id = str(result["model_id"])
+    market = result.get("market")
+    return f"{model_id}@{market}" if market else model_id
 
 
 def _latest_facts(packet: dict[str, Any]) -> dict[str, dict[str, Any]]:

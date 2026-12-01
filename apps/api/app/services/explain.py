@@ -405,17 +405,23 @@ def _allowed_refs(
     )
     for result in model_results:
         model_id = str(result["model_id"])
-        refs.add(f"model:{model_id}")
+        market = result.get("market")
+        ref_model_id = f"{model_id}@{market}" if market else model_id
+        refs.add(f"model:{ref_model_id}")
         refs.update(
-            f"model:{model_id}.outputs.{key}"
+            f"model:{ref_model_id}.outputs.{key}"
             for key in result.get("outputs", {})
         )
         refs.update(
-            f"node:{node['node_id']}"
+            (
+                f"node:{node['node_id']}@{market}"
+                if market
+                else f"node:{node['node_id']}"
+            )
             for node in result.get("nodes", [])
         )
         refs.update(
-            f"model:{model_id}.nodes.{node['node_id']}"
+            f"model:{ref_model_id}.nodes.{node['node_id']}"
             for node in result.get("nodes", [])
         )
     attempts = artifacts.get("source_attempts")
@@ -434,11 +440,21 @@ def _default_refs(
 ) -> list[str]:
     if model_results:
         result = model_results[0]
+        market = result.get("market")
+        model_id = (
+            f"{result['model_id']}@{market}"
+            if market
+            else str(result["model_id"])
+        )
         refs = [
-            f"model:{result['model_id']}",
+            f"model:{model_id}",
         ]
         if result.get("nodes"):
-            refs.append(f"node:{result['nodes'][0]['node_id']}")
+            refs.append(
+                f"node:{result['nodes'][0]['node_id']}@{market}"
+                if market
+                else f"node:{result['nodes'][0]['node_id']}"
+            )
         return refs
     facts = packet.get("facts", [])
     if facts:
@@ -465,19 +481,40 @@ def _selected_model_context(
             **{key: value for key, value in trace.items() if key != "models"},
             "models": [],
         }
-    selected_results = [
-        result
-        for result in model_results
-        if result["model_id"] in model_ids
-        or any(node["node_id"] in node_ids for node in result.get("nodes", []))
-    ]
-    selected_ids = {result["model_id"] for result in selected_results}
+    selected_results = []
+    for result in model_results:
+        model_id = str(result["model_id"])
+        market = result.get("market")
+        key = f"{model_id}@{market}" if market else model_id
+        node_keys = {
+            (
+                f"{node['node_id']}@{market}"
+                if market
+                else str(node["node_id"])
+            )
+            for node in result.get("nodes", [])
+        }
+        if key in model_ids or node_keys & node_ids:
+            selected_results.append(result)
+    selected_keys = {
+        (
+            f"{result['model_id']}@{result['market']}"
+            if result.get("market")
+            else str(result["model_id"])
+        )
+        for result in selected_results
+    }
     selected_trace = {
         **{key: value for key, value in trace.items() if key != "models"},
         "models": [
             model
             for model in trace.get("models", [])
-            if model.get("model_id") in selected_ids
+            if (
+                f"{model.get('model_id')}@{model.get('market')}"
+                if model.get("market")
+                else str(model.get("model_id"))
+            )
+            in selected_keys
         ],
     }
     return selected_results, selected_trace
@@ -512,25 +549,55 @@ def _selected_evidence(
         {
             **node,
             "model_id": result["model_id"],
-            "ref": f"node:{node['node_id']}",
+            "market": result.get("market"),
+            "ref": (
+                f"node:{node['node_id']}@{result['market']}"
+                if result.get("market")
+                else f"node:{node['node_id']}"
+            ),
         }
         for result in model_results
         for node in result.get("nodes", [])
-        if f"node:{node['node_id']}" in selected
-        or f"model:{result['model_id']}.nodes.{node['node_id']}" in selected
+        if (
+            f"node:{node['node_id']}@{result['market']}"
+            if result.get("market")
+            else f"node:{node['node_id']}"
+        )
+        in selected
+        or (
+            f"model:{result['model_id']}@{result['market']}."
+            if result.get("market")
+            else f"model:{result['model_id']}."
+        )
+        + f"nodes.{node['node_id']}"
+        in selected
     ]
     model_outputs = [
         {
             "model_id": result["model_id"],
+            "market": result.get("market"),
             "model_version": result["model_version"],
-            "ref": f"model:{result['model_id']}",
+            "ref": (
+                f"model:{result['model_id']}@{result['market']}"
+                if result.get("market")
+                else f"model:{result['model_id']}"
+            ),
             "outputs": result.get("outputs", {}),
             "input_refs": result.get("input_refs", {}),
         }
         for result in model_results
-        if f"model:{result['model_id']}" in selected
+        if (
+            f"model:{result['model_id']}@{result['market']}"
+            if result.get("market")
+            else f"model:{result['model_id']}"
+        )
+        in selected
         or any(
-            ref.startswith(f"model:{result['model_id']}.outputs.")
+            ref.startswith(
+                f"model:{result['model_id']}@{result['market']}.outputs."
+                if result.get("market")
+                else f"model:{result['model_id']}.outputs."
+            )
             for ref in selected
         )
     ]

@@ -355,6 +355,157 @@ AFTER_TAX_DIVIDEND_DEFINITION = ModelDefinition(
 )
 
 
+MARKET_VALUATION_METRICS_FORMULA = _formula(
+    "market_valuation_metrics.v1",
+    r"$PE=\frac{P\cdot FX}{EPS},\quad PB=\frac{P\cdot FX}{BPS},\quad Y=\frac{DPS(1-t)}{P\cdot FX}$",
+    "将本地市场股价折算为人民币后计算 PE、PB 和税后股息率。",
+)
+
+
+def _market_valuation_metrics(inputs: ModelInputs) -> ModelCalculation:
+    price_local = _positive(inputs, "price_local")
+    fx_to_cny = _positive(inputs, "fx_to_cny")
+    eps = _positive(inputs, "eps")
+    bps = _positive(inputs, "book_value_per_share")
+    dps = _number(inputs, "dividend_per_share")
+    tax_rate = _number(inputs, "tax_rate")
+    if dps < 0:
+        raise ValueError("dividend_per_share cannot be negative")
+    if not 0 <= tax_rate <= 1:
+        raise ValueError("tax_rate must be between 0 and 1")
+    price_cny = price_local * fx_to_cny
+    outputs = {
+        "pe": price_cny / eps,
+        "pb": price_cny / bps,
+        "dividend_yield_after_tax": dps * (1 - tax_rate) / price_cny * 100,
+    }
+    return ModelCalculation(
+        outputs=outputs,
+        nodes=(
+            make_node(
+                MARKET_VALUATION_METRICS_DEFINITION,
+                node_id="market.metrics",
+                inputs={
+                    "price_local": _ref(inputs, "price_local"),
+                    "fx_to_cny": _ref(inputs, "fx_to_cny"),
+                    "eps": _ref(inputs, "eps"),
+                    "book_value_per_share": _ref(inputs, "book_value_per_share"),
+                    "dividend_per_share": _ref(inputs, "dividend_per_share"),
+                    "tax_rate": _ref(inputs, "tax_rate"),
+                },
+                output=outputs["pe"],
+            ),
+        ),
+    )
+
+
+MARKET_VALUATION_METRICS_DEFINITION = ModelDefinition(
+    model_id="market_valuation_metrics",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=(
+        "price_local",
+        "fx_to_cny",
+        "eps",
+        "book_value_per_share",
+        "dividend_per_share",
+        "tax_rate",
+    ),
+    output_keys=("pe", "pb", "dividend_yield_after_tax"),
+    formula=MARKET_VALUATION_METRICS_FORMULA,
+    calculator=_market_valuation_metrics,
+)
+
+
+CURRENCY_CONVERT_FORMULA = _formula(
+    "currency_convert.v1",
+    r"$V_{local}=\frac{V_{CNY}}{CNY/local}$",
+    "将人民币价值按当地货币兑人民币汇率转换为当地货币价值。",
+)
+
+
+def _currency_convert(inputs: ModelInputs) -> ModelCalculation:
+    value_cny = _positive(inputs, "value_cny")
+    fx_to_cny = _positive(inputs, "fx_to_cny")
+    value_local = value_cny / fx_to_cny
+    return ModelCalculation(
+        outputs={"value_local": value_local},
+        nodes=(
+            make_node(
+                CURRENCY_CONVERT_DEFINITION,
+                node_id="fx.value_local",
+                inputs={
+                    "value_cny": _ref(inputs, "value_cny"),
+                    "fx_to_cny": _ref(inputs, "fx_to_cny"),
+                },
+                output=value_local,
+            ),
+        ),
+    )
+
+
+CURRENCY_CONVERT_DEFINITION = ModelDefinition(
+    model_id="currency_convert",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=("value_cny", "fx_to_cny"),
+    output_keys=("value_local",),
+    formula=CURRENCY_CONVERT_FORMULA,
+    calculator=_currency_convert,
+)
+
+
+CURRENCY_CONVERT_RANGE_FORMULA = _formula(
+    "currency_convert_range.v1",
+    r"$V_{i,local}=\frac{V_{i,CNY}}{CNY/local}$",
+    "将人民币低中高价值区间按当地货币兑人民币汇率转换为当地货币区间。",
+)
+
+
+def _currency_convert_range(inputs: ModelInputs) -> ModelCalculation:
+    fx_to_cny = _positive(inputs, "fx_to_cny")
+    outputs = {
+        f"fair_price_{level}": _positive(inputs, level) / fx_to_cny
+        for level in ("low", "mid", "high")
+    }
+    if not (
+        outputs["fair_price_low"]
+        <= outputs["fair_price_mid"]
+        <= outputs["fair_price_high"]
+    ):
+        raise ValueError("converted fair value range must be ordered")
+    return ModelCalculation(
+        outputs=outputs,
+        nodes=tuple(
+            make_node(
+                CURRENCY_CONVERT_RANGE_DEFINITION,
+                node_id=f"fx.range.{level}",
+                inputs={
+                    level: _ref(inputs, level),
+                    "fx_to_cny": _ref(inputs, "fx_to_cny"),
+                },
+                output=outputs[f"fair_price_{level}"],
+            )
+            for level in ("low", "mid", "high")
+        ),
+    )
+
+
+CURRENCY_CONVERT_RANGE_DEFINITION = ModelDefinition(
+    model_id="currency_convert_range",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=("low", "mid", "high", "fx_to_cny"),
+    output_keys=(
+        "fair_price_low",
+        "fair_price_mid",
+        "fair_price_high",
+    ),
+    formula=CURRENCY_CONVERT_RANGE_FORMULA,
+    calculator=_currency_convert_range,
+)
+
+
 def _number(inputs: ModelInputs, key: str) -> float:
     value = inputs.values.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):

@@ -49,12 +49,14 @@ def run_model(
         input_hash=input_hash,
         model_version=definition.version,
         parameters_hash=parameters_hash,
+        market=inputs.market,
     )
     calculation = definition.calculator(
         ModelInputs(
             values=dict(inputs.values),
             refs=dict(inputs.refs),
             parameters=parameters,
+            market=inputs.market,
         )
     )
     _validate_calculation(definition, calculation)
@@ -67,6 +69,7 @@ def run_model(
         "parameters_hash": parameters_hash,
         "input_values": dict(inputs.values),
         "input_refs": dict(inputs.refs),
+        "market": inputs.market,
         "parameters": parameters,
         "cache_key": cache_key,
         "outputs": calculation.outputs,
@@ -108,6 +111,7 @@ def build_calculation_trace(
                 "model_id": result["model_id"],
                 "model_version": result["model_version"],
                 "input_hash": result["input_hash"],
+                "market": result.get("market"),
                 "nodes": result["nodes"],
             }
             for result in model_results
@@ -161,6 +165,7 @@ def execute_models_cached(
             input_hash=input_hash,
             model_version=definition.version,
             parameters_hash=parameters_hash,
+            market=inputs.market,
         )
         cached = result_cache.get(cache_key)
         if cached is not None:
@@ -193,6 +198,7 @@ def merge_model_inputs(
         "values": inputs.values,
         "refs": inputs.refs,
         "parameters": parameters,
+        "market": inputs.market,
     }
 
 
@@ -201,12 +207,14 @@ def model_cache_key(
     input_hash: str,
     model_version: str,
     parameters_hash: str,
+    market: str | None = None,
 ) -> str:
     return sha256_json(
         {
             "input_hash": input_hash,
             "model_version": model_version,
             "parameters_hash": parameters_hash,
+            "market": market,
         }
     )
 

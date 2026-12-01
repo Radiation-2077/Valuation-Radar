@@ -28,6 +28,7 @@ def normalize_valuation_history_rows(
     source_snapshot_id: int,
     source_attempt_id: int | None,
     fetched_at: date,
+    market: str | None = None,
 ) -> list[FactDraft]:
     drafts: list[FactDraft] = []
     ordered_rows = sorted(
@@ -38,6 +39,12 @@ def normalize_valuation_history_rows(
     for index, row in ordered_rows:
         trade_date = _date(row.get("TRADE_DATE"))
         for field_name, metric_code, unit in VALUATION_FIELDS:
+            if market is not None:
+                metric_code = metric_code.replace(
+                    "valuation.",
+                    f"valuation.{market.lower()}.",
+                    1,
+                )
             value = _number(row.get(field_name))
             if value is None:
                 continue
@@ -84,7 +91,11 @@ def normalize_valuation_history_rows(
                     instrument_id=instrument_id,
                     provider="eastmoney",
                     adapter_id="eastmoney.valuation_history",
-                    metric_code="valuation.pb_percentile",
+                    metric_code=(
+                        f"valuation.{market.lower()}.pb_percentile"
+                        if market is not None
+                        else "valuation.pb_percentile"
+                    ),
                     period_start=None,
                     period_end=trade_date,
                     period_type="point_in_time",

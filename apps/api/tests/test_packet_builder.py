@@ -561,6 +561,11 @@ class FakeShadowJudgmentExecutor:
         judgment = json.loads(fixture.read_text(encoding="utf-8"))
         judgment["packet_sha256"] = summary["packet_sha256"]
         judgment["path_decision"]["evidence_refs"] = [roe_ref]
+        base_assessment = judgment["market_assessments"][0]
+        judgment["market_assessments"] = [
+            {**base_assessment, "market": market}
+            for market in sorted(summary["instrument"]["codes"])
+        ]
         for dimension in judgment["quality_judgment"]["dimensions"]:
             dimension["evidence_refs"] = [roe_ref]
         for assumption in judgment["assumptions"]:
@@ -647,15 +652,25 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
     listing = session.scalar(
         select(Listing).where(Listing.instrument_id == instrument.id)
     )
+    h_listing = Listing(
+        instrument_id=instrument.id,
+        market="H",
+        code="03968.HK",
+        currency="HKD",
+    )
+    session.add(h_listing)
+    session.flush()
     quote = session.scalar(
         select(QuoteObservation).where(QuoteObservation.listing_id == listing.id)
     )
     assert quote is not None
-    for index, (metric_code, unit, value) in enumerate(
+    for index, (metric_code, unit, value, period_type) in enumerate(
         (
-            ("valuation.pe_ttm", "x", 7.02),
-            ("dividend.yield_after_tax", "%", 4.2),
-            ("valuation.pb_percentile", "%", 30.0),
+            ("valuation.pe_ttm", "x", 7.02, "point_in_time"),
+            ("dividend.yield_after_tax", "%", 4.2, "point_in_time"),
+            ("dividend.cash_per_share_pretax", "CNY/share", 1.2, "point_in_time"),
+            ("eps_basic", "CNY/share", 5.8, "ytd"),
+            ("valuation.pb_percentile", "%", 30.0, "point_in_time"),
         ),
         start=1,
     ):
@@ -668,7 +683,7 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
                 metric_code=metric_code,
                 period_start=None,
                 period_end=date(2026, 11, 27),
-                period_type="point_in_time",
+                period_type=period_type,
                 frequency="daily",
                 basis="reported",
                 currency="CNY",
@@ -702,6 +717,49 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
                 raw={},
             )
         )
+    session.add(
+        QuoteObservation(
+            listing_id=h_listing.id,
+            observed_at=datetime(2026, 11, 27),
+            quote_date=date(2026, 11, 27),
+            price=48.0,
+            previous_close=47.5,
+            change_pct=1.05,
+            pe=6.5,
+            pb=0.82,
+            source="tencent",
+            source_name="招商银行H",
+            source_snapshot_id=quote.source_snapshot_id,
+            source_attempt_id=quote.source_attempt_id,
+            raw={},
+        )
+    )
+    session.add(
+        FactObservation(
+            fact_key="shadow-card-h-percentile",
+            instrument_id=instrument.id,
+            provider="test",
+            adapter_id="shadow.card",
+            metric_code="valuation.h.pb_percentile",
+            period_start=None,
+            period_end=date(2026, 11, 27),
+            period_type="point_in_time",
+            frequency="daily",
+            basis="reported",
+            currency="HKD",
+            unit="%",
+            numeric_value=40.0,
+            observed_at=date(2026, 11, 27),
+            available_at=date(2026, 11, 27),
+            available_at_basis="fetched_at",
+            backtest_eligible=True,
+            source_snapshot_id=quote.source_snapshot_id,
+            source_attempt_id=quote.source_attempt_id,
+            source_locator="shadow.h.pb_percentile",
+            parser_version="shadow.card.1.0.0",
+            quality_status="verified",
+        )
+    )
     job = JobRun(
         job_type="valuation_refresh",
         trigger="manual",

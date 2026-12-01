@@ -82,6 +82,7 @@ def ingest_eastmoney_valuation_history(
     limits: SnapshotLimits,
     retry_policy: RetryPolicy,
     adapter: EastmoneyValuationHistoryAdapter | None = None,
+    scope_metric_codes: bool = False,
 ) -> SingleSourceIngestionResult:
     collector = adapter or EastmoneyValuationHistoryAdapter(
         limits=limits,
@@ -103,6 +104,7 @@ def ingest_eastmoney_valuation_history(
             source_snapshot_id=ids[0],
             source_attempt_id=ids[1],
             fetched_at=fallback,
+            market=market if scope_metric_codes else None,
         ),
     )
 

@@ -402,12 +402,12 @@ def _verify_lineage(
             "calculation trace has no model list",
         )
     trace_by_id = {
-        (item["model_id"], item["input_hash"]): item
+        (item["model_id"], item.get("market"), item["input_hash"]): item
         for item in trace_models
         if isinstance(item, dict)
     }
     result_by_id = {
-        (item["model_id"], item["input_hash"]): item
+        (item["model_id"], item.get("market"), item["input_hash"]): item
         for item in model_results
     }
     if set(trace_by_id) != set(result_by_id):

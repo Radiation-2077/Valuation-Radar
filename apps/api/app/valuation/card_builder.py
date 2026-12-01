@@ -186,6 +186,17 @@ def assemble_card(
             )
             for section in model_sections
         ],
+        *(
+            [
+                _reuse_or(
+                    reusable,
+                    "cross_market",
+                    _cross_market_section(model_results),
+                )
+            ]
+            if {"A", "H"}.issubset({market["market"] for market in markets})
+            else []
+        ),
         *[
             _reuse_or(
                 reusable,
@@ -463,7 +474,7 @@ def _validate_inputs(
             )
         )
 
-    seen_models: set[str] = set()
+    seen_models: set[tuple[str, str | None]] = set()
     for index, result in enumerate(model_results):
         try:
             validate_contract("model_result_v1", result)
@@ -477,15 +488,17 @@ def _validate_inputs(
             )
             continue
         model_id = str(result["model_id"])
-        if model_id in seen_models:
+        market = result.get("market")
+        model_key = (model_id, market)
+        if model_key in seen_models:
             issues.append(
                 AssemblyIssue(
                     "duplicate_model_result",
-                    f"duplicate model result for {model_id}",
+                    f"duplicate model result for {model_id} market={market}",
                     path=f"model_results[{index}]",
                 )
             )
-        seen_models.add(model_id)
+        seen_models.add(model_key)
         if result["run_id"] != packet["run_id"]:
             issues.append(
                 AssemblyIssue(
@@ -500,7 +513,7 @@ def _validate_inputs(
         str(item["model_id"])
         for item in judgment.get("model_selection", [])
     }
-    missing = selected - seen_models
+    missing = selected - {model_id for model_id, _market in seen_models}
     for model_id in sorted(missing):
         issues.append(
             AssemblyIssue(
@@ -622,9 +635,11 @@ def _build_source_index(
         )
     for result in model_results:
         model_id = str(result["model_id"])
+        market = result.get("market")
+        ref_model_id = f"{model_id}@{market}" if market else model_id
         version = str(result["model_version"])
         for key, value in result["outputs"].items():
-            ref = f"model:{model_id}.outputs.{key}"
+            ref = f"model:{ref_model_id}.outputs.{key}"
             index.numbers[ref] = ResolvedNumber(
                 value=_finite_number(value, ref, issues),
                 ref=ref,
@@ -632,13 +647,21 @@ def _build_source_index(
                 as_of=as_of,
             )
         for node in result["nodes"]:
-            ref = f"model:{model_id}.nodes.{node['node_id']}"
+            ref = f"model:{ref_model_id}.nodes.{node['node_id']}"
             index.numbers[ref] = ResolvedNumber(
                 value=_finite_number(node["output"], ref, issues),
                 ref=ref,
                 label=f"{node['node_id']}@{version}",
                 as_of=as_of,
             )
+            if market:
+                node_ref = f"node:{node['node_id']}@{market}"
+                index.numbers[node_ref] = ResolvedNumber(
+                    value=_finite_number(node["output"], node_ref, issues),
+                    ref=node_ref,
+                    label=f"{node['node_id']}@{version}",
+                    as_of=as_of,
+                )
     judgment_values = {
         "quality_judgment.score": judgment["quality_judgment"]["score"],
     }
@@ -971,7 +994,11 @@ def _model_sections(
     issues: list[AssemblyIssue],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     del packet
-    result_by_id = {str(result["model_id"]): result for result in model_results}
+    result_by_id = {
+        str(result["model_id"]): result
+        for result in model_results
+        if result.get("market") is None
+    }
     sections: list[dict[str, Any]] = []
     modules: list[str] = []
     for selection in judgment["model_selection"]:
@@ -1214,6 +1241,63 @@ def _cycle_section(
         "title": "产业周期与市场结构",
         "market": "common",
         "blocks": blocks,
+    }
+
+
+def _cross_market_section(model_results: list[dict[str, Any]]) -> dict[str, Any]:
+    result = next(
+        (
+            item
+            for item in model_results
+            if item.get("model_id") == "nominal_premium"
+        ),
+        None,
+    )
+    if result is None:
+        raise CardAssemblyBlocked(
+            [
+                AssemblyIssue(
+                    "cross_market_model_missing",
+                    "A/H card requires nominal_premium model result",
+                    path="model_results",
+                )
+            ]
+        )
+    premium_pct = float(result["outputs"]["nominal_premium_pct"]) * 100
+    definition = MODEL_REGISTRY["nominal_premium"]
+    return {
+        "id": "cross-market",
+        "role": "cross_market",
+        "title": "跨市场价差",
+        "market": "common",
+        "blocks": [
+            {
+                "type": "formula",
+                "latex": definition.formula.latex,
+                "substitution": f"nominal_premium={premium_pct:.2f}%",
+                "explanation": definition.formula.description,
+            },
+            {
+                "type": "premium_donut",
+                "market_pair": ["A", "H"],
+                "total_premium_pct": premium_pct,
+                "items": [
+                    {
+                        "label": "名义跨市场价差",
+                        "contribution_pct": premium_pct,
+                        "share_pct": 100,
+                        "tone": "blue",
+                    }
+                ],
+            },
+            {
+                "type": "callout",
+                "tone": "info",
+                "title": "本章小结",
+                "body": "当前仅拆分名义跨市场价差，未把结构性因素作为收益来源。",
+                "summary": True,
+            },
+        ],
     }
 
 

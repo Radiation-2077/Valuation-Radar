@@ -53,6 +53,7 @@
 - 问 Codex：独立 `valuation-explain` skill 只读解释已发布 run 的事实、公式、假设和风险，支持按标的保存对话、引用、上下文哈希和版本关系。
 - 影子估值接入：`VALUATION_PIPELINE_MODE=shadow` 可并行验证新 packet、变更检测、可选 judgment、模型、卡片和可 replay bundle，并以审计 run 索引历史，不创建候选或修改排名。
 - 影子单次试点：`python -m app.cli valuation shadow --instrument-id <id> --llm --supplemental` 可对单标的执行并诊断新链路。
+- A/H 市场级模型：同一模型可按 `A/H` 分别计算，使用当地价格、汇率、EPS、BPS、DPS 和税率，不会跨市场复用数值。
 - 增量判断边界：变更检测分 pre-model 与 post-model 两阶段，按输入哈希和模型版本复用章节，并支持受基准哈希保护的 judgment patch 与只读 evidence 查询。
 - 无网络判断执行：Codex judgment 使用独立执行器并禁用网络，只接受完整 judgment、增量 patch 或结构化 blocked envelope。
 - judgment 准入校验：路径必须在 packet 候选内，模型必须属于当前路径 registry，假设必须落在配置范围，证据引用必须可解析。

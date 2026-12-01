@@ -51,6 +51,37 @@ CARD_METRIC_REQUIREMENTS = (
         period_types=("point_in_time",),
         optional=True,
     ),
+    MetricRequirement(
+        metric_code="dividend.cash_per_share_pretax",
+        unit="CNY/share",
+        max_age_days=550,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="eps_deduct_basic",
+        unit="CNY/share",
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="eps_basic",
+        unit="CNY/share",
+        optional=True,
+    ),
+) + tuple(
+    MetricRequirement(
+        metric_code=f"valuation.{market.lower()}.{metric}",
+        unit=unit,
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    )
+    for market in ("A", "H", "US", "CN")
+    for metric, unit in (
+        ("pe_ttm", "x"),
+        ("pb_mrq", "x"),
+        ("pb_percentile", "%"),
+    )
 )
 
 PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {

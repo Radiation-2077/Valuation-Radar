@@ -46,8 +46,8 @@ from app.valuation.engine import (
 )
 from app.valuation.model_planner import (
     ModelPlanningError,
+    plan_market_card_models,
     plan_selected_models,
-    plan_shadow_card_models,
 )
 from app.valuation.publication import (
     PublicationError,
@@ -515,7 +515,7 @@ def _run_shadow_judgment_and_models(
         },
     )
     try:
-        card_models = plan_shadow_card_models(
+        card_models = plan_market_card_models(
             packet_result.packet,
             judgment,
             model_results,
@@ -842,47 +842,49 @@ def _refresh_shadow_supplemental(
 ) -> dict[str, Any]:
     if not settings.shadow_supplemental_refresh_enabled:
         return {"enabled": False, "status": "disabled", "sources": []}
-    listing = session.scalar(
+    listings = list(session.scalars(
         select(Listing)
-        .where(
-            Listing.instrument_id == instrument_id,
-            Listing.market == "A",
-        )
+        .where(Listing.instrument_id == instrument_id)
         .order_by(Listing.id)
-        .limit(1)
+    ).all())
+    a_listing = next(
+        (listing for listing in listings if listing.market == "A"),
+        None,
     )
-    if listing is None:
+    if a_listing is None:
         return {
             "enabled": True,
             "status": "skipped",
             "sources": [],
             "message": "no A-share listing",
         }
-    security_code = listing.code.split(".", 1)[0]
     sources: list[dict[str, Any]] = []
-    for source_name, ingest, limits in (
-        (
-            "financials",
-            ingest_eastmoney_financials,
-            settings.financial_snapshot_limits,
-        ),
-        ("dividends", ingest_eastmoney_dividends, settings.snapshot_limits),
-        (
-            "valuation_history",
-            ingest_eastmoney_valuation_history,
-            settings.snapshot_limits,
-        ),
-    ):
+
+    def run_source(
+        source_name: str,
+        ingest: Any,
+        *,
+        market: str,
+        security_code: str,
+        limits: Any,
+        scope_metric_codes: bool = False,
+    ) -> None:
         try:
+            extra = (
+                {"scope_metric_codes": True}
+                if scope_metric_codes
+                else {}
+            )
             result = ingest(
                 session,
                 storage_root=settings.storage_root,
                 instrument_id=instrument_id,
                 security_code=security_code,
                 run_id=run_id,
-                market="A",
+                market=market,
                 limits=limits,
                 retry_policy=settings.quote_retry_policy,
+                **extra,
             )
             attempt_ids = [
                 attempt_id
@@ -912,6 +914,32 @@ def _refresh_shadow_supplemental(
                     "message": str(exc),
                 }
             )
+
+    run_source(
+        "financials:A",
+        ingest_eastmoney_financials,
+        market="A",
+        security_code=a_listing.code.split(".", 1)[0],
+        limits=settings.financial_snapshot_limits,
+    )
+    run_source(
+        "dividends:A",
+        ingest_eastmoney_dividends,
+        market="A",
+        security_code=a_listing.code.split(".", 1)[0],
+        limits=settings.snapshot_limits,
+    )
+    for listing in listings:
+        if listing.market not in {"A", "H"}:
+            continue
+        run_source(
+            f"valuation_history:{listing.market}",
+            ingest_eastmoney_valuation_history,
+            market=listing.market,
+            security_code=listing.code.split(".", 1)[0],
+            limits=settings.snapshot_limits,
+            scope_metric_codes=True,
+        )
     session.flush()
     return {
         "enabled": True,
@@ -1078,12 +1106,7 @@ def _previous_packet(
         .limit(1)
     )
     if previous_run is None or not previous_run.bundle_path:
-        return {
-            "packet": None,
-            "judgment": None,
-            "bundle_sha256": None,
-            "run_id": None,
-        }
+        return _latest_shadow_context(session, storage_root, instrument_id)
     bundle_path = (storage_root / previous_run.bundle_path).resolve()
     root = storage_root.resolve()
     if bundle_path != root and root not in bundle_path.parents:
@@ -1099,6 +1122,47 @@ def _previous_packet(
             expected_sha256=previous_run.bundle_sha256,
         )
     except PublicationError:
+        return _latest_shadow_context(session, storage_root, instrument_id)
+    return {
+        "packet": verification.artifacts["valuation_packet"],
+        "judgment": verification.artifacts["llm_judgment"],
+        "bundle_sha256": verification.bundle_sha256,
+        "run_id": previous_run.run_id,
+    }
+
+
+def _latest_shadow_context(
+    session: Session,
+    storage_root: Path,
+    instrument_id: int,
+) -> dict[str, Any]:
+    run = session.scalar(
+        select(ValuationRun)
+        .where(
+            ValuationRun.instrument_id == instrument_id,
+            ValuationRun.status.like("shadow_%"),
+            ValuationRun.packet_path.is_not(None),
+            ValuationRun.judgment_path.is_not(None),
+        )
+        .order_by(ValuationRun.created_at.desc(), ValuationRun.id.desc())
+        .limit(1)
+    )
+    if run is None:
+        return {
+            "packet": None,
+            "judgment": None,
+            "bundle_sha256": None,
+            "run_id": None,
+        }
+    packet_path = (storage_root / str(run.packet_path)).resolve()
+    judgment_path = (storage_root / str(run.judgment_path)).resolve()
+    root = storage_root.resolve()
+    if (
+        root not in packet_path.parents
+        or root not in judgment_path.parents
+        or not packet_path.is_file()
+        or not judgment_path.is_file()
+    ):
         return {
             "packet": None,
             "judgment": None,
@@ -1106,10 +1170,10 @@ def _previous_packet(
             "run_id": None,
         }
     return {
-        "packet": verification.artifacts["valuation_packet"],
-        "judgment": verification.artifacts["llm_judgment"],
-        "bundle_sha256": verification.bundle_sha256,
-        "run_id": previous_run.run_id,
+        "packet": _read_json(packet_path),
+        "judgment": _read_json(judgment_path),
+        "bundle_sha256": run.bundle_sha256,
+        "run_id": run.run_id,
     }
 
 

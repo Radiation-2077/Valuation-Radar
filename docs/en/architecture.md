@@ -110,6 +110,10 @@ Each shadow attempt is also indexed in the unified `valuation_runs` table with `
 
 Developers can run one pilot with `python -m app.cli valuation shadow --instrument-id <id> [--llm] [--supplemental]`. A real China Merchants Bank pilot reached an accepted packet, network-disabled judgment, and PB-ROE/range/safety/after-tax-dividend/expected-return/position/drawdown models, then correctly stopped at `card_blocked` because A/H cards still lack market-level FX, PE/PB, after-tax yield, and percentile inputs. Shadow card assembly currently supports single-market cards only and never copies A-share values into an H-share market.
 
+A/H cards now support market-scoped model results through `model_result.market` and `model:id@A` / `model:id@H` references. Each market computes PE, PB, and after-tax dividend yield from its local price, CNY FX rate, EPS, BPS, DPS, and tax assumption. H-share fair ranges use a versioned FX conversion model, while the cross-market section uses nominal A/H premium. No market receives copied values from another market.
+
+Real China Merchants Bank remains limited by source coverage: Eastmoney `RPT_VALUEANALYSIS_DET` returns no H-share history, so H-share PB percentile has no trusted source yet; `rf_cny`, `rf_usd`, `usd_cny`, and `hkd_cny` are also not yet part of the production collection chain. A/H models and cards are fixture-validated, but real H-share cards must block until those sources exist.
+
 Evidence lookup accepts both full packets and summary `key_metrics`. Snapshot text decoding prefers the `Content-Type` charset and decompresses only when gzip magic bytes are present, avoiding double decompression of bodies already decoded by the HTTP client.
 
 Shadow output is stored only in `job_runs.details.shadow_pipeline` with `candidate_created=false` and `ranking_modified=false`. A shadow block or internal failure cannot replace the legacy result or enter review. A `new` mode is deliberately not exposed yet: all-path model planning, complete card-value sources, financial collection orchestration, and candidate publication still need to be wired to the worker.

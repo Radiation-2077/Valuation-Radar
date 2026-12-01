@@ -33,6 +33,7 @@ class ModelInputs:
     values: dict[str, Any]
     refs: dict[str, str] = field(default_factory=dict)
     parameters: dict[str, Any] = field(default_factory=dict)
+    market: str | None = None
 
 
 ModelCalculator = Callable[[ModelInputs], ModelCalculation]
