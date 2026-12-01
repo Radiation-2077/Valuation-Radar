@@ -32,6 +32,7 @@
 不可变产物
   storage/source_snapshots/（按内容 SHA-256 寻址的原始响应）
   storage/staging/
+  valuation packet / packet summary / collection result（由 prepare-valuation 输出）
 ```
 
 数据库是 Web 查询事实源，数据卡是导入、导出和审计格式。前端完整详情直接从数据库动态渲染，不保存单标的 HTML。
@@ -49,6 +50,7 @@
 | `source_snapshots` | 原始响应内容、哈希、时效和验证状态 |
 | `adapter_health` | provider adapter 的连续失败与冷却状态 |
 | `fact_observations` | 具体期间、口径和来源上的不可变标准化事实 |
+| `valuation_packet` 文件 | 通过 quality gate 后冻结的模型输入与来源引用 |
 | `ranking_runs` / `ranking_entries` | 每轮排名及四维评分快照 |
 | `schedule_settings` | 自动更新计划 |
 | `job_runs` | 任务状态、幂等键和结构化结果 |
@@ -75,6 +77,20 @@
 7. Python 校验进程退出码、数据卡 schema、日期与标的名。
 8. 候选报告以 `needs_review` 状态写入数据库。
 9. 人工批准后才变为 `published`，随后重算排名。
+
+## 估值 packet 准备
+
+`python -m app.cli prepare-valuation` 从数据库已有的行情、事实和来源快照生成：
+
+```text
+collection_result.json
+valuation_packet.json
+valuation_packet_summary.json
+```
+
+quality gate 会检查必需事实、单位、期间、时效、来源冲突、跨源核验和原始快照完整性。任一必需项失败时只输出 blocked collection result，不生成 packet 或 summary。
+
+当前 worker 仍使用原有 Codex 估值链。`prepare-valuation` 是 WP3 的独立准备入口，后续 WP5/WP6 完成后才切换到新的无网络 LLM 判断和确定性组装流程。
 
 ## 失败策略
 

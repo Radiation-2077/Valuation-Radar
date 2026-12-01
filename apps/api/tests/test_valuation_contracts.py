@@ -99,6 +99,7 @@ def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:
     return {
         "schema_version": "1.0",
         "packet_sha256": packet["packet_sha256"],
+        "summary_sha256": "sha256:summary-fixture",
         "instrument": {
             "name": packet["instrument"]["name"],
             "asset_type": packet["instrument"]["asset_type"],

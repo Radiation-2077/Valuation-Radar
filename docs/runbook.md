@@ -86,6 +86,20 @@ storage/staging/job-{id}/{标的名}/codex.stdout.jsonl
 storage/staging/job-{id}/{标的名}/codex.stderr.log
 ```
 
+## 准备 valuation packet
+
+从数据库中已有的行情、事实和来源快照构建 packet：
+
+```bash
+node scripts/python.mjs -m app.cli prepare-valuation \
+  --instrument-id 1 \
+  --as-of 2026-12-01 \
+  --run-id run-20261201-001 \
+  --out storage/runs/run-20261201-001
+```
+
+若命令以退出码 2 结束，查看 `collection_result.json` 的 `blocking_errors`；不会生成 packet 或 summary。
+
 ## 数据库迁移
 
 ```bash
@@ -127,6 +141,7 @@ pnpm test:e2e
 | 宏观数据未更新 | 检查 `common/` 文件的 `updated_at` 和 `ttl_hours`；过期文件只用于诊断 |
 | 财务事实状态为 `conflicted` | 检查两个来源的报告期、单位和原始 locator，不要手工改成平均值 |
 | 中报/季报被当成全年 | 检查 `period_type`，中报和季报应为 `ytd`；TTM 只能由派生指标计算 |
+| packet 准备返回 blocked | 查看 `collection_result.json` 的必需事实、时效、冲突和快照完整性错误 |
 | Codex 退出码非零 | 查看 `codex.stderr.log`、`ai_runs` 和 `codex login status` |
 | Codex 提示找不到 Skill | 按 [Codex Skill 安装](CODEX_SKILLS.md) 检查全局链接 |
 | API 不可达 | 检查 `127.0.0.1:8000/health` 和 `pnpm dev:api` 日志 |

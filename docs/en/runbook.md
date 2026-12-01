@@ -86,6 +86,20 @@ storage/staging/job-{id}/{instrument-name}/codex.stdout.jsonl
 storage/staging/job-{id}/{instrument-name}/codex.stderr.log
 ```
 
+## Prepare a valuation packet
+
+Build a packet from quotes, facts, and source snapshots already stored in the database:
+
+```bash
+node scripts/python.mjs -m app.cli prepare-valuation \
+  --instrument-id 1 \
+  --as-of 2026-12-01 \
+  --run-id run-20261201-001 \
+  --out storage/runs/run-20261201-001
+```
+
+If the command exits with code 2, inspect `blocking_errors` in `collection_result.json`; no packet or summary is generated.
+
 ## Database migrations
 
 ```bash
@@ -127,6 +141,7 @@ pnpm test:e2e
 | Macro data did not update | Check `updated_at` and `ttl_hours` in `common/`; expired files are diagnostic only |
 | A financial fact is `conflicted` | Inspect the two sources' periods, units, and raw locators; never replace it with an average |
 | Interim data is treated as annual | Check `period_type`; interim and quarterly reports must remain `ytd`, with TTM derived separately |
+| Packet preparation is blocked | Inspect required facts, freshness, conflicts, and snapshot-integrity errors in `collection_result.json` |
 | Codex exits with a non-zero code | Inspect `codex.stderr.log`, `ai_runs`, and `codex login status` |
 | Codex reports that a Skill cannot be found | Check global links using [Codex Skill setup](CODEX_SKILLS.md) |
 | The API is unreachable | Check `127.0.0.1:8000/health` and the `pnpm dev:api` logs |

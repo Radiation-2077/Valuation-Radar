@@ -32,6 +32,7 @@ runtime source of truth
 immutable artifacts
   storage/source_snapshots/ (content-addressed raw responses)
   storage/staging/
+  valuation packet / packet summary / collection result (written by prepare-valuation)
 ```
 
 The database is the source of truth for web queries. Valuation cards are an import, export, and audit format. Complete frontend details render dynamically from the database; no per-instrument HTML is stored.
@@ -49,6 +50,7 @@ The database is the source of truth for web queries. Valuation cards are an impo
 | `source_snapshots` | Raw response content, hashes, timing, and validation status |
 | `adapter_health` | Consecutive failures and cooldown state per provider adapter |
 | `fact_observations` | Immutable normalized facts with period, basis, unit, and lineage |
+| `valuation_packet` files | Frozen model input and source references after quality gating |
 | `ranking_runs` / `ranking_entries` | Ranking runs and four-dimensional score snapshots |
 | `schedule_settings` | Automatic update schedules |
 | `job_runs` | Job states, idempotency keys, and structured results |
@@ -75,6 +77,20 @@ When a market refresh is partial, retrieved quotes may still be stored, but a ne
 7. Python validates the exit code, valuation-card schema, dates, and instrument name.
 8. The candidate report is stored with `needs_review` status.
 9. Only a manual approval changes it to `published` and triggers ranking recalculation.
+
+## Valuation packet preparation
+
+`python -m app.cli prepare-valuation` builds the following files from quotes, facts, and source snapshots already stored in the database:
+
+```text
+collection_result.json
+valuation_packet.json
+valuation_packet_summary.json
+```
+
+The quality gate checks required facts, units, periods, freshness, source conflicts, crosschecks, and raw-snapshot integrity. If any required item fails, only a blocked collection result is written; no packet or summary is generated.
+
+The worker still uses the existing Codex valuation chain. `prepare-valuation` is the independent WP3 preparation entry point; WP5/WP6 will switch the main flow to offline LLM judgment and deterministic assembly.
 
 ## Failure policy
 

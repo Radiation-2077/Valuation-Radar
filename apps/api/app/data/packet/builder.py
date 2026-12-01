@@ -1,0 +1,519 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.data.packet.contracts import validate_contract
+from app.data.packet.metrics import price_to_book
+from app.data.packet.quality import QualityReport, evaluate_quality
+from app.data.packet.requirements import (
+    MetricRequirement,
+    classify_path,
+    requirements_for,
+)
+from app.models import (
+    FactObservation,
+    Instrument,
+    Listing,
+    SourceSnapshot,
+)
+
+
+@dataclass(frozen=True)
+class PacketBuildResult:
+    status: str
+    collection_result: dict[str, Any]
+    quality: QualityReport
+    packet: dict[str, Any] | None
+    summary: dict[str, Any] | None
+
+
+def build_valuation_packet(
+    session: Session,
+    *,
+    instrument_id: int,
+    as_of: date,
+    run_id: str,
+    storage_root: Path,
+    fixture_provenance: str = "live_run",
+) -> PacketBuildResult:
+    instrument = session.get(Instrument, instrument_id)
+    if instrument is None:
+        raise LookupError(f"instrument {instrument_id} does not exist")
+    listings = list(session.scalars(
+        select(Listing)
+        .where(Listing.instrument_id == instrument_id)
+        .order_by(Listing.market, Listing.code)
+    ).all())
+    if not listings:
+        raise ValueError("instrument has no listings")
+    path = classify_path(instrument)
+    requirements = requirements_for(path)
+    quality = evaluate_quality(
+        session,
+        instrument=instrument,
+        listings=listings,
+        requirements=requirements,
+        as_of=as_of,
+        storage_root=storage_root,
+    )
+    collection = _collection_result(
+        run_id=run_id,
+        as_of=as_of,
+        instrument=instrument,
+        requirements=requirements,
+        quality=quality,
+    )
+    validate_contract("collection_result_v1", collection)
+    if quality.status != "accepted":
+        return PacketBuildResult(
+            status="blocked",
+            collection_result=collection,
+            quality=quality,
+            packet=None,
+            summary=None,
+        )
+
+    snapshots = _snapshots(session, quality.selected_snapshot_ids)
+    packet_facts = _packet_facts(quality)
+    derived_metrics = _derived_metrics(quality, packet_facts)
+    path_candidate = _path_candidate(path, packet_facts)
+    model_inputs = _model_inputs(quality, packet_facts)
+    packet: dict[str, Any] = {
+        "schema_version": "1.0",
+        "run_id": run_id,
+        "instrument": {
+            "id": instrument.id,
+            "name": instrument.name,
+            "asset_type": instrument.asset_type,
+        },
+        "as_of": as_of.isoformat(),
+        "analysis_date": as_of.isoformat(),
+        "timezone": "Asia/Shanghai",
+        "codes": {
+            listing.market: listing.code
+            for listing in listings
+        },
+        "facts": packet_facts,
+        "derived_metrics": derived_metrics,
+        "source_snapshots": [
+            {
+                "snapshot_id": f"snap:{snapshot.id}",
+                "provider": snapshot.provider,
+                "validation_passed": True,
+                "observed_at": (
+                    snapshot.observed_at or as_of
+                ).isoformat(),
+                "available_at": (
+                    snapshot.available_at or as_of
+                ).isoformat(),
+                "content_sha256": snapshot.content_sha256,
+            }
+            for snapshot in snapshots
+        ],
+        "path_candidates": [path_candidate],
+        "model_inputs": model_inputs,
+        "data_quality": {
+            "status": (
+                "complete"
+                if not quality.warnings
+                else "complete_with_optional_warnings"
+            ),
+            "missing": [],
+            "warnings": quality.warnings,
+            "crosscheck_failures": [],
+            "omissions": quality.omissions,
+        },
+        "collection_result_sha256": collection["collection_result_sha256"],
+        "packet_sha256": "",
+        "fixture_provenance": fixture_provenance,
+    }
+    packet["packet_sha256"] = sha256_without(packet, "packet_sha256")
+    summary = summarize_packet(packet)
+    validate_contract("valuation_packet_v1", packet)
+    validate_contract("valuation_packet_summary_v1", summary)
+    return PacketBuildResult(
+        status="accepted",
+        collection_result=collection,
+        quality=quality,
+        packet=packet,
+        summary=summary,
+    )
+
+
+def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "schema_version": "1.0",
+        "packet_sha256": packet["packet_sha256"],
+        "summary_sha256": "",
+        "instrument": {
+            "name": packet["instrument"]["name"],
+            "asset_type": packet["instrument"]["asset_type"],
+            "codes": packet["codes"],
+        },
+        "as_of": packet["as_of"],
+        "data_quality": {
+            "status": packet["data_quality"]["status"],
+            "warnings": packet["data_quality"]["warnings"],
+        },
+        "path_candidates": [
+            {
+                "path": candidate["path"],
+                "score": candidate["score"],
+                "reason": candidate["reasons"][0],
+            }
+            for candidate in packet["path_candidates"]
+        ],
+        "key_metrics": [
+            {
+                "metric_id": metric["metric_id"],
+                "value": metric["value"],
+                "unit": metric["unit"],
+                "as_of": metric["as_of"],
+            }
+            for metric in packet["derived_metrics"]
+        ],
+        "evidence_index": [
+            {
+                "ref": fact["fact_id"],
+                "label": fact["metric_code"],
+                "source_id": fact["source_snapshot_id"],
+            }
+            for fact in packet["facts"][:20]
+        ],
+        "changed_since_previous": [],
+    }
+    summary["summary_sha256"] = sha256_without(summary, "summary_sha256")
+    return summary
+
+
+def write_packet_result(result: PacketBuildResult, output_dir: Path) -> list[Path]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    written = [
+        _write_json_atomic(output_dir / "collection_result.json", result.collection_result)
+    ]
+    if result.packet is not None:
+        written.append(_write_json_atomic(output_dir / "valuation_packet.json", result.packet))
+    if result.summary is not None:
+        written.append(
+            _write_json_atomic(
+                output_dir / "valuation_packet_summary.json",
+                result.summary,
+            )
+        )
+    return written
+
+
+def sha256_without(payload: dict[str, Any], field: str) -> str:
+    content = dict(payload)
+    content[field] = ""
+    return "sha256:" + hashlib.sha256(
+        json.dumps(
+            content,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _collection_result(
+    *,
+    run_id: str,
+    as_of: date,
+    instrument: Instrument,
+    requirements: tuple[MetricRequirement, ...],
+    quality: QualityReport,
+) -> dict[str, Any]:
+    selected_fact_ids = [
+        fact_id
+        for metric in quality.resolved.values()
+        for fact_id in (fact.id for fact in metric.facts)
+    ]
+    quoted_fact_ids = [
+        f"quote:{listing_id}:{quote.id}"
+        for metric in quality.resolved.values()
+        for listing_id, quote in metric.quotes.items()
+    ]
+    config = {
+        "as_of": as_of.isoformat(),
+        "requirements": [
+            {
+                "metric_code": requirement.metric_code,
+                "source_kind": requirement.source_kind,
+                "max_age_days": requirement.max_age_days,
+                "min_sources": requirement.min_sources,
+                "allow_single_source": requirement.allow_single_source,
+            }
+            for requirement in requirements
+        ],
+    }
+    result: dict[str, Any] = {
+        "schema_version": "1.0",
+        "run_id": run_id,
+        "status": quality.status,
+        "as_of": as_of.isoformat(),
+        "required_metric_codes": [
+            requirement.metric_code for requirement in requirements
+        ],
+        "reusable_fact_ids": [],
+        "accepted_fact_ids": [
+            *(f"fact:{fact_id}" for fact_id in selected_fact_ids),
+            *quoted_fact_ids,
+        ],
+        "attempt_ids": [
+            f"attempt:{attempt_id}"
+            for attempt_id in sorted(quality.selected_attempt_ids)
+        ],
+        "snapshot_ids": [
+            f"snap:{snapshot_id}"
+            for snapshot_id in sorted(quality.selected_snapshot_ids)
+        ],
+        "used_fallbacks": [],
+        "crosschecks": _crosschecks(quality),
+        "warnings": quality.warnings,
+        "omissions": quality.omissions,
+        "blocking_errors": [
+            {
+                "error_code": issue.error_code,
+                "stage": "packet_quality",
+                "retryable": False,
+                "instrument_id": instrument.id,
+                "market": issue.market,
+                "metric_codes": [issue.metric_code],
+                "attempt_ids": [],
+                "snapshot_ids": [],
+                "message": issue.message,
+            }
+            for issue in quality.issues
+        ],
+        "collection_config_sha256": _sha256(config),
+        "metric_collection_policy_sha256": _sha256(config["requirements"]),
+        "collection_result_sha256": "",
+    }
+    result["collection_result_sha256"] = sha256_without(
+        result,
+        "collection_result_sha256",
+    )
+    return result
+
+
+def _packet_facts(quality: QualityReport) -> list[dict[str, Any]]:
+    facts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for resolved in quality.resolved.values():
+        for fact in resolved.facts:
+            if fact.numeric_value is None:
+                continue
+            ref = f"fact:{fact.id}"
+            if ref in seen:
+                continue
+            seen.add(ref)
+            facts.append(
+                {
+                    "fact_id": ref,
+                    "metric_code": fact.metric_code,
+                    "period_start": (
+                        fact.period_start.isoformat()
+                        if fact.period_start is not None
+                        else None
+                    ),
+                    "period_end": fact.period_end.isoformat(),
+                    "period_type": fact.period_type,
+                    "value": fact.numeric_value,
+                    "unit": fact.unit,
+                    "observed_at": fact.observed_at.isoformat(),
+                    "available_at": fact.available_at.isoformat(),
+                    "available_at_basis": fact.available_at_basis,
+                    "backtest_eligible": fact.backtest_eligible,
+                    "source_snapshot_id": f"snap:{fact.source_snapshot_id}",
+                    "source_attempt_id": f"attempt:{fact.source_attempt_id}",
+                    "quality_status": fact.quality_status,
+                }
+            )
+        for listing_id, quote in resolved.quotes.items():
+            ref = f"quote:{listing_id}:{quote.id}"
+            if ref in seen:
+                continue
+            seen.add(ref)
+            listing = quote.listing
+            facts.append(
+                {
+                    "fact_id": ref,
+                    "metric_code": f"quote.price_{listing.market.lower()}",
+                    "period_start": None,
+                    "period_end": quote.quote_date.isoformat(),
+                    "period_type": "point_in_time",
+                    "value": quote.price,
+                    "unit": f"{listing.currency}/share",
+                    "observed_at": quote.quote_date.isoformat(),
+                    "available_at": quote.quote_date.isoformat(),
+                    "available_at_basis": "fetched_at",
+                    "backtest_eligible": True,
+                    "source_snapshot_id": f"snap:{quote.source_snapshot_id}",
+                    "source_attempt_id": f"attempt:{quote.source_attempt_id}",
+                    "quality_status": "verified",
+                }
+            )
+    return sorted(
+        facts,
+        key=lambda item: (item["metric_code"], item["period_end"], item["fact_id"]),
+    )
+
+
+def _derived_metrics(
+    quality: QualityReport,
+    packet_facts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    bps = _canonical_fact(quality, "book_value_per_share")
+    quote = next(
+        (fact for fact in packet_facts if fact["metric_code"].startswith("quote.price_")),
+        None,
+    )
+    if bps is None or quote is None:
+        return []
+    value = price_to_book(
+        current_price=float(quote["value"]),
+        book_value_per_share=float(bps.numeric_value or 0),
+    )
+    input_refs = [f"fact:{bps.id}", quote["fact_id"]]
+    output_hash = _sha256(
+        {
+            "formula_id": "pb.v1",
+            "inputs": input_refs,
+            "parameters": {},
+            "value": value,
+        }
+    )
+    return [
+        {
+            "metric_id": "metric:pb",
+            "metric_code": "pb",
+            "value": value,
+            "unit": "x",
+            "as_of": quote["period_end"],
+            "formula_id": "pb.v1",
+            "input_refs": input_refs,
+            "parameters": {},
+            "formula_version": "1.0.0",
+            "output_hash": output_hash,
+        }
+    ]
+
+
+def _path_candidate(path: str, facts: list[dict[str, Any]]) -> dict[str, Any]:
+    labels = {
+        "financial": "行业匹配金融估值路径",
+        "stable": "利润和现金流特征匹配稳定增长路径",
+        "cyclical": "利润波动特征匹配周期路径",
+        "etf": "资产类型为 ETF",
+    }
+    return {
+        "path": path,
+        "score": 100,
+        "reasons": [labels[path]],
+        "evidence_refs": [fact["fact_id"] for fact in facts[:3]],
+    }
+
+
+def _model_inputs(
+    quality: QualityReport,
+    packet_facts: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    inputs: dict[str, list[str]] = {}
+    for metric_code, resolved in quality.resolved.items():
+        if resolved.requirement.source_kind == "quote":
+            inputs[metric_code] = [
+                fact["fact_id"]
+                for fact in packet_facts
+                if fact["metric_code"].startswith("quote.price_")
+            ]
+        else:
+            inputs[metric_code] = [
+                f"fact:{fact.id}" for fact in resolved.facts
+            ]
+    return inputs
+
+
+def _crosschecks(quality: QualityReport) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for metric_code, resolved in quality.resolved.items():
+        if len(resolved.facts) < 2:
+            continue
+        values = [
+            float(fact.numeric_value)
+            for fact in resolved.facts
+            if fact.numeric_value is not None
+        ]
+        if not values:
+            continue
+        relative_diff = (
+            (max(values) - min(values)) / max(abs(min(values)), abs(max(values)), 1e-12) * 100
+        )
+        status = (
+            "passed"
+            if all(fact.quality_status == "crosschecked" for fact in resolved.facts)
+            else "failed"
+        )
+        results.append(
+            {
+                "metric_code": metric_code,
+                "status": status,
+                "sources": sorted({fact.adapter_id for fact in resolved.facts}),
+                "relative_diff_pct": relative_diff,
+            }
+        )
+    return results
+
+
+def _snapshots(
+    session: Session,
+    snapshot_ids: set[int],
+) -> list[SourceSnapshot]:
+    if not snapshot_ids:
+        return []
+    return list(
+        session.scalars(
+            select(SourceSnapshot)
+            .where(SourceSnapshot.id.in_(snapshot_ids))
+            .order_by(SourceSnapshot.id)
+        ).all()
+    )
+
+
+def _canonical_fact(
+    quality: QualityReport,
+    metric_code: str,
+) -> FactObservation | None:
+    resolved = quality.resolved.get(metric_code)
+    if resolved is None or not resolved.facts:
+        return None
+    return sorted(resolved.facts, key=lambda fact: fact.adapter_id)[0]
+
+
+def _sha256(payload: object) -> str:
+    return "sha256:" + hashlib.sha256(
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> Path:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return path
