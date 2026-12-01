@@ -92,6 +92,17 @@ The quality gate checks required facts, units, periods, freshness, source confli
 
 The worker still uses the existing Codex valuation chain. `prepare-valuation` is the independent WP3 preparation entry point; WP5/WP6 will switch the main flow to offline LLM judgment and deterministic assembly.
 
+## Deterministic model engine
+
+`apps/api/app/valuation/registry.py` is the single registry for model IDs, formula versions, required inputs, outputs, and display LaTeX. The executor invokes explicit Python functions only; it accepts neither runtime expressions nor LLM-generated code.
+
+Each model execution produces:
+
+- `model_result`: version, parameters, input hash, numeric outputs, and calculation nodes;
+- `calculation_trace`: model versions, input hashes, all nodes, and a trace hash.
+
+The registry currently includes safety margin, expected return, position tranches, PB-ROE, normalized-earnings PE, EV/EBITDA, ETF harmonic PB, NAV premium/discount, index percentile, Gordon, PEG, P/EV, and A/H premium decomposition. Model results are not yet connected to card assembly.
+
 ## Failure policy
 
 - A partial batch refresh marks the job `partial`; retrieved quotes can still be stored. A single-instrument valuation missing any required market is marked `blocked`.

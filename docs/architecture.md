@@ -92,6 +92,17 @@ quality gate 会检查必需事实、单位、期间、时效、来源冲突、�
 
 当前 worker 仍使用原有 Codex 估值链。`prepare-valuation` 是 WP3 的独立准备入口，后续 WP5/WP6 完成后才切换到新的无网络 LLM 判断和确定性组装流程。
 
+## 确定性模型引擎
+
+`apps/api/app/valuation/registry.py` 是模型、公式版本、输入要求、输出字段和展示 LaTeX 的唯一注册表。执行器只调用显式 Python 函数，不接受运行时表达式或 LLM 生成的代码。
+
+每次模型执行生成：
+
+- `model_result`：版本、参数、输入哈希、数值输出和计算节点；
+- `calculation_trace`：模型版本、输入哈希、全部节点和 trace 哈希。
+
+当前已注册安全边际、预期收益、仓位节奏、PB-ROE、正常化盈利 PE、EV/EBITDA、ETF 调和 PB、净值折溢价、指数分位、Gordon、PEG、P/EV 和 A/H 溢价分解模型。模型结果尚未接入卡片组装。
+
 ## 失败策略
 
 - 行情源部分失败：批处理任务标记 `partial`，已取得的行情仍可入库；单标的估值缺少任一必需市场时标记 `blocked`。
