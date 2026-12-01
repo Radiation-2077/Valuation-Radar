@@ -54,6 +54,7 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Shadow pipeline rollout: `VALUATION_PIPELINE_MODE=shadow` validates new packets, change detection, optional judgment, model execution, card assembly, and replayable bundles, indexing audit runs without creating candidates or changing rankings.
 - Single-run shadow pilot: `python -m app.cli valuation shadow --instrument-id <id> --llm --supplemental` executes and diagnoses the new pipeline for one instrument.
 - Market-scoped A/H models: the same model can compute A and H separately from local price, FX, EPS, BPS, DPS, and tax assumptions without cross-market value reuse.
+- Macro sources: collect China 10Y, US10Y, USD/CNY, and HKD/CNY; successes, retry failures, and parse failures retain attempts and response snapshots, while only complete values within the 10-day policy window may be reused and are marked with `reused_keys`.
 - Incremental judgment boundary: pre-model and post-model change detection gate narrative refresh; section caches require matching input hashes and model versions, with hash-protected patches and read-only evidence queries.
 - Offline judgment execution: a dedicated Codex executor disables network access and accepts only a full judgment, an incremental patch, or a structured blocked envelope.
 - Judgment admission checks: paths must be packet candidates, models must belong to the current path registry, assumptions must stay in configured ranges, and every evidence reference must resolve.

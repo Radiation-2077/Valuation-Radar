@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ from app.data.packet.contracts import validate_contract
 from app.data.packet.metrics import price_to_book
 from app.data.packet.quality import QualityReport, evaluate_quality
 from app.data.packet.requirements import (
+    MACRO_MAX_AGE_DAYS,
     MetricRequirement,
     classify_path,
     requirements_for,
@@ -444,6 +445,7 @@ def _macro_packet_facts(
     existing_codes: set[str],
 ) -> list[dict[str, Any]]:
     cutoff = datetime.combine(as_of, time.max)
+    stale_before = as_of - timedelta(days=MACRO_MAX_AGE_DAYS)
     rows = session.scalars(
         select(MacroObservation)
         .where(
@@ -452,6 +454,7 @@ def _macro_packet_facts(
             ),
             MacroObservation.observed_at <= cutoff,
             MacroObservation.as_of <= as_of,
+            MacroObservation.as_of >= stale_before,
         )
         .order_by(
             MacroObservation.observed_at.desc(),

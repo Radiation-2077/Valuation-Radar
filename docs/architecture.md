@@ -114,6 +114,8 @@ shadow 默认停在 packet/change-set 审计，result 为 `awaiting_judgment`，
 
 真实招商银行试点仍受数据源限制：东方财富 `RPT_VALUEANALYSIS_DET` 对 H 股代码返回空数据，因此 H 股 PB 历史分位尚无可信来源；宏观 `rf_cny/rf_usd/usd_cny/hkd_cny` 也尚未进入正式采集主链。A/H 模型和卡片可用 fixture 完整验证，但真实 H 股卡仍会诚实阻塞到这些来源补齐。
 
+宏观采集现已可从中国债券信息网读取中国 10Y 国债即期收益率，从 FRED `DGS10` 读取美国 10Y，从 Frankfurter 读取 USD/CNY 和 USD/HKD 并派生 HKD/CNY。成功、同源重试失败和解析失败都会写入 `source_fetch_attempts`；存在响应体时同时保存原始快照，HTTP、网络、空数据和 schema 漂移使用稳定错误码。仅瞬时错误执行有限同源重试，不可重试错误直接形成结构化 issue。当前源失败时，同一指标只有 10 天时效内的完整旧值可以复用，并通过 `supplemental_refresh.reused_keys` 明确标记；超期值、未来日期和部分指标都不会进入新 packet，也不使用评分层默认利率。当前尚未接入语义等价的独立备用 provider，因此超出缓存时效后仍会诚实阻塞。
+
 证据查询同时兼容完整 packet 和 packet summary 的 `key_metrics`；快照读取优先使用 `Content-Type` charset，并只在检测到 gzip magic bytes 时解压，避免把已经由 HTTP 客户端解压的正文再次按 gzip 解码。
 
 shadow 结果只进入 `job_runs.details.shadow_pipeline`，明确设置 `candidate_created=false`、`ranking_modified=false`。影子 packet、judgment、模型或内部异常不会覆盖旧链路结果，也不会进入复核队列。尚不提供 `new` 模式，因为当前 packet 还不能为所有路径提供完整卡片数值输入；在主 worker 切换到 `new` 前，还必须完成财务采集编排、全路径模型计划、卡片来源映射和候选发布接入。

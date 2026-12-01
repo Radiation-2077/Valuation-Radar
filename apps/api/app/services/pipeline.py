@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.data.financial_ingest import ingest_eastmoney_financials
+from app.data.macro_sources import refresh_macro_observations
 from app.data.packet.builder import build_valuation_packet
 from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
@@ -940,6 +941,45 @@ def _refresh_shadow_supplemental(
             limits=settings.snapshot_limits,
             scope_metric_codes=True,
         )
+    macro_result = refresh_macro_observations(
+        session,
+        storage_root=settings.storage_root,
+        run_id=run_id,
+        as_of=datetime.now(ZoneInfo(settings.timezone)).date(),
+        limits=settings.snapshot_limits,
+        retry_policy=settings.quote_retry_policy,
+    )
+    sources.append(
+        {
+            "source": "macro",
+            "status": (
+                "accepted"
+                if not macro_result.issues
+                else "partial"
+                if macro_result.observations
+                else "blocked"
+            ),
+            "fact_count": len(macro_result.observations),
+            "reused_keys": list(macro_result.reused_keys),
+            "attempt_ids": [
+                f"attempt:{attempt_id}"
+                for attempt_id in macro_result.attempt_ids
+            ],
+            "error_code": (
+                macro_result.issues[0].error_code
+                if macro_result.issues
+                else None
+            ),
+            "message": (
+                "; ".join(
+                    f"{issue.source}: {issue.message}"
+                    for issue in macro_result.issues
+                )
+                if macro_result.issues
+                else None
+            ),
+        }
+    )
     session.flush()
     return {
         "enabled": True,
