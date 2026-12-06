@@ -81,7 +81,10 @@ def test_business_section_removes_internal_evidence_references() -> None:
     section = _business_section(
         {
             "business_analysis": {
-                "business": "银行经营存贷款业务。证据：fact:1、fact:2。",
+                "business": (
+                    "银行经营存贷款业务。证据：fact:1、fact:2。"
+                    "零售客户基础稳定（fact:3、fact:4）。"
+                ),
                 "profit_logic": "利润主要来自净息差。证据：fact:3。",
                 "moat": "低成本存款构成护城河。依据：fact:4、macro:1。",
                 "business_lines": [

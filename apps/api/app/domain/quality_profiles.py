@@ -451,6 +451,30 @@ def _result(
     ]
     score = round(sum(available) / len(dimensions) * 10, 1) if available else None
     status = "rated" if len(available) == len(dimensions) else "partial"
+    gate_pass = status == "rated" and score is not None and score >= 60
+    weakest = sorted(
+        (
+            item
+            for item in dimensions
+            if item.get("score") is not None
+        ),
+        key=lambda item: float(item["score"]),
+    )[:2]
+    weak_text = "、".join(
+        f"{item['label']} {float(item['score']):.1f}/10"
+        for item in weakest
+    )
+    if status != "rated":
+        gate_reason = f"{profile_label}质量数据不完整，当前不进入质量门控。"
+    elif gate_pass:
+        gate_reason = (
+            f"{profile_label}五维评分 {score:.1f}，达到 60 分质量门槛。"
+        )
+    else:
+        gate_reason = (
+            f"{profile_label}五维评分 {score:.1f}，低于 60 分质量门槛；"
+            f"主要拖累：{weak_text}。"
+        )
     return {
         "profile": profile,
         "profile_label": profile_label,
@@ -461,12 +485,8 @@ def _result(
         "dimensions": dimensions,
         "missing_inputs": missing,
         "formula_version": QUALITY_PROFILE_VERSION,
-        "gate_pass": status == "rated" and score is not None and score >= 60,
-        "gate_reason": (
-            f"{profile_label}五维评分已完成。"
-            if status == "rated"
-            else f"{profile_label}质量数据不完整，当前不进入质量门控。"
-        ),
+        "gate_pass": gate_pass,
+        "gate_reason": gate_reason,
     }
 
 

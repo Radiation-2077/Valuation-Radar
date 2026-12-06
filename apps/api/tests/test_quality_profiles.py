@@ -75,6 +75,25 @@ def test_non_bank_quality_profiles_have_five_deterministic_dimensions(
     assert quality_profile_for(path, industry) == profile
 
 
+def test_failed_quality_gate_explains_lowest_dimensions() -> None:
+    packet = _packet()
+    next(
+        fact
+        for fact in packet["facts"]
+        if fact["metric_code"] == "operating_cash_flow"
+    )["value"] = -500_000_000
+
+    result = score_quality_profile(
+        packet,
+        path="stable",
+        industry="纺织制造",
+    )
+
+    assert result["gate_pass"] is False
+    assert "低于 60 分质量门槛" in result["gate_reason"]
+    assert "盈利质量" in result["gate_reason"]
+
+
 def test_insurance_quality_uses_disclosed_operating_metrics() -> None:
     packet = _packet()
     packet["facts"].extend(

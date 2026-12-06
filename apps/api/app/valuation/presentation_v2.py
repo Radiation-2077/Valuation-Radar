@@ -1219,6 +1219,12 @@ def _clean_narrative(value: str) -> str:
         "。",
         cleaned,
     )
+    cleaned = re.sub(
+        r"[（(]\s*(?:(?:fact|macro|quote|attempt|snap|model|assumption|parameter):"
+        r"[A-Za-z0-9_.@:/-]+(?:\s*[、,，]\s*)?)+[）)]",
+        "",
+        cleaned,
+    )
     cleaned = re.sub(r"。{2,}", "。", cleaned)
     cleaned = re.sub(r"[（(]\s*[。；，,;]*\s*[）)]", "", cleaned)
     cleaned = re.sub(

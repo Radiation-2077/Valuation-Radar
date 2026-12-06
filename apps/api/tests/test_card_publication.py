@@ -380,6 +380,39 @@ def test_deterministic_card_assembly_is_schema_1_2_and_reuses_section_bytes() ->
     assert canonical_json_bytes(rebuilt_quality) == canonical_json_bytes(quality)
 
 
+def test_large_negative_safety_margin_ratio_is_converted_to_percent() -> None:
+    packet, _ = _augmented_packet()
+    judgment = _judgment(packet)
+    next(
+        fact
+        for fact in packet["facts"]
+        if fact["fact_id"] == "fact:quote-a"
+    )["value"] = 260.0
+
+    card = _build_card(
+        packet,
+        judgment,
+        _model_results(current_price=260.0),
+    )
+
+    assert card["markets"][0]["fair_mid"] == 26.0
+    assert card["markets"][0]["safety_margin_pct"] == pytest.approx(-900.0)
+
+
+def test_user_facing_narratives_strip_internal_evidence_refs() -> None:
+    packet, _ = _augmented_packet()
+    judgment = _judgment(packet)
+    judgment["conclusion"]["thesis"] += "（fact:1、fact:2）。"
+    judgment["risks"][0] += "（macro:1）。"
+    judgment["market_assessments"][0]["downside_scenario"] += "（quote:a:1）。"
+
+    card = _build_card(packet, judgment, _model_results())
+
+    assert "fact:" not in card["conclusion"]["thesis"]
+    assert all("macro:" not in risk for risk in card["risks"])
+    assert "quote:" not in card["markets"][0]["downside"]["scenario"]
+
+
 def test_missing_model_result_blocks_card_without_fabricating_values() -> None:
     packet, _ = _augmented_packet()
     judgment = _judgment(packet)

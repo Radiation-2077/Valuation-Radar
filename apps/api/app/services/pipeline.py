@@ -563,27 +563,10 @@ def _run_judgment_and_models(
                         {
                             "change_type": "assumption_overridden",
                             "node_refs": [],
-                            "affected_metrics": [
-                                "required_return_a",
-                                "required_return_h",
-                                "h_share_premium",
-                                "long_term_growth",
-                                "expected_dividend",
-                                "expected_growth",
-                                "expected_fx",
-                                "expected_valuation",
-                                "stress_price",
-                                "dividend_tax_rate",
-                            ],
-                            "affected_models": [
-                                "pb_roe",
-                                "market_valuation_metrics",
-                                "expected_return_total",
-                                "maximum_drawdown",
-                            ],
+                            "affected_metrics": [],
+                            "affected_models": [],
                             "affected_sections": [
                                 "quality",
-                                "model_analysis",
                                 "valuation",
                                 "position",
                                 "expected_return",
@@ -602,7 +585,6 @@ def _run_judgment_and_models(
                     ],
                     "affected_sections": [
                         "quality",
-                        "model_analysis",
                         "valuation",
                         "position",
                         "expected_return",

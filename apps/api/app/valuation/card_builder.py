@@ -281,12 +281,15 @@ def assemble_card(
                 conclusion.get("summary")
                 or _summary_from_thesis(str(conclusion.get("thesis") or ""))
             ),
-            "thesis": conclusion["thesis"],
+            "thesis": _clean_user_text(str(conclusion["thesis"])),
             "confidence": dict(conclusion["confidence"]),
         },
         "macro": macro,
         "markets": markets,
-        "risks": list(judgment["risks"]),
+        "risks": [
+            _clean_user_text(str(risk))
+            for risk in judgment["risks"]
+        ],
         "missing": [],
         "notes": "结果由冻结数据包、结构化判断和版本化模型输出确定性组装。",
         "presentation": {
@@ -365,6 +368,23 @@ def _summary_from_thesis(value: str) -> str:
     first = re.split(r"[。！？]", cleaned, maxsplit=1)[0].strip()
     summary = first or "当前结论为观察等待"
     return summary if len(summary) <= 110 else summary[:110].rstrip("，,；; ")
+
+
+def _clean_user_text(value: str) -> str:
+    cleaned = re.sub(
+        r"[（(]\s*(?:(?:fact|macro|quote|attempt|snap|model|assumption|parameter):"
+        r"[A-Za-z0-9_.@:/-]+(?:\s*[、,，]\s*)?)+[）)]",
+        "",
+        value,
+    )
+    cleaned = re.sub(
+        r"[。；]?\s*(?:证据|依据)\s*[:：]\s*"
+        r"(?:(?:fact|macro|quote|attempt|snap|model|assumption|parameter):"
+        r"[A-Za-z0-9_.@:/-]+(?:\s*[、,，]\s*)?)+[。；]?",
+        "。",
+        cleaned,
+    )
+    return re.sub(r"。{2,}", "。", cleaned).strip()
 
 
 def card_section_key(section_or_role: Mapping[str, Any] | str, market: str | None = None) -> str:
@@ -1021,7 +1041,7 @@ def _build_market(
         "expected_return": expected,
         "downside": {
             "max_drawdown_pct": resolved["downside_ref"].value,
-            "scenario": assessment["downside_scenario"],
+            "scenario": _clean_user_text(str(assessment["downside_scenario"])),
         },
         "position": {"tranches": tranches},
         "verdict": _zone_aware_market_verdict(
@@ -1637,7 +1657,7 @@ def _risk_section(
             "market": None,
             "title": f"风险 {index}",
             "severity": "medium",
-            "body": risk,
+            "body": _clean_user_text(str(risk)),
             "mitigation": "持续复核对应事实和模型假设，触发变化时重新估值。",
         }
         for index, risk in enumerate(judgment["risks"], start=1)
@@ -1670,7 +1690,10 @@ def _conclusion_section(
         "title": "关键结论",
         "market": market["market"],
         "blocks": [
-            {"type": "paragraph", "text": judgment["conclusion"]["thesis"]},
+            {
+                "type": "paragraph",
+                "text": _clean_user_text(str(judgment["conclusion"]["thesis"])),
+            },
             {
                 "type": "callout",
                 "tone": "info",
@@ -1760,7 +1783,7 @@ def _section_id(prefix: str, market: str) -> str:
 
 
 def _ratio_to_pct(value: float) -> float:
-    return round(value * 100, 6) if abs(value) <= 1.5 else value
+    return round(value * 100, 6)
 
 
 def _finite_number(
