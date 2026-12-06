@@ -11,6 +11,7 @@ from app.llm.executor import JudgmentExecutor, read_envelope
 from app.llm.judgment import (
     DEFAULT_ASSUMPTION_RANGES,
     apply_judgment_patch,
+    normalize_required_return_assumptions,
     validate_judgment,
     validate_patch_evidence,
 )
@@ -129,6 +130,10 @@ def run_judgment_task(
             expected_base_sha256=context.manifest["previous_judgment_sha256"] or "",
             expected_packet_sha256=context.packet_summary["packet_sha256"],
         )
+    judgment = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=context.packet_summary,
+    )
     validation = validate_judgment(
         judgment,
         packet_summary=context.packet_summary,

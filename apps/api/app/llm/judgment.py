@@ -227,6 +227,11 @@ def normalize_required_return_assumptions(
         str(assumption["key"]): assumption
         for assumption in assumptions
     }
+    allowed_refs = {
+        str(item["ref"])
+        for item in packet_summary.get("evidence_index", [])
+        if isinstance(item, dict) and item.get("ref")
+    }
     source = by_key.get("required_return_a") or by_key.get("required_return")
     evidence_refs = (
         list(source.get("evidence_refs", []))
@@ -236,6 +241,17 @@ def normalize_required_return_assumptions(
             for item in packet_summary.get("evidence_index", [])[:1]
         ]
     )
+    evidence_refs = [
+        ref
+        for ref in evidence_refs
+        if not allowed_refs or ref in allowed_refs
+    ]
+    if not evidence_refs:
+        evidence_refs = [
+            str(item["ref"])
+            for item in packet_summary.get("evidence_index", [])
+            if isinstance(item, dict) and item.get("ref")
+        ][:1]
     if not evidence_refs:
         raise JudgmentValidationError(
             "required-return normalization has no evidence reference"
@@ -284,6 +300,13 @@ def normalize_required_return_assumptions(
                 evidence_refs,
             )
         )
+    for assumption in assumptions:
+        refs = [
+            str(ref)
+            for ref in assumption.get("evidence_refs", [])
+            if not allowed_refs or str(ref) in allowed_refs
+        ]
+        assumption["evidence_refs"] = refs or evidence_refs
     updated["assumptions"] = assumptions
     validate_contract("llm_judgment_v1", updated)
     return updated

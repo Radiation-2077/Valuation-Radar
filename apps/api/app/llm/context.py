@@ -20,7 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 SKILL_NAME = "valuation-judgment"
 SKILL_VERSION = "1.0.0"
-PROMPT_VERSION = "judgment.1.0.0"
+PROMPT_VERSION = "judgment.1.0.1"
 ALLOWED_TOOLS = [
     {"name": "evidence.fact", "read_only": True},
     {"name": "evidence.metric", "read_only": True},
@@ -240,6 +240,13 @@ def _stable_prompt(*, previous: bool) -> str:
         "change set、上一版相关 judgment 和按需查询的证据。\n"
         "禁止联网，禁止猜测缺失事实，禁止输出模型计算的合理价格、"
         "安全边际、收益率或排名结果。\n"
+        "packet_summary.evidence_index 是本轮可用证据索引；"
+        "change_set 只描述相对上一版的变化，不能据此推断整体证据缺失。"
+        "上一版 judgment 中已不再成立的“数据缺失”描述必须删除。\n"
+        "若银行证据索引已包含不良率、关注类贷款占比、逾期率、信用成本、"
+        "拨备覆盖率、资本充足率、净息差、RORWA、存款成本、活期存款占比、"
+        "LCR、NSFR、零售 AUM 或 MSCI ESG 评级，不得再声称这些指标未进入"
+        "本次证据。\n"
         "允许并必须为所选分析模型提供显式输入假设，例如 P/E/V 倍数、"
         "合理 PE 区间或 PEG 增长假设；这些是模型输入，不是计算结果。\n"
         "只输出 llm_task_result_v1 envelope："

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import time
 from datetime import UTC, datetime
@@ -7,6 +8,8 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -401,6 +404,63 @@ def send_ask_codex_message(
             AskCodexMessageOut(**message_payload(session, item))
             for item in result.messages
         ],
+    )
+
+
+@router.post(
+    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}/messages/stream",
+)
+def stream_ask_codex_message(
+    instrument_id: int,
+    conversation_id: int,
+    payload: AskCodexMessageCreate,
+    session: SessionDep,
+    executor: ExplainExecutorDep,
+) -> StreamingResponse:
+    def event_stream():
+        yield _sse(
+            "status",
+            {"message": "正在核对本次估值的证据、公式和假设…"},
+        )
+        try:
+            result = ask_codex(
+                session,
+                storage_root=get_settings().storage_root,
+                instrument_id=instrument_id,
+                conversation_id=conversation_id,
+                question=payload.question,
+                valuation_run_id=payload.valuation_run_id,
+                selected_refs=payload.selected_refs,
+                mode_hint=payload.mode_hint,
+                executor=executor,
+                model_name="codex",
+                model_version=get_settings().codex_model or "",
+            )
+        except (AskCodexNotFound, ValueError) as exc:
+            session.rollback()
+            yield _sse("error", {"message": str(exc)})
+            return
+        assistant = result.messages[-1]
+        for block in assistant.content_blocks_json:
+            yield _sse("block", {"block": block})
+        detail = AskCodexConversationDetailOut(
+            conversation=AskCodexConversationOut(
+                **conversation_payload(session, result.conversation)
+            ),
+            messages=[
+                AskCodexMessageOut(**message_payload(session, item))
+                for item in result.messages
+            ],
+        )
+        yield _sse("done", jsonable_encoder(detail))
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -922,6 +982,13 @@ def _ai_run_debug_out(run: AiRun, storage_root: Path) -> AiRunDebugOut:
         started_at=run.started_at,
         finished_at=run.finished_at,
         token_usage=TokenUsageOut(**usage) if usage else None,
+    )
+
+
+def _sse(event: str, payload: dict[str, object]) -> str:
+    return (
+        f"event: {event}\n"
+        f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
     )
 
 

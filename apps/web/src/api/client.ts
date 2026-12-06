@@ -159,6 +159,77 @@ export async function sendAskCodexMessage(
   );
 }
 
+export async function streamAskCodexMessage(
+  instrumentId: number,
+  conversationId: number,
+  payload: {
+    question: string;
+    valuation_run_id: string;
+    selected_refs: string[];
+    mode_hint?: string;
+  },
+  handlers: {
+    onStatus?: (message: string) => void;
+    onBlock?: (block: Record<string, unknown>) => void;
+    onDone?: (detail: AskCodexConversationDetail) => void;
+  },
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}/messages/stream`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    throw new ApiError(`请求失败（${response.status}）`, response.status);
+  }
+  if (!response.body) {
+    throw new ApiError("流式响应不可用", 500);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary >= 0) {
+      const rawEvent = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const event = rawEvent
+        .split("\n")
+        .find((line) => line.startsWith("event:"))
+        ?.slice(6)
+        .trim();
+      const data = rawEvent
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (event && data) {
+        const parsed = JSON.parse(data) as Record<string, unknown>;
+        if (event === "status") {
+          handlers.onStatus?.(String(parsed.message ?? ""));
+        } else if (event === "block") {
+          handlers.onBlock?.(parsed.block as Record<string, unknown>);
+        } else if (event === "done") {
+          handlers.onDone?.(parsed as unknown as AskCodexConversationDetail);
+        } else if (event === "error") {
+          throw new ApiError(String(parsed.message ?? "解释失败"), 500);
+        }
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+    if (done) break;
+  }
+}
+
 export async function deleteAskCodexConversation(
   instrumentId: number,
   conversationId: number,

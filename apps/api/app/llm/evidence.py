@@ -9,7 +9,12 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.data.artifacts import ArtifactStore
-from app.models import FactObservation, SourceSnapshot
+from app.models import (
+    FactObservation,
+    MacroObservation,
+    QuoteObservation,
+    SourceSnapshot,
+)
 
 MAX_EVIDENCE_CHARS = 4000
 LOCATOR_PART = re.compile(r"([^.[\]]+)(?:\[(\d+)\])?")
@@ -20,6 +25,10 @@ class EvidenceLookupError(LookupError):
 
 
 def get_fact(session: Session, ref: str) -> dict[str, Any]:
+    if ref.startswith("macro:"):
+        return _macro_fact(session, ref)
+    if ref.startswith("quote:"):
+        return _quote_fact(session, ref)
     value = ref.removeprefix("fact:")
     fact = (
         session.get(FactObservation, int(value))
@@ -59,6 +68,60 @@ def get_fact(session: Session, ref: str) -> dict[str, Any]:
         ),
         "source_locator": fact.source_locator,
         "parser_version": fact.parser_version,
+    }
+
+
+def _macro_fact(session: Session, ref: str) -> dict[str, Any]:
+    value = ref.removeprefix("macro:")
+    if not value.isdigit():
+        raise EvidenceLookupError(f"macro id must use macro:<database-id>: {ref}")
+    row = session.get(MacroObservation, int(value))
+    if row is None:
+        raise EvidenceLookupError(f"macro not found: {ref}")
+    return {
+        "fact_id": ref,
+        "metric_code": f"macro.{row.key}",
+        "provider": row.source.split(".", 1)[0],
+        "unit": row.unit,
+        "numeric_value": row.value,
+        "observed_at": row.observed_at.isoformat(),
+        "available_at": row.as_of.isoformat(),
+        "quality_status": "single_source",
+        "source_snapshot_id": ref,
+        "source_attempt_id": ref,
+        "raw": row.raw,
+    }
+
+
+def _quote_fact(session: Session, ref: str) -> dict[str, Any]:
+    parts = ref.split(":")
+    if len(parts) != 3 or not parts[2].isdigit():
+        raise EvidenceLookupError(
+            f"quote id must use quote:<listing-id>:<observation-id>: {ref}"
+        )
+    row = session.get(QuoteObservation, int(parts[2]))
+    if row is None or row.listing_id != int(parts[1]):
+        raise EvidenceLookupError(f"quote not found: {ref}")
+    return {
+        "fact_id": ref,
+        "metric_code": "quote.price",
+        "provider": row.source,
+        "unit": "local/share",
+        "numeric_value": row.price,
+        "observed_at": row.observed_at.isoformat(),
+        "available_at": row.quote_date.isoformat(),
+        "quality_status": "verified",
+        "source_snapshot_id": (
+            f"snap:{row.source_snapshot_id}"
+            if row.source_snapshot_id is not None
+            else None
+        ),
+        "source_attempt_id": (
+            f"attempt:{row.source_attempt_id}"
+            if row.source_attempt_id is not None
+            else None
+        ),
+        "raw": row.raw,
     }
 
 
