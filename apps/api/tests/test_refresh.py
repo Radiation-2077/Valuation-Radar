@@ -271,6 +271,7 @@ def test_worker_marks_valuation_data_failure_blocked(
                 status="queued",
                 phase="queued",
                 idempotency_key="worker-blocked",
+                    details={"pipeline_mode": "legacy"},
             )
         )
         session.commit()

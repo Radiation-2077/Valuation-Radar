@@ -226,6 +226,15 @@ export async function requestRevaluation(instrumentId: number): Promise<Job> {
   });
 }
 
+export async function requestInstrumentDataRefresh(
+  instrumentId: number,
+): Promise<Job> {
+  return request<Job>(`/api/v1/instruments/${instrumentId}/data-refreshes`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey("instrument-data") },
+  });
+}
+
 export async function resumeJob(jobId: number): Promise<Job> {
   return request<Job>(`/api/v1/jobs/${jobId}/resume`, {
     method: "POST",

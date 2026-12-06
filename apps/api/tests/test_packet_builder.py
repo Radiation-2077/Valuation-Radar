@@ -64,7 +64,7 @@ LIMITS = SnapshotLimits(
     snapshot_retention_days=365,
 )
 RETRY = RetryPolicy(max_attempts=1, backoff_seconds=(0,))
-AS_OF = date(2026, 12, 1)
+AS_OF = date.today()
 
 
 def eastmoney_client(
@@ -92,7 +92,7 @@ def eastmoney_client(
 def create_dataset(
     tmp_path: Path,
     *,
-    quote_date: date = date(2026, 11, 27),
+    quote_date: date = AS_OF,
     transform: dict[str, Any] | None = None,
     expected_financial_status: str = "accepted",
 ) -> tuple[Session, Instrument]:
@@ -205,7 +205,7 @@ def test_builds_quality_gated_packet_and_summary(tmp_path: Path) -> None:
         }
         assert facts[("revenue", "2026-09-30")]["period_type"] == "ytd"
         assert facts[("revenue", "2026-09-30")]["quality_status"] == "crosschecked"
-        assert facts[("quote.price_a", "2026-11-27")]["source_attempt_id"].startswith(
+        assert facts[("quote.price_a", AS_OF.isoformat())]["source_attempt_id"].startswith(
             "attempt:"
         )
         assert first.packet["derived_metrics"][0]["metric_code"] == "pb"
@@ -423,7 +423,10 @@ def test_prepare_valuation_cli_writes_artifacts(
 def test_backtest_uses_historical_universe_and_never_future_facts(
     tmp_path: Path,
 ) -> None:
-    session, instrument = create_dataset(tmp_path)
+    session, instrument = create_dataset(
+        tmp_path,
+        quote_date=date(2026, 11, 27),
+    )
     listing = session.scalar(
         select(Listing).where(Listing.instrument_id == instrument.id)
     )
@@ -713,15 +716,15 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
                 adapter_id="shadow.card",
                 metric_code=metric_code,
                 period_start=None,
-                period_end=date(2026, 11, 27),
+                period_end=AS_OF,
                 period_type=period_type,
                 frequency="daily",
                 basis="reported",
                 currency="CNY",
                 unit=unit,
                 numeric_value=value,
-                observed_at=date(2026, 11, 27),
-                available_at=date(2026, 11, 27),
+                observed_at=AS_OF,
+                available_at=AS_OF,
                 available_at_basis="fetched_at",
                 backtest_eligible=True,
                 source_snapshot_id=quote.source_snapshot_id,
@@ -740,8 +743,8 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
         session.add(
             MacroObservation(
                 key=key,
-                as_of=date(2026, 11, 27),
-                observed_at=datetime(2026, 11, 27, 8, 0),
+                as_of=AS_OF,
+                observed_at=datetime.combine(AS_OF, datetime.min.time()),
                 value=value,
                 unit=unit,
                 source="test.macro",
@@ -751,8 +754,8 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
     session.add(
         QuoteObservation(
             listing_id=h_listing.id,
-            observed_at=datetime(2026, 11, 27),
-            quote_date=date(2026, 11, 27),
+            observed_at=datetime.combine(AS_OF, datetime.min.time()),
+            quote_date=AS_OF,
             price=48.0,
             previous_close=47.5,
             change_pct=1.05,
@@ -773,15 +776,15 @@ def test_shadow_pipeline_assembles_complete_card_without_publishing(
             adapter_id="shadow.card",
             metric_code="valuation.h.pb_percentile",
             period_start=None,
-            period_end=date(2026, 11, 27),
+            period_end=AS_OF,
             period_type="point_in_time",
             frequency="daily",
             basis="reported",
             currency="HKD",
             unit="%",
             numeric_value=40.0,
-            observed_at=date(2026, 11, 27),
-            available_at=date(2026, 11, 27),
+            observed_at=AS_OF,
+            available_at=AS_OF,
             available_at_basis="fetched_at",
             backtest_eligible=True,
             source_snapshot_id=quote.source_snapshot_id,
@@ -874,15 +877,15 @@ def test_new_mode_publishes_candidate_without_ranking_until_review(
                 adapter_id="new.card",
                 metric_code=metric_code,
                 period_start=None,
-                period_end=date(2026, 11, 27),
+                period_end=AS_OF,
                 period_type=period_type,
                 frequency="daily",
                 basis="reported",
                 currency="CNY",
                 unit=unit,
                 numeric_value=value,
-                observed_at=date(2026, 11, 27),
-                available_at=date(2026, 11, 27),
+                observed_at=AS_OF,
+                available_at=AS_OF,
                 available_at_basis="fetched_at",
                 backtest_eligible=True,
                 source_snapshot_id=quote.source_snapshot_id,
@@ -901,8 +904,8 @@ def test_new_mode_publishes_candidate_without_ranking_until_review(
         session.add(
             MacroObservation(
                 key=key,
-                as_of=date(2026, 11, 27),
-                observed_at=datetime(2026, 11, 27, 8, 0),
+                as_of=AS_OF,
+                observed_at=datetime.combine(AS_OF, datetime.min.time()),
                 value=value,
                 unit=unit,
                 source="test.macro",
@@ -933,11 +936,25 @@ def test_new_mode_publishes_candidate_without_ranking_until_review(
     session.refresh(job)
     assert report.status == "needs_review"
     assert report.source == "new"
+    assert job.details["data_policy"] == "stored_snapshot"
     run = session.get(ValuationRun, report.valuation_run_id)
     assert run is not None
     assert run.status == "awaiting_review"
     assert run.bundle_path is not None
     assert job.related_valuation_run_id == run.id
+    model_results = json.loads(
+        (tmp_path / str(run.model_results_path)).read_text(encoding="utf-8")
+    )
+    a_metrics = next(
+        result
+        for result in model_results
+        if result["model_id"] == "market_valuation_metrics"
+        and result.get("market") == "A"
+    )
+    assert a_metrics["input_values"]["tax_rate"] == 0
+    assert a_metrics["outputs"]["dividend_yield_after_tax"] == pytest.approx(
+        1.2 / quote.price * 100
+    )
     assert job.details["pipeline_mode"] == "new"
     assert job.details["new_pipeline"]["candidate_created"] is True
     assert job.details["new_pipeline"]["ranking_modified"] is False

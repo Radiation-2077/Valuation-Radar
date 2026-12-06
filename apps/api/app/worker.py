@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models import JobRun
+from app.services.instrument_data import refresh_instrument_data
 from app.services.job_events import append_job_event
 from app.services.job_lifecycle import (
     accumulate_execution_seconds,
@@ -57,7 +58,27 @@ def process_next_job() -> bool:
             session.commit()
 
         try:
-            if job.job_type == "market_refresh":
+            if job.job_type == "instrument_data_refresh":
+                summary = refresh_instrument_data(
+                    session,
+                    settings=get_settings(),
+                    instrument_id=_instrument_id(job.scope),
+                    run_id=f"instrument-data:{job_id}",
+                    on_phase=update_phase,
+                )
+                details = summary
+                job.status = summary["status"]
+                job.details = {**job.details, **details}
+                append_job_event(
+                    job,
+                    "completed" if job.status == "succeeded" else "partial",
+                    (
+                        "标的资料更新完成"
+                        if job.status == "succeeded"
+                        else "标的资料仅部分更新，请查看来源状态"
+                    ),
+                )
+            elif job.job_type == "market_refresh":
                 summary = refresh_market_data(
                     session,
                     get_settings(),
@@ -75,15 +96,29 @@ def process_next_job() -> bool:
                 append_job_event(job, "completed", "任务完成")
             elif job.job_type == "valuation_refresh":
                 settings = get_settings()
-                if settings.valuation_pipeline_mode == "shadow":
+                pipeline_mode = str(
+                    (job.details or {}).get("pipeline_mode")
+                    or settings.valuation_pipeline_mode
+                )
+                if pipeline_mode == "shadow":
                     report = run_valuation_with_shadow(
                         session,
                         job,
                         settings,
                         legacy_runner=run_valuation_refresh,
                     )
-                elif settings.valuation_pipeline_mode == "new":
-                    report = run_new_valuation(session, job, settings)
+                elif pipeline_mode == "new":
+                    report = run_new_valuation(
+                        session,
+                        job,
+                        settings,
+                        data_policy=str(
+                            (job.details or {}).get(
+                                "data_policy",
+                                "stored_snapshot",
+                            )
+                        ),
+                    )
                 else:
                     report = run_valuation_refresh(session, job, settings)
                 job.status = "succeeded"
@@ -192,12 +227,24 @@ def _market_refresh_details(summary: RefreshSummary) -> dict[str, Any]:
 def _phase_message(phase: str) -> str:
     messages = {
         "fetching": "开始抓取最新行情",
+        "loading_evidence": "更新财务、分红、估值历史与宏观证据",
         "saving_quotes": "写入行情快照并执行时间戳去重",
         "loading_macro": "更新宏观缓存",
         "rebuilding_ranking": "行情或宏观发生变化，重算排名",
         "finalizing": "整理任务结果",
+        "new": "使用已入库证据重新估值",
     }
     return messages.get(phase, phase)
+
+
+def _instrument_id(scope: str) -> int:
+    prefix, _, value = scope.partition(":")
+    if prefix != "instrument":
+        raise ValueError(f"无效的标的范围：{scope}")
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ValueError(f"无效的标的范围：{scope}") from exc
 
 
 def run_worker(poll_seconds: float = 3.0) -> None:

@@ -4,7 +4,7 @@ import json
 import shutil
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -13,15 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.data.financial_ingest import ingest_eastmoney_financials
-from app.data.hk_pb_history import ingest_hk_pb_history
-from app.data.macro_sources import refresh_macro_observations
 from app.data.packet.builder import build_valuation_packet
 from app.data.packet.contracts import validate_contract
-from app.data.supplemental_ingest import (
-    ingest_eastmoney_dividends,
-    ingest_eastmoney_valuation_history,
-)
 from app.llm.change_detector import (
     detect_packet_changes,
     detect_post_model_changes,
@@ -37,13 +30,13 @@ from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import (
     Instrument,
     JobRun,
-    Listing,
     SourceFetchAttempt,
     SourceSnapshot,
     ValuationReport,
     ValuationRun,
 )
 from app.services.importer import import_candidate_card
+from app.services.instrument_data import refresh_instrument_evidence
 from app.services.job_events import append_job_event
 from app.services.revaluation import (
     ValuationBlocked,
@@ -131,13 +124,20 @@ def run_shadow_audit(
         )
     as_of = datetime.now(ZoneInfo(settings.timezone)).date()
     shadow_id = f"{pipeline_mode}:{job.id}:{uuid.uuid4().hex[:12]}"
-    supplemental = _refresh_shadow_supplemental(
-        session,
-        settings=settings,
-        instrument_id=instrument_id,
-        run_id=shadow_id,
-        as_of=as_of,
-    )
+    if settings.shadow_supplemental_refresh_enabled:
+        supplemental = refresh_instrument_evidence(
+            session,
+            settings=settings,
+            instrument_id=instrument_id,
+            run_id=shadow_id,
+            as_of=as_of,
+        )
+    else:
+        supplemental = {
+            "enabled": False,
+            "status": "disabled",
+            "sources": [],
+        }
     try:
         packet_result = build_valuation_packet(
             session,
@@ -363,6 +363,7 @@ def run_new_valuation(
     settings: Settings,
     *,
     judgment_executor: JudgmentExecutor | None = None,
+    data_policy: str = "stored_snapshot",
 ) -> ValuationReport:
     instrument_id = _instrument_id(job.scope)
     instrument = session.get(Instrument, instrument_id)
@@ -378,10 +379,19 @@ def run_new_valuation(
             details={"path": "etf"},
         )
 
+    if data_policy not in {"stored_snapshot", "refresh_evidence"}:
+        raise ValueError(f"unsupported data policy: {data_policy}")
+    effective_settings = (
+        settings.model_copy(
+            update={"shadow_supplemental_refresh_enabled": False}
+        )
+        if data_policy == "stored_snapshot"
+        else settings
+    )
     result = run_shadow_audit(
         session,
         job,
-        settings,
+        effective_settings,
         primary_report_id=None,
         primary_error=None,
         judgment_executor=judgment_executor,
@@ -527,6 +537,7 @@ def run_new_valuation(
     job.details = {
         **(job.details or {}),
         "pipeline_mode": "new",
+        "data_policy": data_policy,
         "new_pipeline": result,
         "report_id": report.id,
     }
@@ -1155,180 +1166,6 @@ def _record_shadow_run(
     session.add(run)
     session.flush()
     return run
-
-
-def _refresh_shadow_supplemental(
-    session: Session,
-    *,
-    settings: Settings,
-    instrument_id: int,
-    run_id: str,
-    as_of: date,
-) -> dict[str, Any]:
-    if not settings.shadow_supplemental_refresh_enabled:
-        return {"enabled": False, "status": "disabled", "sources": []}
-    listings = list(session.scalars(
-        select(Listing)
-        .where(Listing.instrument_id == instrument_id)
-        .order_by(Listing.id)
-    ).all())
-    a_listing = next(
-        (listing for listing in listings if listing.market == "A"),
-        None,
-    )
-    if a_listing is None:
-        return {
-            "enabled": True,
-            "status": "skipped",
-            "sources": [],
-            "message": "no A-share listing",
-        }
-    sources: list[dict[str, Any]] = []
-
-    def run_source(
-        source_name: str,
-        ingest: Any,
-        *,
-        market: str,
-        security_code: str,
-        limits: Any,
-        scope_metric_codes: bool = False,
-        extra: dict[str, Any] | None = None,
-    ) -> None:
-        try:
-            call_extra = (
-                {"scope_metric_codes": True}
-                if scope_metric_codes
-                else {}
-            )
-            call_extra.update(extra or {})
-            result = ingest(
-                session,
-                storage_root=settings.storage_root,
-                instrument_id=instrument_id,
-                security_code=security_code,
-                run_id=run_id,
-                market=market,
-                limits=limits,
-                retry_policy=settings.quote_retry_policy,
-                **call_extra,
-            )
-            attempt_ids = [
-                attempt_id
-                for report in getattr(result, "reports", [])
-                for attempt_id in report.attempt_ids
-            ] or list(getattr(result, "attempt_ids", []))
-            sources.append(
-                {
-                    "source": source_name,
-                    "status": result.status,
-                    "fact_count": len(result.facts),
-                    "attempt_ids": [
-                        f"attempt:{attempt_id}"
-                        for attempt_id in attempt_ids
-                    ],
-                    "error_code": getattr(result, "error_code", None),
-                }
-            )
-        except Exception as exc:
-            sources.append(
-                {
-                    "source": source_name,
-                    "status": "failed",
-                    "fact_count": 0,
-                    "attempt_ids": [],
-                    "error_code": "supplemental_refresh_error",
-                    "message": str(exc),
-                }
-            )
-
-    run_source(
-        "financials:A",
-        ingest_eastmoney_financials,
-        market="A",
-        security_code=a_listing.code.split(".", 1)[0],
-        limits=settings.financial_snapshot_limits,
-    )
-    run_source(
-        "dividends:A",
-        ingest_eastmoney_dividends,
-        market="A",
-        security_code=a_listing.code.split(".", 1)[0],
-        limits=settings.snapshot_limits,
-    )
-    for listing in listings:
-        if listing.market not in {"A", "H"}:
-            continue
-        if listing.market == "H":
-            run_source(
-                "hk_pb_history:H",
-                ingest_hk_pb_history,
-                market="H",
-                security_code=listing.code.split(".", 1)[0],
-                limits=settings.snapshot_limits,
-                extra={
-                    "as_of": as_of,
-                    "bps_security_code": a_listing.code.split(".", 1)[0],
-                },
-            )
-            continue
-        run_source(
-            f"valuation_history:{listing.market}",
-            ingest_eastmoney_valuation_history,
-            market=listing.market,
-            security_code=listing.code.split(".", 1)[0],
-            limits=settings.snapshot_limits,
-            scope_metric_codes=True,
-        )
-    macro_result = refresh_macro_observations(
-        session,
-        storage_root=settings.storage_root,
-        run_id=run_id,
-        as_of=as_of,
-        limits=settings.snapshot_limits,
-        retry_policy=settings.quote_retry_policy,
-    )
-    sources.append(
-        {
-            "source": "macro",
-            "status": (
-                "accepted"
-                if not macro_result.issues
-                else "partial"
-                if macro_result.observations
-                else "blocked"
-            ),
-            "fact_count": len(macro_result.observations),
-            "reused_keys": list(macro_result.reused_keys),
-            "attempt_ids": [
-                f"attempt:{attempt_id}"
-                for attempt_id in macro_result.attempt_ids
-            ],
-            "error_code": (
-                macro_result.issues[0].error_code
-                if macro_result.issues
-                else None
-            ),
-            "message": (
-                "; ".join(
-                    f"{issue.source}: {issue.message}"
-                    for issue in macro_result.issues
-                )
-                if macro_result.issues
-                else None
-            ),
-        }
-    )
-    session.flush()
-    return {
-        "enabled": True,
-        "status": (
-            "accepted"
-            if all(source["status"] == "accepted" for source in sources)
-            else "partial"
-        ),
-        "sources": sources,
-    }
 
 
 def _source_attempts(

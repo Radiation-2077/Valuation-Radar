@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
-from app.models import Instrument, JobRun
+from app.models import Instrument, JobRun, Listing
 from app.services.revaluation import _prompt
 
 
@@ -150,3 +150,57 @@ def test_single_side_code_prompt_still_requires_dual_market_check() -> None:
 
     assert "仍须核实是否存在另一地上市" in prompt
     assert "A/H 两地上市，默认完整调研两个市场" in prompt
+
+
+def test_instrument_tasks_split_data_refresh_and_revaluation(
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'instrument-tasks.db'}")
+    Base.metadata.create_all(engine)
+
+    def override_db() -> Generator[Session, None, None]:
+        with Session(engine) as session:
+            yield session
+
+    with Session(engine) as session:
+        instrument = Instrument(
+            name="任务拆分银行",
+            asset_type="stock",
+            path="financial",
+        )
+        session.add(instrument)
+        session.flush()
+        session.add(
+            Listing(
+                instrument_id=instrument.id,
+                market="A",
+                code="600036.SH",
+                currency="CNY",
+            )
+        )
+        session.commit()
+        instrument_id = instrument.id
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        client = TestClient(app)
+        data_refresh = client.post(
+            f"/api/v1/instruments/{instrument_id}/data-refreshes",
+            headers={"Idempotency-Key": "data-refresh-test"},
+        )
+        assert data_refresh.status_code == 202
+        data_job = data_refresh.json()
+        assert data_job["job_type"] == "instrument_data_refresh"
+        assert data_job["details"]["data_only"] is True
+
+        revaluation = client.post(
+            f"/api/v1/instruments/{instrument_id}/revaluations",
+            headers={"Idempotency-Key": "revaluation-test"},
+        )
+        assert revaluation.status_code == 202
+        revaluation_job = revaluation.json()
+        assert revaluation_job["job_type"] == "valuation_refresh"
+        assert revaluation_job["details"]["pipeline_mode"] == "new"
+        assert revaluation_job["details"]["data_policy"] == "stored_snapshot"
+    finally:
+        app.dependency_overrides.clear()

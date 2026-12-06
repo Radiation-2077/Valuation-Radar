@@ -10,8 +10,8 @@ def test_relative_storage_root_resolves_from_project_root() -> None:
     assert settings.staging_dir.is_absolute()
 
 
-def test_pipeline_mode_defaults_to_legacy_and_allows_shadow_and_new() -> None:
-    assert Settings(_env_file=None).valuation_pipeline_mode == "legacy"
+def test_pipeline_mode_defaults_to_new_and_allows_legacy_and_shadow() -> None:
+    assert Settings(_env_file=None).valuation_pipeline_mode == "new"
     assert Settings(_env_file=None).shadow_llm_enabled is False
     assert Settings(_env_file=None).shadow_force_judgment is False
     assert Settings(_env_file=None).shadow_supplemental_refresh_enabled is False

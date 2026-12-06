@@ -618,7 +618,16 @@ def _run_new(args: argparse.Namespace) -> None:
         session.add(job)
         session.commit()
         try:
-            report = run_new_valuation(session, job, settings)
+            report = run_new_valuation(
+                session,
+                job,
+                settings,
+                data_policy=(
+                    "refresh_evidence"
+                    if args.supplemental
+                    else "stored_snapshot"
+                ),
+            )
         except ValuationBlocked as exc:
             job.status = "blocked"
             job.phase = "blocked"

@@ -733,6 +733,42 @@ def pause_job(job_id: int, session: SessionDep) -> JobOut:
 
 
 @router.post(
+    "/instruments/{instrument_id}/data-refreshes",
+    response_model=JobOut,
+    status_code=202,
+)
+def request_instrument_data_refresh(
+    instrument_id: int,
+    session: SessionDep,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> JobOut:
+    instrument = session.get(Instrument, instrument_id)
+    if instrument is None:
+        raise HTTPException(status_code=404, detail={"message": "标的不存在"})
+    if instrument.archived_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "标的已归档，请先恢复后再更新数据"},
+        )
+    job, _ = queue_job(
+        session,
+        job_type="instrument_data_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument_id}",
+        scheduled_for=datetime.now(UTC).replace(tzinfo=None),
+        idempotency_key=idempotency_key,
+    )
+    job.details = {
+        **(job.details or {}),
+        "instrument": instrument.name,
+        "data_only": True,
+    }
+    session.commit()
+    session.refresh(job)
+    return _job_out(job, session)
+
+
+@router.post(
     "/instruments/{instrument_id}/revaluations",
     response_model=JobOut,
     status_code=202,
@@ -758,7 +794,12 @@ def request_revaluation(
         scheduled_for=datetime.now(UTC).replace(tzinfo=None),
         idempotency_key=idempotency_key,
     )
-    job.details = {**(job.details or {}), "instrument": instrument.name}
+    job.details = {
+        **(job.details or {}),
+        "instrument": instrument.name,
+        "pipeline_mode": "new",
+        "data_policy": "stored_snapshot",
+    }
     session.commit()
     session.refresh(job)
     return _job_out(job, session)

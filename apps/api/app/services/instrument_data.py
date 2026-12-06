@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import date, datetime
+from typing import Any
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.data.bank_disclosure_ingest import ingest_eastmoney_bank_disclosures
+from app.data.financial_ingest import ingest_eastmoney_financials
+from app.data.hk_pb_history import ingest_hk_pb_history
+from app.data.macro_sources import refresh_macro_observations
+from app.data.supplemental_ingest import (
+    ingest_eastmoney_dividends,
+    ingest_eastmoney_valuation_history,
+)
+from app.models import Instrument, Listing
+from app.services.refresh import QuoteProvider, refresh_instrument_quotes
+
+
+def refresh_instrument_evidence(
+    session: Session,
+    *,
+    settings: Settings,
+    instrument_id: int,
+    run_id: str,
+    as_of: date,
+) -> dict[str, Any]:
+    instrument = session.get(Instrument, instrument_id)
+    if instrument is None:
+        raise ValueError(f"标的 {instrument_id} 不存在")
+    listings = list(
+        session.scalars(
+            select(Listing)
+            .where(Listing.instrument_id == instrument_id)
+            .order_by(Listing.id)
+        ).all()
+    )
+    a_listing = next(
+        (listing for listing in listings if listing.market == "A"),
+        None,
+    )
+    if a_listing is None:
+        return {
+            "status": "skipped",
+            "sources": [],
+            "attempt_ids": [],
+            "message": "没有 A 股上市记录，跳过财务报表与分红补充采集",
+        }
+
+    sources: list[dict[str, Any]] = []
+
+    def run_source(
+        source_name: str,
+        ingest: Any,
+        *,
+        market: str,
+        security_code: str,
+        limits: Any,
+        scope_metric_codes: bool = False,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        try:
+            call_extra = {"scope_metric_codes": True} if scope_metric_codes else {}
+            call_extra.update(extra or {})
+            result = ingest(
+                session,
+                storage_root=settings.storage_root,
+                instrument_id=instrument_id,
+                security_code=security_code,
+                run_id=run_id,
+                market=market,
+                limits=limits,
+                retry_policy=settings.quote_retry_policy,
+                **call_extra,
+            )
+            attempt_ids = [
+                attempt_id
+                for report in getattr(result, "reports", [])
+                for attempt_id in report.attempt_ids
+            ] or list(getattr(result, "attempt_ids", []))
+            sources.append(
+                {
+                    "source": source_name,
+                    "status": result.status,
+                    "fact_count": len(result.facts),
+                    "attempt_ids": [f"attempt:{item}" for item in attempt_ids],
+                    "error_code": getattr(result, "error_code", None),
+                }
+            )
+        except Exception as exc:
+            sources.append(
+                {
+                    "source": source_name,
+                    "status": "failed",
+                    "fact_count": 0,
+                    "attempt_ids": [],
+                    "error_code": "instrument_data_refresh_error",
+                    "message": str(exc),
+                }
+            )
+
+    run_source(
+        "financials:A",
+        ingest_eastmoney_financials,
+        market="A",
+        security_code=a_listing.code.split(".", 1)[0],
+        limits=settings.financial_snapshot_limits,
+    )
+    if "银行" in str(instrument.industry or ""):
+        run_source(
+            "bank_disclosures:A",
+            ingest_eastmoney_bank_disclosures,
+            market="A",
+            security_code=a_listing.code.split(".", 1)[0],
+            limits=settings.bank_disclosure_snapshot_limits,
+        )
+    run_source(
+        "dividends:A",
+        ingest_eastmoney_dividends,
+        market="A",
+        security_code=a_listing.code.split(".", 1)[0],
+        limits=settings.snapshot_limits,
+    )
+    for listing in listings:
+        if listing.market not in {"A", "H"}:
+            continue
+        if listing.market == "H":
+            run_source(
+                "hk_pb_history:H",
+                ingest_hk_pb_history,
+                market="H",
+                security_code=listing.code.split(".", 1)[0],
+                limits=settings.snapshot_limits,
+                extra={
+                    "as_of": as_of,
+                    "bps_security_code": a_listing.code.split(".", 1)[0],
+                },
+            )
+            continue
+        run_source(
+            f"valuation_history:{listing.market}",
+            ingest_eastmoney_valuation_history,
+            market=listing.market,
+            security_code=listing.code.split(".", 1)[0],
+            limits=settings.snapshot_limits,
+            scope_metric_codes=True,
+        )
+
+    macro_result = refresh_macro_observations(
+        session,
+        storage_root=settings.storage_root,
+        run_id=run_id,
+        as_of=as_of,
+        limits=settings.snapshot_limits,
+        retry_policy=settings.quote_retry_policy,
+    )
+    sources.append(
+        {
+            "source": "macro",
+            "status": (
+                "accepted"
+                if not macro_result.issues
+                else "partial"
+                if macro_result.observations
+                else "blocked"
+            ),
+            "fact_count": len(macro_result.observations),
+            "reused_keys": list(macro_result.reused_keys),
+            "attempt_ids": [
+                f"attempt:{attempt_id}"
+                for attempt_id in macro_result.attempt_ids
+            ],
+            "error_code": (
+                macro_result.issues[0].error_code
+                if macro_result.issues
+                else None
+            ),
+            "message": (
+                "; ".join(
+                    f"{issue.source}: {issue.message}"
+                    for issue in macro_result.issues
+                )
+                if macro_result.issues
+                else None
+            ),
+        }
+    )
+    session.flush()
+    return {
+        "status": (
+            "accepted"
+            if all(source["status"] == "accepted" for source in sources)
+            else "partial"
+        ),
+        "sources": sources,
+        "attempt_ids": [
+            attempt_id
+            for source in sources
+            for attempt_id in source["attempt_ids"]
+        ],
+    }
+
+
+def refresh_instrument_data(
+    session: Session,
+    *,
+    settings: Settings,
+    instrument_id: int,
+    run_id: str | None = None,
+    quote_provider: QuoteProvider | None = None,
+    on_phase: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    instrument = session.get(Instrument, instrument_id)
+    if instrument is None:
+        raise ValueError(f"标的 {instrument_id} 不存在")
+    if instrument.archived_at is not None:
+        raise ValueError(f"标的 {instrument.name} 已归档，不能更新数据")
+
+    resolved_run_id = run_id or f"instrument-data:{instrument_id}:{uuid4()}"
+    if on_phase:
+        on_phase("fetching")
+    quotes = refresh_instrument_quotes(
+        session,
+        instrument_id,
+        provider=quote_provider,
+        run_id=resolved_run_id,
+        settings=settings,
+    )
+    if on_phase:
+        on_phase("loading_evidence")
+    evidence = (
+        refresh_instrument_evidence(
+            session,
+            settings=settings,
+            instrument_id=instrument_id,
+            run_id=resolved_run_id,
+            as_of=datetime.now(ZoneInfo(settings.timezone)).date(),
+        )
+        if instrument.asset_type != "etf" and instrument.path != "etf"
+        else {
+            "status": "skipped",
+            "sources": [],
+            "attempt_ids": [],
+            "message": "ETF 新链尚未接入，当前只更新行情",
+        }
+    )
+    if on_phase:
+        on_phase("finalizing")
+    quote_incomplete = (
+        quotes.listings > 0 and quotes.quotes_fetched < quotes.listings
+    )
+    status = (
+        "blocked"
+        if quote_incomplete and quotes.quotes_fetched == 0
+        else "partial"
+        if quote_incomplete
+        or quotes.quote_errors
+        or evidence["status"] not in {"accepted", "skipped"}
+        else "succeeded"
+    )
+    return {
+        "schema_version": "1.0",
+        "run_id": resolved_run_id,
+        "instrument_id": instrument.id,
+        "instrument": instrument.name,
+        "asset_type": instrument.asset_type,
+        "status": status,
+        "listings": quotes.listings,
+        "quotes_fetched": quotes.quotes_fetched,
+        "quotes_saved": quotes.quotes_saved,
+        "quotes_unchanged": quotes.quotes_unchanged,
+        "quote_errors": list(quotes.quote_errors),
+        "quote_warnings": list(quotes.quote_warnings),
+        "attempt_ids": [
+            *[f"attempt:{item}" for item in quotes.attempt_ids],
+            *evidence.get("attempt_ids", []),
+        ],
+        "evidence": evidence,
+    }

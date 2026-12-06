@@ -288,11 +288,12 @@ function statusType(status: string): "default" | "success" | "warning" | "error"
 }
 
 function jobTypeLabel(value: string): string {
-  return value === "valuation_refresh" ? "Codex 估值" : "行情刷新";
+  if (value === "valuation_refresh") return "重新估值";
+  if (value === "instrument_data_refresh") return "标的资料更新";
+  return "行情刷新";
 }
 
 function instrumentLabel(job: Job): string {
-  if (job.job_type !== "valuation_refresh") return "—";
   const instrument = job.details.instrument;
   return typeof instrument === "string" && instrument.trim()
     ? instrument
@@ -303,6 +304,7 @@ function phaseLabel(value: string): string {
   const labels: Record<string, string> = {
     queued: "排队",
     fetching: "行情抓取",
+    loading_evidence: "证据更新",
     saving_quotes: "写入行情",
     loading_macro: "更新宏观",
     rebuilding_ranking: "重算排名",
@@ -706,10 +708,14 @@ const workflowSteps = computed<WorkflowStep[]>(() => {
   const titles =
     job.job_type === "valuation_refresh"
       ? ["交易日检查", "模型估值", "候选校验", "等待复核"]
+      : job.job_type === "instrument_data_refresh"
+        ? ["读取标的", "更新行情", "补充证据", "写入数据"]
       : ["交易日检查", "行情抓取", "写入快照", "排名处理"];
   const descriptions =
     job.job_type === "valuation_refresh"
       ? valuationStepDescriptions(job)
+      : job.job_type === "instrument_data_refresh"
+        ? instrumentDataStepDescriptions(job)
       : marketStepDescriptions(job);
   const currentIndex = workflowIndex(job);
   const failed = ["failed", "blocked", "cancelled", "interrupted"].includes(
@@ -776,6 +782,27 @@ function valuationStepDescriptions(job: Job): string[] {
     typeof instrument === "string" ? `Codex 分析 ${instrument}` : "Codex 正在生成候选估值",
     job.details.review_required === true ? "候选数据卡已通过校验" : "等待候选数据卡",
     job.details.report_id ? `候选版本 #${String(job.details.report_id)}` : "尚未进入复核",
+  ];
+}
+
+function instrumentDataStepDescriptions(job: Job): string[] {
+  const fetched = detailNumber(job, "quotes_fetched");
+  const sources = Array.isArray(job.details.evidence)
+    ? job.details.evidence
+    : [];
+  const sourceStatuses =
+    job.details.evidence &&
+    typeof job.details.evidence === "object" &&
+    !Array.isArray(job.details.evidence)
+      ? (job.details.evidence as Record<string, unknown>).sources
+      : sources;
+  return [
+    `更新 ${String(job.details.instrument || "当前标的")} 的已入库证据`,
+    fetched === null ? "等待行情结果" : `取得 ${fetched} 条有效行情`,
+    Array.isArray(sourceStatuses)
+      ? `完成 ${sourceStatuses.length} 类补充数据采集`
+      : "等待补充数据结果",
+    job.status === "succeeded" ? "数据更新完成，估值未改变" : "等待写入结果",
   ];
 }
 

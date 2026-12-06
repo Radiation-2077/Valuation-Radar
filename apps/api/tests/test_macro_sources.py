@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -255,6 +255,7 @@ def test_packet_excludes_stale_macro_observations(tmp_path: Path) -> None:
 
 def test_failed_source_reuses_only_in_policy_cache(tmp_path: Path) -> None:
     fail = False
+    as_of = date.today()
 
     def handler(request: httpx.Request) -> httpx.Response:
         if fail:
@@ -288,7 +289,7 @@ def test_failed_source_reuses_only_in_policy_cache(tmp_path: Path) -> None:
             session,
             storage_root=tmp_path,
             run_id="run:macro-cache-initial",
-            as_of=date(2026, 12, 1),
+            as_of=as_of,
             limits=LIMITS,
             retry_policy=RetryPolicy(max_attempts=1, backoff_seconds=()),
             client=client,
@@ -301,7 +302,7 @@ def test_failed_source_reuses_only_in_policy_cache(tmp_path: Path) -> None:
             session,
             storage_root=tmp_path,
             run_id="run:macro-cache-fallback",
-            as_of=date(2026, 12, 1),
+            as_of=as_of,
             limits=LIMITS,
             retry_policy=RetryPolicy(max_attempts=1, backoff_seconds=()),
             client=client,
@@ -319,7 +320,7 @@ def test_failed_source_reuses_only_in_policy_cache(tmp_path: Path) -> None:
             session,
             storage_root=tmp_path,
             run_id="run:macro-cache-stale",
-            as_of=date(2026, 12, 20),
+            as_of=as_of + timedelta(days=19),
             limits=LIMITS,
             retry_policy=RetryPolicy(max_attempts=1, backoff_seconds=()),
             client=client,

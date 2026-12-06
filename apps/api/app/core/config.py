@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     codex_model: str | None = None
     codex_debug: bool = False
     codex_trace: bool = False
-    valuation_pipeline_mode: Literal["legacy", "shadow", "new"] = "legacy"
+    valuation_pipeline_mode: Literal["legacy", "shadow", "new"] = "new"
     shadow_llm_enabled: bool = False
     shadow_force_judgment: bool = False
     shadow_supplemental_refresh_enabled: bool = False
