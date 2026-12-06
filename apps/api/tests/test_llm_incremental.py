@@ -451,6 +451,19 @@ def test_selected_analysis_model_requires_its_own_assumptions() -> None:
         )
 
 
+def test_prompt_requires_dividend_anchor_before_using_gordon() -> None:
+    packet = load_fixture("financial_packet")
+    context = build_judgment_context(
+        packet_summary=summarize_packet(packet),
+        pre_model_change_set=detect_packet_changes(None, packet),
+    )
+
+    assert "股息锚" in context.prompt
+    assert "分红率过低" in context.prompt
+    assert "growth_pct" in context.prompt
+    assert "consensus.eps_cagr_3y" in context.prompt
+
+
 def test_context_is_filtered_deterministic_and_budgeted(tmp_path: Path) -> None:
     packet = load_fixture("financial_packet")
     summary = summarize_packet(packet)

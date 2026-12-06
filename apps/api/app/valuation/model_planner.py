@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from app.valuation.contracts import ModelDefinition, ModelInputs
@@ -829,20 +830,11 @@ def _build_peg(
     assumptions: dict[str, dict[str, Any]],
     current_price: dict[str, Any] | None,
 ) -> tuple[ModelInputs, list[dict[str, str]]]:
-    del packet
     errors: list[dict[str, str]] = []
-    eps = _newest_fact(
-        facts,
-        (
-            "eps_ttm_deduct_basic",
-            "eps_ttm_basic",
-        ),
+    eps = _forward_peg_eps(packet, facts) or _newest_fact(
+        facts, ("eps_ttm_deduct_basic", "eps_ttm_basic")
     ) or _newest_fact(
-        facts,
-        (
-            "eps_deduct_basic",
-            "eps_basic",
-        ),
+        facts, ("eps_deduct_basic", "eps_basic")
     )
     if eps is None:
         errors.append(
@@ -868,6 +860,32 @@ def _build_peg(
         ),
     }
     return _inputs(values, refs, errors, "peg"), errors
+
+
+def _forward_peg_eps(
+    packet: dict[str, Any],
+    facts: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    try:
+        analysis_date = date.fromisoformat(str(packet["analysis_date"]))
+    except (KeyError, ValueError):
+        return None
+    candidates: list[tuple[date, dict[str, Any]]] = []
+    for code, fact in facts.items():
+        if not code.startswith("consensus.eps_forecast_"):
+            continue
+        value = fact.get("value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        try:
+            period_end = date.fromisoformat(str(fact.get("period_end")))
+        except ValueError:
+            continue
+        if period_end >= analysis_date:
+            candidates.append((period_end, fact))
+    if not candidates:
+        return None
+    return min(candidates, key=lambda item: item[0])[1]
 
 
 def _latest_facts(packet: dict[str, Any]) -> dict[str, dict[str, Any]]:

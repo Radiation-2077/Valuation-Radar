@@ -22,6 +22,7 @@ from app.data.packet.requirements import (
 )
 from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
+    ingest_eastmoney_forecasts,
     ingest_eastmoney_valuation_history,
 )
 from app.domain.quality_profiles import quality_profile_for
@@ -137,6 +138,13 @@ def refresh_instrument_evidence(
     run_source(
         "dividends:A",
         ingest_eastmoney_dividends,
+        market="A",
+        security_code=a_listing.code.split(".", 1)[0],
+        limits=settings.snapshot_limits,
+    )
+    run_source(
+        "forecasts:A",
+        ingest_eastmoney_forecasts,
         market="A",
         security_code=a_listing.code.split(".", 1)[0],
         limits=settings.snapshot_limits,

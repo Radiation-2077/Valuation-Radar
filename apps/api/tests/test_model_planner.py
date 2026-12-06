@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.valuation.analysis_models import ANALYSIS_MODEL_IDS
 from app.valuation.model_planner import (
     _BUILDERS,
+    _forward_peg_eps,
     _newest_fact,
     _required_return_for_market,
 )
@@ -54,6 +55,30 @@ def test_newest_fact_uses_alias_priority_for_same_period() -> None:
         ("eps_ttm_deduct_basic", "eps_ttm_basic"),
     )
     assert selected is facts["eps_ttm_deduct_basic"]
+
+
+def test_peg_uses_nearest_visible_forward_eps() -> None:
+    facts = {
+        "consensus.eps_forecast_1": {
+            "fact_id": "fact:fy2026",
+            "metric_code": "consensus.eps_forecast_1",
+            "period_end": "2026-12-31",
+            "value": 4.012,
+        },
+        "consensus.eps_forecast_2": {
+            "fact_id": "fact:fy2027",
+            "metric_code": "consensus.eps_forecast_2",
+            "period_end": "2027-12-31",
+            "value": 5.3481,
+        },
+    }
+
+    selected = _forward_peg_eps(
+        {"analysis_date": "2026-12-07"},
+        facts,
+    )
+
+    assert selected is facts["consensus.eps_forecast_1"]
 
 
 def test_market_required_returns_use_recorded_a_and_h_values() -> None:

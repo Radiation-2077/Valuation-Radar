@@ -123,6 +123,33 @@ CARD_METRIC_REQUIREMENTS = (
     )
 )
 
+FORECAST_METRIC_REQUIREMENTS = (
+    *(
+        MetricRequirement(
+            metric_code=f"consensus.eps_forecast_{index}",
+            unit="CNY/share",
+            max_age_days=550,
+            period_types=("annual",),
+            optional=True,
+        )
+        for index in range(1, 4)
+    ),
+    MetricRequirement(
+        metric_code="consensus.eps_growth_next_fy",
+        unit="%",
+        max_age_days=550,
+        period_types=("annual",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="consensus.eps_cagr_3y",
+        unit="%",
+        max_age_days=550,
+        period_types=("annual",),
+        optional=True,
+    ),
+)
+
 BUSINESS_METRIC_REQUIREMENTS = (
     MetricRequirement(
         metric_code="company.profile",
@@ -353,6 +380,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
         MetricRequirement("eps_basic", "CNY/share"),
         MetricRequirement("book_value_per_share", "CNY/share"),
         *CARD_METRIC_REQUIREMENTS,
+        *FORECAST_METRIC_REQUIREMENTS,
     ),
     "cyclical": (
         QUOTE_REQUIREMENT,
@@ -395,6 +423,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
             optional=True,
         ),
         *CARD_METRIC_REQUIREMENTS,
+        *FORECAST_METRIC_REQUIREMENTS,
     ),
     "etf": (
         MetricRequirement("quote.price", "", source_kind="quote", max_age_days=7),

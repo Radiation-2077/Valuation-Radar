@@ -11,10 +11,12 @@ from app.data.attempts import AttemptRecorder
 from app.data.collectors.base import HttpCapture
 from app.data.collectors.dividends import EastmoneyDividendAdapter
 from app.data.collectors.eastmoney import EastmoneyReportBatch
+from app.data.collectors.forecasts import EastmoneyForecastAdapter
 from app.data.collectors.valuation_history import EastmoneyValuationHistoryAdapter
 from app.data.errors import ErrorCode
 from app.data.facts import FactDraft, FactStore
 from app.data.normalizers.dividends import normalize_dividend_rows
+from app.data.normalizers.forecasts import normalize_forecast_rows
 from app.data.normalizers.valuation_history import normalize_valuation_history_rows
 from app.data.policies import RetryPolicy, SnapshotLimits
 from app.models import FactObservation, SourceFetchAttempt
@@ -105,6 +107,43 @@ def ingest_eastmoney_valuation_history(
             source_attempt_id=ids[1],
             fetched_at=fallback,
             market=market if scope_metric_codes else None,
+        ),
+    )
+
+
+def ingest_eastmoney_forecasts(
+    session: Session,
+    *,
+    storage_root: Path,
+    instrument_id: int,
+    security_code: str,
+    run_id: str,
+    market: str = "A",
+    limits: SnapshotLimits,
+    retry_policy: RetryPolicy,
+    adapter: EastmoneyForecastAdapter | None = None,
+) -> SingleSourceIngestionResult:
+    collector = adapter or EastmoneyForecastAdapter(
+        limits=limits,
+        retry_policy=retry_policy,
+    )
+    report = collector.fetch(security_code)
+    return _ingest_single_source(
+        session,
+        storage_root=storage_root,
+        instrument_id=instrument_id,
+        run_id=run_id,
+        metric_group="forecasts",
+        market=market,
+        report=report,
+        limits=limits,
+        normalize=lambda ids, fallback: normalize_forecast_rows(
+            list(report.rows),
+            instrument_id=instrument_id,
+            source_snapshot_id=ids[0],
+            source_attempt_id=ids[1],
+            fallback_available_at=fallback,
+            fallback_available_at_basis=report.capture.available_at_basis,
         ),
     )
 

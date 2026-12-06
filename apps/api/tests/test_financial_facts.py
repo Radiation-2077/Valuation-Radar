@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.data.collectors.financials import EastmoneyFinancialAdapter
+from app.data.collectors.forecasts import EastmoneyForecastAdapter
 from app.data.errors import ValuationDataError
 from app.data.facts import FactStore
 from app.data.financial_ingest import ingest_eastmoney_financials
@@ -25,6 +26,7 @@ from app.data.normalizers.valuation_history import normalize_component_rows
 from app.data.policies import RetryPolicy, SnapshotLimits
 from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
+    ingest_eastmoney_forecasts,
     ingest_eastmoney_valuation_history,
 )
 from app.db.base import Base
@@ -320,6 +322,75 @@ def test_dividend_normalizer_ignores_announced_but_not_ex_dividend_plans() -> No
         component["ex_dividend_date"] != "2026-12-05"
         for component in ttm.metadata["components"]
     )
+
+
+def test_forecast_consensus_derives_company_growth(tmp_path: Path) -> None:
+    session, instrument = session_for(tmp_path)
+    payload = {
+        "jgyc": [
+            {
+                "SECURITY_CODE": "002594",
+                "ORG_NAME_ABBR": "近六月平均",
+                "PUBLISH_DATE": "2026-12-06 00:00:00",
+                "YEAR1": 2025,
+                "YEAR_MARK1": "A",
+                "EPS1": 3.5777,
+                "YEAR2": 2026,
+                "YEAR_MARK2": "E",
+                "EPS2": 4.012,
+                "YEAR3": 2027,
+                "YEAR_MARK3": "E",
+                "EPS3": 5.3481,
+                "YEAR4": 2028,
+                "YEAR_MARK4": "E",
+                "EPS4": 6.4972,
+            }
+        ]
+    }
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json=payload,
+                headers={"content-type": "application/json"},
+            )
+        )
+    )
+    adapter = EastmoneyForecastAdapter(
+        client=client,
+        limits=LIMITS,
+        retry_policy=RETRY,
+    )
+
+    with session:
+        result = ingest_eastmoney_forecasts(
+            session,
+            storage_root=tmp_path,
+            instrument_id=instrument.id,
+            security_code="002594",
+            run_id="run:forecasts",
+            limits=LIMITS,
+            retry_policy=RETRY,
+            adapter=adapter,
+        )
+        session.commit()
+
+        assert result.status == "accepted"
+        growth = session.scalar(
+            select(FactObservation).where(
+                FactObservation.metric_code == "consensus.eps_growth_next_fy"
+            )
+        )
+        cagr = session.scalar(
+            select(FactObservation).where(
+                FactObservation.metric_code == "consensus.eps_cagr_3y"
+            )
+        )
+        assert growth is not None
+        assert growth.numeric_value == pytest.approx(12.14, abs=0.02)
+        assert cagr is not None
+        assert cagr.numeric_value == pytest.approx(22.0, abs=0.05)
+        assert cagr.available_at == date(2026, 12, 6)
 
 
 def test_source_conflict_blocks_and_never_chooses_a_value(tmp_path: Path) -> None:
