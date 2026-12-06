@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Thread
 from time import sleep
@@ -15,7 +15,7 @@ from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
-from app.models import AiRun, Instrument, JobRun, ScheduleSetting, ValuationReport
+from app.models import AiRun, Instrument, JobRun, ScheduleSetting
 from app.services.job_lifecycle import (
     accumulate_execution_seconds,
     recover_interrupted_jobs,
@@ -303,36 +303,9 @@ def test_execution_time_accumulates_across_attempts() -> None:
     assert job.details["execution_seconds"] >= 44
 
 
-def test_historical_job_derives_review_phase_from_report(tmp_path: Path) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'review-phase.db'}")
+def test_manual_review_endpoints_are_removed(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'review-removed.db'}")
     Base.metadata.create_all(engine)
-    with Session(engine) as setup:
-        instrument = Instrument(name="历史候选标的")
-        setup.add(instrument)
-        setup.flush()
-        report = ValuationReport(
-            instrument_id=instrument.id,
-            analysis_date=date(2026, 10, 25),
-            schema_version="1.2",
-            source="codex",
-            card_sha256="reviewed-card",
-            status="rejected",
-        )
-        setup.add(report)
-        setup.flush()
-        report_id = report.id
-        setup.add(
-            JobRun(
-                job_type="valuation_refresh",
-                trigger="manual",
-                scope=f"instrument:{instrument.id}",
-                status="succeeded",
-                phase="awaiting_review",
-                idempotency_key="historical-review-phase",
-                details={"report_id": report.id, "instrument": instrument.name},
-            )
-        )
-        setup.commit()
 
     def override_db() -> Generator[Session, None, None]:
         with Session(engine) as session:
@@ -341,16 +314,11 @@ def test_historical_job_derives_review_phase_from_report(tmp_path: Path) -> None
     app.dependency_overrides[get_db] = override_db
     try:
         client = TestClient(app)
-        job = client.get("/api/v1/jobs").json()["items"][0]
-        assert job["phase"] == "review_rejected"
-        assert job["details"]["review_status"] == "rejected"
-        rejected = client.get("/api/v1/reviews/rejected").json()["items"]
-        assert [item["name"] for item in rejected] == ["历史候选标的"]
-
-        deleted = client.delete(f"/api/v1/reviews/{report_id}")
-        assert deleted.status_code == 200
-        assert deleted.json() == {"report_id": report_id, "deleted": True}
-        assert client.get("/api/v1/reviews/rejected").json()["items"] == []
+        assert client.get("/api/v1/reviews").status_code == 404
+        assert client.get("/api/v1/reviews/rejected").status_code == 404
+        assert client.post("/api/v1/reviews/1/approve").status_code == 404
+        assert client.post("/api/v1/reviews/1/reject").status_code == 404
+        assert client.delete("/api/v1/reviews/1").status_code == 404
     finally:
         app.dependency_overrides.clear()
 

@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.domain.card_fields import confidence_label
 from app.domain.scoring import ALGORITHM_VERSION, DEFAULT_PROFILE, PROFILES
 from app.llm.explain_executor import CodexExplanationExecutor, ExplanationExecutor
 from app.models import (
@@ -25,7 +24,6 @@ from app.models import (
     JobRun,
     Listing,
     ScheduleSetting,
-    ValuationReport,
     ValuationRun,
 )
 from app.schemas.api import (
@@ -51,11 +49,6 @@ from app.schemas.api import (
     MetaResponse,
     ProfileOut,
     RankingResponse,
-    ReviewDecisionOut,
-    ReviewDeleteOut,
-    ReviewListOut,
-    ReviewMarketOut,
-    ReviewOut,
     ScheduleOut,
     SchedulePatch,
     TokenUsageOut,
@@ -77,7 +70,6 @@ from app.services.ask_codex import (
     message_payload,
 )
 from app.services.codex_activity import build_codex_activity, extract_codex_usage
-from app.services.evidence_text import EvidenceTextFormatter
 from app.services.instruments import (
     InstrumentBusyError,
     InstrumentConflictError,
@@ -96,13 +88,6 @@ from app.services.queries import (
     get_ranking,
     get_valuation_detail,
     list_instruments,
-)
-from app.services.reviews import (
-    approve_review,
-    delete_rejected_review,
-    list_rejected_reports,
-    list_review_reports,
-    reject_review,
 )
 from app.services.run_details import (
     RunNotFound,
@@ -261,9 +246,7 @@ def valuation_runs_for_instrument(
                 as_of=run.as_of,
                 status=run.status,
                 stage=run.stage,
-                replayable=run.status
-                in {"awaiting_review", "published"}
-                and bool(run.bundle_path),
+                replayable=run.status == "published" and bool(run.bundle_path),
                 bundle_available=bool(run.bundle_path),
                 previous_published_run_id=previous.run_id if previous is not None else None,
                 created_at=run.created_at,
@@ -857,58 +840,6 @@ def request_revaluation(
     return _job_out(job, session)
 
 
-@router.get("/reviews", response_model=ReviewListOut)
-def reviews(session: SessionDep) -> ReviewListOut:
-    formatter = EvidenceTextFormatter(session)
-    return ReviewListOut(
-        items=[
-            _review_out(report, formatter)
-            for report in list_review_reports(session)
-        ]
-    )
-
-
-@router.get("/reviews/rejected", response_model=ReviewListOut)
-def rejected_reviews(
-    session: SessionDep,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> ReviewListOut:
-    formatter = EvidenceTextFormatter(session)
-    return ReviewListOut(
-        items=[
-            _review_out(report, formatter)
-            for report in list_rejected_reports(session, limit=limit)
-        ]
-    )
-
-
-@router.post("/reviews/{report_id}/approve", response_model=ReviewDecisionOut)
-def approve(report_id: int, session: SessionDep) -> ReviewDecisionOut:
-    try:
-        report = approve_review(session, report_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
-    return ReviewDecisionOut(report_id=report.id, status=report.status, ranking_rebuilt=True)
-
-
-@router.post("/reviews/{report_id}/reject", response_model=ReviewDecisionOut)
-def reject(report_id: int, session: SessionDep) -> ReviewDecisionOut:
-    try:
-        report = reject_review(session, report_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
-    return ReviewDecisionOut(report_id=report.id, status=report.status, ranking_rebuilt=False)
-
-
-@router.delete("/reviews/{report_id}", response_model=ReviewDeleteOut)
-def delete_rejected(report_id: int, session: SessionDep) -> ReviewDeleteOut:
-    try:
-        delete_rejected_review(session, report_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
-    return ReviewDeleteOut(report_id=report_id, deleted=True)
-
-
 def _schedule_out(schedule: ScheduleSetting) -> ScheduleOut:
     return ScheduleOut(
         enabled=schedule.enabled,
@@ -918,7 +849,6 @@ def _schedule_out(schedule: ScheduleSetting) -> ScheduleOut:
         calendar_mode=schedule.calendar_mode,
         scope=schedule.scope,
         revaluation_mode=schedule.revaluation_mode,
-        publish_mode=schedule.publish_mode,
         stale_after_days=schedule.stale_after_days,
         next_run_at=next_run_at(schedule),
         updated_at=schedule.updated_at,
@@ -928,17 +858,6 @@ def _schedule_out(schedule: ScheduleSetting) -> ScheduleOut:
 def _job_out(job: JobRun, session: Session | None = None) -> JobOut:
     phase = job.phase
     details = dict(job.details or {})
-    if session is not None and job.job_type == "valuation_refresh":
-        report_id = details.get("report_id")
-        if isinstance(report_id, int):
-            report = session.get(ValuationReport, report_id)
-            if report is not None:
-                details["review_status"] = report.status
-                if job.phase == "awaiting_review":
-                    phase = {
-                        "published": "review_approved",
-                        "rejected": "review_rejected",
-                    }.get(report.status, job.phase)
     valuation_run_id = None
     if session is not None and job.related_valuation_run_id is not None:
         run = session.get(ValuationRun, job.related_valuation_run_id)
@@ -1033,45 +952,13 @@ def _job_current_action(job: JobRun) -> str:
         "loading_macro": "正在更新宏观缓存",
         "rebuilding_ranking": "正在重算排名",
         "finalizing": "正在整理任务结果",
-        "awaiting_review": "等待人工复核",
+        "published": "估值已发布，排名已更新",
         "interrupted": "任务因服务重启中断，可恢复执行",
-        "review_approved": "候选估值已批准并发布",
-        "review_rejected": "候选估值已拒绝",
         "completed": "任务已完成",
         "failed": "任务失败",
         "cancelled": "任务已取消",
     }
     return actions.get(job.phase, f"当前阶段：{job.phase}")
-
-
-def _review_out(
-    report: ValuationReport,
-    formatter: EvidenceTextFormatter,
-) -> ReviewOut:
-    conclusion = report.raw_card.get("conclusion") or {}
-    return ReviewOut(
-        report_id=report.id,
-        instrument_id=report.instrument_id,
-        name=report.instrument.name,
-        analysis_date=report.analysis_date,
-        generated_at=report.generated_at,
-        thesis=formatter.text(str(conclusion.get("thesis") or "")),
-        confidence=confidence_label(conclusion.get("confidence"), ""),
-        markets=[
-            ReviewMarketOut(
-                valuation_market_id=market.id,
-                market=market.listing.market,
-                code=market.listing.code,
-                currency=market.listing.currency,
-                price=market.price,
-                fair_mid=market.fair_mid,
-                verdict=market.verdict,
-            )
-            for market in report.markets
-        ],
-    )
-
-
 def _remove_staging_for_jobs(job_ids: tuple[int, ...]) -> None:
     root = get_settings().staging_dir.resolve()
     for job_id in job_ids:

@@ -34,11 +34,11 @@ from app.models import (
     ValuationReport,
     ValuationRun,
 )
-from app.services.importer import import_candidate_card
+from app.services.importer import import_valuation_card
 from app.services.instrument_data import refresh_instrument_evidence
 from app.services.job_events import append_job_event
 from app.services.valuation_errors import ValuationBlocked
-from app.services.valuation_runs import publish_candidate_run
+from app.services.valuation_runs import ValuationRunStateError, publish_valuation_run
 from app.valuation.card_assembly import CardAssemblyBlocked, assemble_valuation_card
 from app.valuation.engine import (
     ModelCacheStats,
@@ -154,7 +154,7 @@ def _run_valuation_pipeline(
             "as_of": as_of.isoformat(),
             "status": _pipeline_status(packet_result.status, trace_fields),
             "packet_status": packet_result.status,
-            "candidate_created": False,
+            "valuation_published": False,
             "ranking_modified": False,
             "packet_sha256": (
                 packet_result.packet["packet_sha256"]
@@ -329,7 +329,7 @@ def run_valuation(
     packet = _read_json(run_dir / "valuation_packet.json")
     collection = _read_json(run_dir / "collection_result.json")
     run_id = str(result["run_id"])
-    report = import_candidate_card(
+    report = import_valuation_card(
         session,
         card_path,
         source="valuation",
@@ -345,7 +345,7 @@ def run_valuation(
         "instrument_id": instrument_id,
         "analysis_date": packet["analysis_date"],
         "as_of": packet["as_of"],
-        "status": "awaiting_review",
+        "status": "published",
         "stage": "card_completed",
         "started_at": (
             job.started_at
@@ -398,7 +398,7 @@ def run_valuation(
     if isinstance(context_manifest, dict):
         artifacts["context_manifest"] = context_manifest
     try:
-        run = publish_candidate_run(
+        run = publish_valuation_run(
             session,
             storage_root=settings.storage_root,
             report=report,
@@ -411,17 +411,23 @@ def run_valuation(
             ),
             created_at=datetime.now(UTC).replace(tzinfo=None),
         )
-    except PublicationError as exc:
+    except (PublicationError, ValuationRunStateError) as exc:
+        error_code = (
+            exc.code
+            if isinstance(exc, PublicationError)
+            else "valuation_publication_failed"
+        )
         raise ValuationBlocked(
             str(exc),
-            error_code=exc.code,
+            error_code=error_code,
             details={
                 "valuation_run_id": run_id,
             },
         ) from exc
     result.update(
         {
-            "candidate_created": True,
+            "valuation_published": True,
+            "ranking_modified": True,
             "valuation_run_id": run.run_id,
             "database_id": run.id,
             "report_id": report.id,
@@ -434,8 +440,8 @@ def run_valuation(
         "valuation_pipeline": result,
         "report_id": report.id,
     }
-    _write_json(run_dir / "candidate_result.json", result)
-    append_job_event(job, "candidate_ready", "估值候选已生成，等待人工复核")
+    _write_json(run_dir / "valuation_result.json", result)
+    append_job_event(job, "published", "估值已通过完整性校验并直接发布，排名已更新")
     session.commit()
     return report
 
@@ -618,6 +624,8 @@ def _run_judgment_and_models(
                     "expected_fx",
                     "expected_valuation",
                     "stress_price",
+                    "dividend_tax_rate_a",
+                    "dividend_tax_rate_h",
                     "dividend_tax_rate",
                 ),
             )
@@ -1076,7 +1084,7 @@ def _pipeline_failure(
         "job_id": job.id,
         "instrument_id": instrument_id,
         "status": "failed",
-        "candidate_created": False,
+        "valuation_published": False,
         "ranking_modified": False,
         "error_code": error_code,
         "message": message,

@@ -14,9 +14,6 @@ import type {
   InstrumentPurgeResult,
   RankingFilters,
   RankingResponse,
-  ReviewDecision,
-  ReviewDeleteResult,
-  ReviewList,
   Schedule,
   SchedulePatch,
   ValuationDetail,
@@ -351,29 +348,4 @@ export async function purgeInstrument(
     `/api/v1/instruments/${instrument.id}/purge?${query.toString()}`,
     { method: "DELETE" },
   );
-}
-
-export async function fetchReviews(): Promise<ReviewList> {
-  return request<ReviewList>("/api/v1/reviews");
-}
-
-export async function fetchRejectedReviews(): Promise<ReviewList> {
-  return request<ReviewList>("/api/v1/reviews/rejected?limit=20");
-}
-
-export async function decideReview(
-  reportId: number,
-  decision: "approve" | "reject",
-): Promise<ReviewDecision> {
-  return request<ReviewDecision>(`/api/v1/reviews/${reportId}/${decision}`, {
-    method: "POST",
-  });
-}
-
-export async function deleteRejectedReview(
-  reportId: number,
-): Promise<ReviewDeleteResult> {
-  return request<ReviewDeleteResult>(`/api/v1/reviews/${reportId}`, {
-    method: "DELETE",
-  });
 }

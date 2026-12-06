@@ -503,7 +503,6 @@ class ScheduleSetting(TimestampMixin, Base):
     calendar_mode: Mapped[str] = mapped_column(String(20), default="CN")
     scope: Mapped[str] = mapped_column(String(20), default="all")
     revaluation_mode: Mapped[str] = mapped_column(String(30), default="weekly_event")
-    publish_mode: Mapped[str] = mapped_column(String(30), default="review_exceptions")
     stale_after_days: Mapped[int] = mapped_column(Integer, default=7)
 
 

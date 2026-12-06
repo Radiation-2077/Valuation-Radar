@@ -28,7 +28,6 @@ from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import JobRun, ValuationRun
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.pipeline import run_valuation
-from app.services.reviews import approve_review
 from app.services.run_diagnostics import explain_blocked_run
 from app.services.valuation_errors import ValuationBlocked
 from app.valuation.card_builder import (
@@ -164,12 +163,11 @@ def _add_valuation_commands(
 
     run = subparsers.add_parser(
         "run",
-        help="运行估值并生成待复核候选",
+        help="运行估值、发布结果并更新排名",
     )
     run.add_argument("--instrument-id", type=int, required=True)
     run.add_argument("--force-judgment", action="store_true")
     run.add_argument("--supplemental", action="store_true")
-    run.add_argument("--approve", action="store_true")
     run.add_argument("--out", type=Path)
 
 
@@ -546,19 +544,8 @@ def _run_valuation_command(args: argparse.Namespace) -> None:
             _print_json(payload)
             raise SystemExit(2) from None
 
-        approved = False
-        if args.approve:
-            report = approve_review(
-                session,
-                report.id,
-                storage_root=settings.storage_root,
-            )
-            approved = True
-            job.status = "succeeded"
-            job.phase = "review_approved"
-        else:
-            job.status = "succeeded"
-            job.phase = "awaiting_review"
+        job.status = "succeeded"
+        job.phase = "published"
         job.finished_at = datetime.now(UTC).replace(tzinfo=None)
         session.commit()
         valuation_run = (
@@ -569,7 +556,6 @@ def _run_valuation_command(args: argparse.Namespace) -> None:
         payload = {
             "job_id": job.id,
             "status": report.status,
-            "approved": approved,
             "report_id": report.id,
             "instrument_id": report.instrument_id,
             "instrument_name": report.instrument.name,
@@ -577,7 +563,7 @@ def _run_valuation_command(args: argparse.Namespace) -> None:
             "valuation_run_id": report.valuation_run_id,
             "bundle_path": valuation_run.bundle_path if valuation_run else None,
             "bundle_sha256": valuation_run.bundle_sha256 if valuation_run else None,
-            "ranking_modified": approved,
+            "ranking_modified": True,
         }
     if args.out is not None:
         _write_json(args.out, payload)

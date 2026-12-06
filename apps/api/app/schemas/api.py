@@ -241,7 +241,6 @@ class ScheduleOut(BaseModel):
     calendar_mode: str
     scope: str
     revaluation_mode: str
-    publish_mode: str
     stale_after_days: int
     next_run_at: datetime | None
     updated_at: datetime
@@ -254,7 +253,6 @@ class SchedulePatch(BaseModel):
     calendar_mode: Literal["CN", "HK", "ANY"] | None = None
     scope: Literal["all"] | None = None
     revaluation_mode: Literal["weekly_event", "weekly", "trading_daily", "off"] | None = None
-    publish_mode: Literal["review_all", "review_exceptions", "auto"] | None = None
     stale_after_days: int | None = Field(default=None, ge=1, le=90)
 
 
@@ -335,42 +333,6 @@ class DeleteJobOut(BaseModel):
     job_id: int
     deleted: bool
     terminated: bool
-
-
-class ReviewMarketOut(BaseModel):
-    valuation_market_id: int
-    market: str
-    code: str
-    currency: str
-    price: float
-    fair_mid: float
-    verdict: str
-
-
-class ReviewOut(BaseModel):
-    report_id: int
-    instrument_id: int
-    name: str
-    analysis_date: date
-    generated_at: datetime | None
-    thesis: str
-    confidence: str
-    markets: list[ReviewMarketOut]
-
-
-class ReviewListOut(BaseModel):
-    items: list[ReviewOut]
-
-
-class ReviewDecisionOut(BaseModel):
-    report_id: int
-    status: str
-    ranking_rebuilt: bool
-
-
-class ReviewDeleteOut(BaseModel):
-    report_id: int
-    deleted: bool
 
 
 class ValuationRunDetailOut(BaseModel):

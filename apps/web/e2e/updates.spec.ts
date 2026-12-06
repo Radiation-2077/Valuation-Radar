@@ -60,7 +60,7 @@ test("shows schedule controls and update history", async ({ page }) => {
   });
 });
 
-test("shows final review stage for approved and rejected candidates", async ({ page }) => {
+test("shows publications directly without a manual review stage", async ({ page }) => {
   const baseJob = {
     job_type: "valuation_refresh",
     trigger: "manual",
@@ -77,17 +77,14 @@ test("shows final review stage for approved and rejected candidates", async ({ p
         items: [
           {
             ...baseJob,
-            id: 802,
-            scope: "instrument:2",
-            phase: "review_rejected",
-            details: { instrument: "已拒绝标的", review_status: "rejected" },
-          },
-          {
-            ...baseJob,
             id: 801,
             scope: "instrument:1",
-            phase: "review_approved",
-            details: { instrument: "已同意标的", review_status: "published" },
+            phase: "published",
+            details: {
+              instrument: "已发布标的",
+              published: true,
+              ranking_modified: true,
+            },
           },
         ],
       },
@@ -95,10 +92,10 @@ test("shows final review stage for approved and rejected candidates", async ({ p
   );
 
   await page.goto("/updates");
-  const approved = page.locator(".n-data-table-tr").filter({ hasText: "#801" });
-  const rejected = page.locator(".n-data-table-tr").filter({ hasText: "#802" });
-  await expect(approved).toContainText("已同意");
-  await expect(rejected).toContainText("已拒绝");
+  const published = page.locator(".n-data-table-tr").filter({ hasText: "#801" });
+  await expect(published).toContainText("发布完成");
+  await expect(page.getByText("待复核 Codex 估值")).toHaveCount(0);
+  await expect(page.getByText("已拒绝候选")).toHaveCount(0);
 });
 
 test("uses latest activity and shows cumulative execution time", async ({ page }) => {
@@ -123,7 +120,7 @@ test("uses latest activity and shows cumulative execution time", async ({ page }
       trigger: "manual",
       scope: "instrument:4",
       status: "succeeded",
-      phase: "review_approved",
+      phase: "published",
       scheduled_for: null,
       started_at: "2026-10-25T01:10:00",
       finished_at: "2026-10-25T01:20:00",
@@ -141,7 +138,7 @@ test("uses latest activity and shows cumulative execution time", async ({ page }
   );
 
   await page.goto("/updates");
-  await expect(page.locator(".schedule-summary").getByText("#901 · 已同意")).toBeVisible();
+  await expect(page.locator(".schedule-summary").getByText("#901 · 发布完成")).toBeVisible();
   await expect(page.locator('[data-job-duration="901"]')).toHaveText("累计 10 分 15 秒");
   await expect(page.getByText("服务重启导致任务中断")).toHaveCount(0);
 });
@@ -178,7 +175,7 @@ test("explains an interruption with its actual phase", async ({ page }) => {
   await page.goto("/updates");
   await expect(page.getByText("服务重启导致任务中断", { exact: true })).toBeVisible();
   await expect(
-    page.getByText("任务在校验候选阶段中断，累计执行 2 分 5 秒；可点击“恢复”继续。"),
+    page.getByText("任务在发布校验阶段中断，累计执行 2 分 5 秒；可点击“恢复”继续。"),
   ).toBeVisible();
 });
 
@@ -220,84 +217,6 @@ test("shows blocked updates as recoverable data failures", async ({ page }) => {
   await expect(page.getByText("本次更新受阻", { exact: true })).toBeVisible();
   await expect(page.getByText("本次必需行情未取得")).toBeVisible();
   await expect(page.getByRole("button", { name: "恢复任务 #904" })).toBeVisible();
-});
-
-test("allows a rejected candidate to request a new Codex valuation", async ({ page }) => {
-  let requestedInstrument = 0;
-  let deletedReview = 0;
-  await page.route("**/api/v1/jobs?limit=20", (route) =>
-    route.fulfill({ json: { items: [] } }),
-  );
-  await page.route("**/api/v1/reviews", (route) =>
-    route.fulfill({ json: { items: [] } }),
-  );
-  await page.route("**/api/v1/reviews/rejected?limit=20", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            report_id: 10,
-            instrument_id: 4,
-            name: "香港证券ETF",
-            analysis_date: "2026-10-25",
-            generated_at: "2026-10-25T02:00:00",
-            thesis: "ETF 前十大代表 PB 需要重新核对。",
-            confidence: "中",
-            markets: [
-              {
-                valuation_market_id: 14,
-                market: "CN",
-                code: "513090.SH",
-                currency: "CNY",
-                price: 1.624,
-                fair_mid: 1.2,
-                verdict: "等待回落",
-              },
-            ],
-          },
-        ],
-      },
-    }),
-  );
-  await page.route("**/api/v1/instruments/4/revaluations", (route) => {
-    requestedInstrument = 4;
-    return route.fulfill({
-      status: 202,
-      json: {
-        id: 77,
-        job_type: "valuation_refresh",
-        trigger: "manual",
-        scope: "instrument:4",
-        status: "queued",
-        phase: "queued",
-        scheduled_for: null,
-        started_at: null,
-        finished_at: null,
-        error: "",
-        details: { instrument: "香港证券ETF" },
-        created_at: "2026-10-25T02:10:00",
-      },
-    });
-  });
-  await page.route("**/api/v1/reviews/10", (route) => {
-    deletedReview = 10;
-    return route.fulfill({ json: { report_id: 10, deleted: true } });
-  });
-
-  await page.goto("/updates");
-  await expect(page.getByRole("heading", { name: "已拒绝候选" })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "删除已拒绝候选 香港证券ETF" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "删除已拒绝候选 香港证券ETF" }).click();
-  await page.locator(".n-popconfirm").getByRole("button", { name: "删除" }).click();
-  await expect.poll(() => deletedReview).toBe(10);
-  await expect(page.getByText("已删除拒绝候选")).toBeVisible();
-  await page.getByRole("button", { name: "重新估值 香港证券ETF" }).click();
-  await page.getByRole("button", { name: "开始估值" }).click();
-
-  expect(requestedInstrument).toBe(4);
-  await expect(page.getByText("Codex 估值任务 #77 已加入队列")).toBeVisible();
 });
 
 test("resumes an interrupted Codex valuation job", async ({ page }) => {
@@ -373,113 +292,6 @@ test("confirms a running job deletion in one modal", async ({ page }) => {
   await page.getByRole("button", { name: "确认删除", exact: true }).click();
   await expect.poll(() => deleteCalls).toBe(1);
   await expect(page.getByText("任务 #804 已终止并删除")).toBeVisible();
-});
-
-test("previews a pending review before approval", async ({ page }) => {
-  let approvedReport = 0;
-  await page.route("**/api/v1/jobs?limit=20", (route) =>
-    route.fulfill({ json: { items: [] } }),
-  );
-  await page.route("**/api/v1/reviews/rejected?limit=20", (route) =>
-    route.fulfill({ json: { items: [] } }),
-  );
-  await page.route("**/api/v1/reviews", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            report_id: 10,
-            instrument_id: 4,
-            name: "香港证券ETF",
-            analysis_date: "2026-10-25",
-            generated_at: "2026-10-25T02:00:00",
-            thesis: "ETF 前十大代表 PB 与净值折价需要共同核验。",
-            confidence: "中",
-            markets: [
-              {
-                valuation_market_id: 14,
-                market: "CN",
-                code: "513090.SH",
-                currency: "CNY",
-                price: 1.624,
-                fair_mid: 1.2,
-                verdict: "等待回落",
-              },
-            ],
-          },
-        ],
-      },
-    }),
-  );
-  await page.route("**/api/v1/valuations/14?profile=balanced", (route) =>
-    route.fulfill({
-      json: {
-        valuation_market_id: 14,
-        latest_valuation_market_id: 14,
-        report_id: 10,
-        instrument_id: 4,
-        name: "香港证券ETF",
-        market: "CN",
-        code: "513090.SH",
-        currency: "CNY",
-        asset_type: "etf",
-        path: "etf",
-        industry: "证券",
-        analysis_date: "2026-10-25",
-        generated_at: "2026-10-25T02:00:00",
-        price_date: "2026-10-24",
-        stale_days: 1,
-        quality: { rating: 3, label: "良好", score: 72, moat: "", gate_pass: true, gate_reason: "" },
-        cycle: { stage: "成熟期", position: 0.5 },
-        conclusion: { verdict: "等待回落", thesis: "候选预览", confidence: "中" },
-        price: 1.624,
-        baseline_price: 1.624,
-        current_price: 1.624,
-        fair_low: 1.4,
-        fair_mid: 1.5,
-        fair_high: 1.6,
-        safety_margin_pct: -8.3,
-        effective_safety_margin_pct: -8.3,
-        valuation: { pe: 21.4, pb: 0.87 },
-        gauges: {},
-        expected_return: {},
-        downside: {},
-        position: {},
-        verdict: "等待回落",
-        score: { margin: 40, base: 60, risk: 55, stability: 70, total: 56, band: "B" },
-        risks: [],
-        missing: [],
-        notes: "",
-        risk_flags: [],
-        excluded_reasons: [],
-        same_company: [],
-        macro: {},
-        report_detail: { sections: [], foot: "" },
-      },
-    }),
-  );
-  await page.route("**/api/v1/reviews/10/approve", (route) => {
-    approvedReport = 10;
-    return route.fulfill({
-      json: { report_id: 10, status: "published", ranking_rebuilt: true },
-    });
-  });
-
-  await page.goto("/updates");
-  await page.getByRole("button", { name: "预览 香港证券ETF" }).click();
-  await expect(page.getByText("候选估值预览", { exact: true })).toBeVisible();
-  const actions = page.locator(".review-preview-actions");
-  await expect(actions).toBeVisible();
-  const before = await actions.boundingBox();
-  await page.locator(".review-preview-body").evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-  });
-  const after = await actions.boundingBox();
-  expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(1);
-  await page.getByRole("button", { name: "批准并发布" }).click();
-
-  await expect.poll(() => approvedReport).toBe(10);
-  await expect(page.getByText("候选估值预览", { exact: true })).toHaveCount(0);
 });
 
 test("shows live elapsed time and stable parallel debug streams", async ({ page }) => {
@@ -728,7 +540,7 @@ test("keeps only one task expanded and switches to the newly opened task", async
     trigger: "manual",
     scope: `instrument:${id}`,
     status: "succeeded",
-    phase: "awaiting_review",
+    phase: "published",
     scheduled_for: null,
     started_at: "2026-10-24T01:00:00",
     finished_at: "2026-10-24T01:01:00",

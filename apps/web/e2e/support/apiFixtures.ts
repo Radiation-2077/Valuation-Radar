@@ -415,6 +415,7 @@ export function valuationFixture(id: number): JsonObject {
     cycle: { stage: "成熟期", position: 55 },
     conclusion: {
       verdict: "分批买入",
+      summary: "估值处于合理区间，等待价格与基本面证据形成共振。",
       thesis: String(card.conclusion.thesis),
       confidence: "中",
     },
@@ -482,7 +483,6 @@ export function installDefaultApiRoutes(page: Page): void {
           calendar_mode: "CN",
           scope: "all",
           revaluation_mode: "weekly_event",
-          publish_mode: "review_all",
           stale_after_days: 7,
           next_run_at: "2026-12-02T18:00:00",
           updated_at: "2026-12-01T10:00:00",
@@ -506,9 +506,6 @@ export function installDefaultApiRoutes(page: Page): void {
     if (url.pathname === "/api/v1/instruments") {
       return route.fulfill({ json: { items: [] } });
     }
-    if (url.pathname === "/api/v1/reviews" || url.pathname === "/api/v1/reviews/rejected") {
-      return route.fulfill({ json: { items: [] } });
-    }
     if (/^\/api\/v1\/instruments\/\d+\/ask-codex\/conversations$/.test(url.pathname)) {
       return route.fulfill({ json: [] });
     }
@@ -526,7 +523,7 @@ function defaultJob(): JsonObject {
     trigger: "manual",
     scope: "instrument:8",
     status: "succeeded",
-    phase: "review_approved",
+    phase: "published",
     scheduled_for: null,
     started_at: "2026-12-01T10:00:00",
     finished_at: "2026-12-01T10:10:00",

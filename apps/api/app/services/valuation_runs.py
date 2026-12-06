@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.models import AiRun, JobRun, ValuationReport, ValuationRun
 from app.services.card_contract import CardContractError, validate_v1_2_card
+from app.services.importer import apply_instrument_metadata
+from app.services.ranking import RankingService
 from app.valuation.publication import (
     ARTIFACT_FILES,
     BundlePublication,
@@ -24,7 +26,7 @@ class ValuationRunStateError(ValueError):
     pass
 
 
-def publish_candidate_run(
+def publish_valuation_run(
     session: Session,
     *,
     storage_root: Path,
@@ -34,33 +36,33 @@ def publish_candidate_run(
     snapshot_files: Mapping[str, bytes | Path],
     created_at: datetime | None = None,
 ) -> ValuationRun:
-    """Publish a complete run directory, then atomically bind it to the report."""
+    """Publish a verified valuation and update rankings atomically."""
 
-    if report.status != "needs_review":
+    if report.status != "published":
         raise ValuationRunStateError(
-            f"candidate report must be needs_review, got {report.status}"
+            f"valuation report must be published, got {report.status}"
         )
     if report.valuation_run_id is not None:
-        raise ValuationRunStateError("candidate report already has a valuation run")
+        raise ValuationRunStateError("valuation report already has a valuation run")
     bundle_card = artifacts.get("card")
     if not isinstance(bundle_card, dict) or bundle_card != report.raw_card:
         raise ValuationRunStateError("bundle card does not match report raw_card")
     if not isinstance(artifacts.get("assembly_input"), dict):
         raise ValuationRunStateError(
-            "new candidates require card_assembly_input_v1"
+            "new valuations require card_assembly_input_v1"
         )
     try:
         validate_v1_2_card(bundle_card)
     except CardContractError as exc:
-        raise ValuationRunStateError(f"candidate card is invalid: {exc}") from exc
+        raise ValuationRunStateError(f"valuation card is invalid: {exc}") from exc
 
     created = created_at or datetime.now(UTC).replace(tzinfo=None)
     run_manifest = artifacts.get("run_manifest")
     if not isinstance(run_manifest, dict):
         raise ValuationRunStateError("run_manifest artifact is required")
-    if run_manifest.get("status") != "awaiting_review":
+    if run_manifest.get("status") != "published":
         raise ValuationRunStateError(
-            "only awaiting_review runs can publish a candidate card"
+            "valuation run manifest must have published status"
         )
     if run_manifest.get("run_id") != run_id:
         raise ValuationRunStateError("run manifest run_id does not match publication")
@@ -84,92 +86,22 @@ def publish_candidate_run(
             publication=publication,
             created_at=created,
         )
+        apply_instrument_metadata(report.instrument, report.raw_card)
+        report.status = "published"
+        report.generated_at = report.generated_at or created
+        run.finished_at = created
+        session.flush()
+        if RankingService().rebuild(session, as_of=created) <= 0:
+            raise PublicationError(
+                "ranking_rebuild_empty",
+                "published valuation did not produce any ranking contexts",
+            )
         session.commit()
         return run
     except Exception:
         session.rollback()
         mark_bundle_orphan(publication.path)
         raise
-
-
-def validate_candidate_for_approval(
-    session: Session,
-    *,
-    storage_root: Path,
-    report: ValuationReport,
-) -> ValuationRun:
-    if report.valuation_run_id is None:
-        raise PublicationError(
-            "valuation_run_missing",
-            "candidate report has no valuation run",
-        )
-    run = session.get(ValuationRun, report.valuation_run_id)
-    if run is None:
-        raise PublicationError(
-            "valuation_run_missing",
-            "candidate report points to a missing valuation run",
-        )
-    if run.instrument_id != report.instrument_id:
-        raise PublicationError(
-            "valuation_run_instrument_mismatch",
-            "valuation run belongs to another instrument",
-        )
-    if run.status != "awaiting_review":
-        raise PublicationError(
-            "valuation_run_not_reviewable",
-            f"valuation run status is {run.status}",
-        )
-    if not run.bundle_path or not run.bundle_sha256:
-        raise PublicationError(
-            "bundle_path_missing",
-            "valuation run has no publication bundle",
-        )
-    bundle_path = _resolve_storage_path(storage_root, run.bundle_path)
-    verification = verify_publication_bundle(
-        bundle_path,
-        expected_sha256=run.bundle_sha256,
-    )
-    if verification.artifacts.get("card") != report.raw_card:
-        raise PublicationError(
-            "bundle_card_mismatch",
-            "publication bundle card differs from the candidate report",
-        )
-    try:
-        validate_v1_2_card(report.raw_card)
-    except CardContractError as exc:
-        raise PublicationError(
-            "candidate_card_invalid",
-            f"candidate card failed schema 1.2 validation: {exc}",
-        ) from exc
-    if run.packet_sha256 != verification.artifacts["valuation_packet"].get(
-        "packet_sha256"
-    ):
-        raise PublicationError(
-            "packet_hash_mismatch",
-            "valuation run packet hash differs from the bundle",
-        )
-    return run
-
-
-def ensure_run_can_enter_review(run: ValuationRun) -> None:
-    reviewable = {"awaiting_review"}
-    if run.status not in reviewable:
-        raise ValuationRunStateError(
-            f"run {run.run_id} cannot enter review from status {run.status}"
-        )
-    required = {
-        "packet_path": run.packet_path,
-        "judgment_path": run.judgment_path,
-        "model_results_path": run.model_results_path,
-        "trace_path": run.trace_path,
-        "bundle_path": run.bundle_path,
-        "bundle_sha256": run.bundle_sha256,
-    }
-    missing = [key for key, value in required.items() if not value]
-    if missing:
-        raise ValuationRunStateError(
-            "awaiting_review run is missing: " + ", ".join(missing)
-        )
 
 
 def _attach_publication(
@@ -232,8 +164,8 @@ def _attach_publication(
         instrument_id=report.instrument_id,
         analysis_date=report.analysis_date,
         as_of=date.fromisoformat(str(packet["as_of"])),
-        status="awaiting_review",
-        stage="awaiting_review",
+        status="published",
+        stage="published",
         code_commit=run_manifest.get("code_commit"),
         registry_version=str(run_manifest["registry_version"]),
         collection_result_path=path_values["collection_result"],
@@ -295,20 +227,3 @@ def _link_jobs_to_run(
     ).all()
     for job in jobs:
         job.related_valuation_run_id = run.id
-
-
-def _resolve_storage_path(storage_root: Path, value: str) -> Path:
-    root = storage_root.resolve()
-    candidate = Path(value)
-    if candidate.is_absolute():
-        raise PublicationError(
-            "unsafe_run_path",
-            "stored run path must be relative to storage_root",
-        )
-    resolved = (root / candidate).resolve()
-    if resolved != root and root not in resolved.parents:
-        raise PublicationError(
-            "unsafe_run_path",
-            "stored run path escapes storage_root",
-        )
-    return resolved

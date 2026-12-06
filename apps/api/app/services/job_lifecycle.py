@@ -146,8 +146,8 @@ def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
         "failed_phase",
         "interrupted_at",
         "report_id",
-        "review_required",
-        "review_status",
+        "published",
+        "ranking_modified",
     ):
         details.pop(key, None)
     details["resume_count"] = int(details.get("resume_count") or 0) + 1

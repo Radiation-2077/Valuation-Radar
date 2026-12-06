@@ -111,9 +111,13 @@ def process_next_job() -> bool:
                 details = {
                     "report_id": report.id,
                     "instrument": report.instrument.name,
-                    "review_required": True,
+                    "published": report.status == "published",
+                    "ranking_modified": bool(
+                        (job.details or {})
+                        .get("valuation_pipeline", {})
+                        .get("ranking_modified")
+                    ),
                 }
-                append_job_event(job, "awaiting_review", "候选估值已生成，等待人工复核")
                 job.details = {**job.details, **details}
             else:
                 raise ValueError(f"暂不支持任务类型：{job.job_type}")

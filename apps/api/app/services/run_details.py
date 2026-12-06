@@ -51,9 +51,7 @@ def get_valuation_run_detail(
         "error_code": run.blocking_error_code,
         "error_message": run.error,
         "retryable": run.retryable,
-        "replayable": run.status
-        in {"awaiting_review", "published"}
-        and bool(run.bundle_path),
+        "replayable": run.status == "published" and bool(run.bundle_path),
         "audit_boundary": (
             "audit_replay reproduces the frozen run; it is not an investment "
             "backtest and does not imply the decision was available at an earlier date"

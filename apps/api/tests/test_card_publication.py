@@ -28,16 +28,16 @@ from app.llm.usage import TokenUsage
 from app.main import app as fastapi_app
 from app.models import (
     Instrument,
+    RankingEntry,
     SourceFetchAttempt,
     SourceSnapshot,
     ValuationReport,
     ValuationRun,
 )
-from app.services.importer import import_candidate_card
-from app.services.reviews import approve_review, reject_review
+from app.services.importer import import_valuation_card
 from app.services.run_details import get_valuation_run_detail
 from app.services.run_diagnostics import explain_blocked_run
-from app.services.valuation_runs import publish_candidate_run
+from app.services.valuation_runs import publish_valuation_run
 from app.valuation.card_builder import (
     CardAssemblyBlocked,
     assemble_card,
@@ -448,7 +448,7 @@ def test_price_only_update_can_carry_judgment_without_llm() -> None:
         )
 
 
-def test_publication_bundle_verification_and_approval_are_atomic(
+def test_publication_bundle_verification_and_ranking_update_are_atomic(
     tmp_path: Path,
 ) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'publication.db'}")
@@ -466,10 +466,10 @@ def test_publication_bundle_verification_and_approval_are_atomic(
         session.flush()
         card_path = tmp_path / "card.json"
         card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        report = import_candidate_card(session, card_path)
-        session.commit()
+        report = import_valuation_card(session, card_path)
+        assert report.status == "published"
 
-        run = publish_candidate_run(
+        run = publish_valuation_run(
             session,
             storage_root=settings.storage_root,
             report=report,
@@ -479,33 +479,22 @@ def test_publication_bundle_verification_and_approval_are_atomic(
             created_at=datetime(2026, 11, 28, 1, 35, tzinfo=UTC),
         )
         assert report.valuation_run_id == run.id
-        assert run.status == "awaiting_review"
+        assert report.status == "published"
+        assert run.status == "published"
+        assert session.query(RankingEntry).count() > 0
         verification = verify_publication_bundle(
             settings.storage_root / run.bundle_path,
             expected_sha256=run.bundle_sha256,
         )
         assert verification.artifacts["card"] == card
 
-        approved = approve_review(
-            session,
-            report.id,
-            storage_root=settings.storage_root,
-        )
-        assert approved.status == "published"
-        assert run.status == "published"
-
         card_file = verification.path / "card.json"
         card_file.write_bytes(card_file.read_bytes() + b" ")
-        report.status = "needs_review"
-        session.commit()
         with pytest.raises(PublicationError):
-            approve_review(
-                session,
-                report.id,
-                storage_root=settings.storage_root,
+            verify_publication_bundle(
+                verification.path,
+                expected_sha256=run.bundle_sha256,
             )
-        session.refresh(report)
-        assert report.status == "needs_review"
 
 
 def test_bundle_rejects_path_traversal_and_tampering(tmp_path: Path) -> None:
@@ -601,10 +590,10 @@ def test_database_failure_marks_published_directory_as_orphan(
         session.flush()
         card_path = tmp_path / "orphan-card.json"
         card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        report = import_candidate_card(session, card_path)
+        report = import_valuation_card(session, card_path)
         session.commit()
         with pytest.raises(RuntimeError, match="database failure"):
-            publish_candidate_run(
+            publish_valuation_run(
                 session,
                 storage_root=settings.storage_root,
                 report=report,
@@ -616,8 +605,8 @@ def test_database_failure_marks_published_directory_as_orphan(
     assert list((settings.storage_root / "runs").glob("*/.orphan"))
 
 
-def test_rejected_candidate_keeps_its_publication_bundle(tmp_path: Path) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'rejected.db'}")
+def test_invalid_publication_bundle_does_not_change_rankings(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'invalid-bundle.db'}")
     Base.metadata.create_all(engine)
     settings = Settings(storage_root=tmp_path / "storage")
     packet, snapshot_files = _augmented_packet()
@@ -629,28 +618,28 @@ def test_rejected_candidate_keeps_its_publication_bundle(tmp_path: Path) -> None
     with Session(engine, autoflush=False) as session:
         session.add(Instrument(id=101, name="示例银行"))
         session.flush()
-        card_path = tmp_path / "rejected-card.json"
+        card_path = tmp_path / "invalid-bundle-card.json"
         card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        report = import_candidate_card(session, card_path)
-        session.commit()
-        run = publish_candidate_run(
-            session,
-            storage_root=settings.storage_root,
-            report=report,
-            run_id=RUN_ID,
-            artifacts=artifacts,
-            snapshot_files=snapshot_files,
-            created_at=datetime(2026, 11, 28, 1, 35, tzinfo=UTC),
-        )
-        reject_review(session, report.id)
-        assert (settings.storage_root / run.bundle_path).is_dir()
-        assert verify_publication_bundle(
-            settings.storage_root / run.bundle_path,
-            expected_sha256=run.bundle_sha256,
-        ).bundle_sha256 == run.bundle_sha256
+        report = import_valuation_card(session, card_path)
+        artifacts["calculation_trace"] = {
+            **artifacts["calculation_trace"],
+            "run_id": "run:tampered",
+        }
+        with pytest.raises(PublicationError):
+            publish_valuation_run(
+                session,
+                storage_root=settings.storage_root,
+                report=report,
+                run_id=RUN_ID,
+                artifacts=artifacts,
+                snapshot_files=snapshot_files,
+                created_at=datetime(2026, 11, 28, 1, 35, tzinfo=UTC),
+            )
+        assert session.query(ValuationRun).count() == 0
+        assert session.query(RankingEntry).count() == 0
 
 
-def test_blocked_run_cannot_be_constructed_as_review_candidate(
+def test_blocked_run_cannot_be_published(
     tmp_path: Path,
 ) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'blocked.db'}")
@@ -677,10 +666,10 @@ def test_blocked_run_cannot_be_constructed_as_review_candidate(
         session.flush()
         card_path = tmp_path / "blocked-card.json"
         card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        report = import_candidate_card(session, card_path)
+        report = import_valuation_card(session, card_path)
         session.commit()
-        with pytest.raises(ValueError, match="awaiting_review"):
-            publish_candidate_run(
+        with pytest.raises(ValueError, match="published status"):
+            publish_valuation_run(
                 session,
                 storage_root=settings.storage_root,
                 report=report,
@@ -727,8 +716,8 @@ def _artifacts(
             "instrument_id": 101,
             "analysis_date": "2026-11-28",
             "as_of": "2026-11-28",
-            "status": "awaiting_review",
-            "stage": "awaiting_review",
+            "status": "published",
+            "stage": "published",
             "collection_result_sha256": collection["collection_result_sha256"],
             "packet_sha256": packet["packet_sha256"],
             "bundle_sha256": None,
@@ -1173,9 +1162,9 @@ def test_run_detail_service_and_api_expose_filtered_lineage(
         session.flush()
         card_path = tmp_path / "detail-card.json"
         card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        report = import_candidate_card(session, card_path)
+        report = import_valuation_card(session, card_path)
         session.commit()
-        publish_candidate_run(
+        publish_valuation_run(
             session,
             storage_root=settings.storage_root,
             report=report,
@@ -1329,9 +1318,9 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
         session.flush()
         card_path = tmp_path / "ask-card.json"
         card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        report = import_candidate_card(session, card_path)
+        report = import_valuation_card(session, card_path)
         session.commit()
-        run = publish_candidate_run(
+        run = publish_valuation_run(
             session,
             storage_root=settings.storage_root,
             report=report,
@@ -1340,7 +1329,6 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
             snapshot_files=snapshot_files,
             created_at=datetime(2026, 11, 28, 1, 35, tzinfo=UTC),
         )
-        approve_review(session, report.id, storage_root=settings.storage_root)
         assert run.status == "published"
 
     def override_db():

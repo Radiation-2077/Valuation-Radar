@@ -91,7 +91,7 @@ def build_codex_activity(
                 for item in milestones
             ):
                 append("success", "已写入或更新候选数据卡")
-            current_action = "正在复核候选数据卡"
+            current_action = "正在校验候选数据卡"
         elif event_type == "item.completed" and item_type == "agent_message":
             message = _agent_milestone(str(item.get("text") or item.get("message") or ""))
             if message:
@@ -99,7 +99,7 @@ def build_codex_activity(
                 current_action = "已完成一步分析，继续核验"
         elif event_type == "turn.completed":
             current_action = "Codex 执行完成"
-            append("success", "Codex 回合完成，等待候选校验")
+            append("success", "Codex 回合完成，等待发布校验")
         elif event_type in {"turn.failed", "error"} or event.get("error"):
             current_action = "Codex 执行失败"
             append("error", _shorten(str(event.get("error") or "Codex 执行失败"), 180))

@@ -352,7 +352,7 @@ def get_valuation_detail(
         run_status=valuation_run.status if valuation_run is not None else None,
         run_replayable=(
             valuation_run is not None
-            and valuation_run.status in {"awaiting_review", "published"}
+            and valuation_run.status == "published"
             and bool(valuation_run.bundle_path)
         ),
         previous_published_run_id=(
@@ -374,6 +374,13 @@ def get_valuation_detail(
         cycle=CycleOut(stage=instrument.cycle_stage, position=instrument.cycle_position),
         conclusion={
             "verdict": display_label(conclusion.get("verdict")),
+            "summary": formatter.text(
+                str(
+                    conclusion.get("summary")
+                    or conclusion.get("thesis")
+                    or ""
+                )
+            ),
             "thesis": formatter.text(str(conclusion.get("thesis") or "")),
             "confidence": display_label(conclusion.get("confidence")),
         },

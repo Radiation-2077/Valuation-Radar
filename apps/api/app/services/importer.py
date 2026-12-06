@@ -196,7 +196,7 @@ def _import_card(
     return True
 
 
-def import_candidate_card(
+def import_valuation_card(
     session: Session,
     card_path: Path,
     *,
@@ -214,8 +214,8 @@ def import_candidate_card(
         card,
         dict(card["presentation"]),
         source=source,
-        status="needs_review",
-        apply_metadata=False,
+        status="published",
+        apply_metadata=True,
     )
     card_hash = hashlib.sha256(
         json.dumps(card, ensure_ascii=False, sort_keys=True).encode("utf-8")

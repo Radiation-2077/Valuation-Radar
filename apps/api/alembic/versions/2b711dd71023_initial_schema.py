@@ -89,7 +89,6 @@ def upgrade() -> None:
     sa.Column('calendar_mode', sa.String(length=20), nullable=False),
     sa.Column('scope', sa.String(length=20), nullable=False),
     sa.Column('revaluation_mode', sa.String(length=30), nullable=False),
-    sa.Column('publish_mode', sa.String(length=30), nullable=False),
     sa.Column('stale_after_days', sa.Integer(), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('updated_at', sa.DateTime(), nullable=False),

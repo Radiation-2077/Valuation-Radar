@@ -55,7 +55,7 @@ const riskItems = computed(() => {
 
 const statusType = computed<"success" | "warning" | "error" | "info">(() => {
   const status = query.data.value?.status;
-  if (status === "published" || status === "awaiting_review") return "success";
+  if (status === "published") return "success";
   if (status === "blocked" || status === "partial") return "warning";
   if (status === "failed") return "error";
   return "info";

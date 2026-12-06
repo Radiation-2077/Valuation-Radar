@@ -107,6 +107,7 @@ export interface ValuationDetail {
   };
   conclusion: {
     verdict: string;
+    summary: string;
     thesis: string;
     confidence: string;
   };
@@ -269,7 +270,6 @@ export interface Schedule {
   calendar_mode: "CN" | "HK" | "ANY";
   scope: "all";
   revaluation_mode: "weekly_event" | "weekly" | "trading_daily" | "off";
-  publish_mode: "review_all" | "review_exceptions" | "auto";
   stale_after_days: number;
   next_run_at: string | null;
   updated_at: string;
@@ -282,7 +282,6 @@ export interface SchedulePatch {
   calendar_mode?: Schedule["calendar_mode"];
   stale_after_days?: number;
   revaluation_mode?: Schedule["revaluation_mode"];
-  publish_mode?: Schedule["publish_mode"];
 }
 
 export interface Job {
@@ -357,42 +356,6 @@ export interface DeleteJobResult {
   job_id: number;
   deleted: boolean;
   terminated: boolean;
-}
-
-export interface ReviewMarket {
-  valuation_market_id: number;
-  market: string;
-  code: string;
-  currency: string;
-  price: number;
-  fair_mid: number;
-  verdict: string;
-}
-
-export interface Review {
-  report_id: number;
-  instrument_id: number;
-  name: string;
-  analysis_date: string;
-  generated_at: string | null;
-  thesis: string;
-  confidence: string;
-  markets: ReviewMarket[];
-}
-
-export interface ReviewList {
-  items: Review[];
-}
-
-export interface ReviewDecision {
-  report_id: number;
-  status: string;
-  ranking_rebuilt: boolean;
-}
-
-export interface ReviewDeleteResult {
-  report_id: number;
-  deleted: boolean;
 }
 
 export interface FormulaCard {

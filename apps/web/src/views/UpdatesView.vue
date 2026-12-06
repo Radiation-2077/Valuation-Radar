@@ -29,48 +29,30 @@ import {
   useMessage,
   type DataTableColumns,
 } from "naive-ui";
-import { EyeOutline, RefreshOutline, TrashOutline } from "@vicons/ionicons5";
+import { TrashOutline } from "@vicons/ionicons5";
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 
 import {
   clearJobs,
   createRefreshJob,
-  decideReview,
   deleteJob,
-  deleteRejectedReview,
   fetchJobs,
-  fetchRejectedReviews,
-  fetchReviews,
   fetchSchedule,
-  requestRevaluation,
   resumeJob,
   updateSchedule,
 } from "@/api/client";
-import type { Job, Review, Schedule, SchedulePatch } from "@/api/types";
+import type { Job, Schedule, SchedulePatch } from "@/api/types";
 import JobDebugPanel from "@/components/JobDebugPanel.vue";
-import ReviewPreviewModal from "@/components/ReviewPreviewModal.vue";
 import ValuationRunDrawer from "@/components/ValuationRunDrawer.vue";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 
 const queryClient = useQueryClient();
-const router = useRouter();
 const message = useMessage();
 const scheduleQuery = useQuery({ queryKey: ["schedule"], queryFn: fetchSchedule });
 const jobsQuery = useQuery({
   queryKey: ["jobs"],
   queryFn: fetchJobs,
   refetchInterval: 3_000,
-});
-const reviewsQuery = useQuery({
-  queryKey: ["reviews"],
-  queryFn: fetchReviews,
-  refetchInterval: 5_000,
-});
-const rejectedReviewsQuery = useQuery({
-  queryKey: ["reviews", "rejected"],
-  queryFn: fetchRejectedReviews,
-  refetchInterval: 10_000,
 });
 
 const form = reactive<SchedulePatch>({
@@ -114,43 +96,6 @@ const refreshMutation = useMutation({
     message.error(error.message || "行情刷新任务创建失败");
   },
 });
-const reviewMutation = useMutation({
-  mutationFn: ({ reportId, decision }: { reportId: number; decision: "approve" | "reject" }) =>
-    decideReview(reportId, decision),
-  onSuccess: async (result) => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["reviews"] }),
-      queryClient.invalidateQueries({ queryKey: ["reviews", "rejected"] }),
-      queryClient.invalidateQueries({ queryKey: ["ranking"] }),
-      queryClient.invalidateQueries({ queryKey: ["valuation"] }),
-    ]);
-    previewReview.value = null;
-    message.success(result.ranking_rebuilt ? "候选估值已发布并重算排名" : "候选估值已拒绝");
-  },
-});
-const deleteReviewMutation = useMutation({
-  mutationFn: deleteRejectedReview,
-  onSuccess: async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["reviews", "rejected"] }),
-      queryClient.invalidateQueries({ queryKey: ["jobs"] }),
-    ]);
-    message.success("已删除拒绝候选");
-  },
-  onError: (error: Error) => {
-    message.error(error.message || "拒绝候选删除失败");
-  },
-});
-const revaluationMutation = useMutation({
-  mutationFn: requestRevaluation,
-  onSuccess: async (job) => {
-    await queryClient.invalidateQueries({ queryKey: ["jobs"] });
-    message.success(`Codex 估值任务 #${job.id} 已加入队列`);
-  },
-  onError: (error: Error) => {
-    message.error(error.message || "Codex 估值任务创建失败");
-  },
-});
 const resumeMutation = useMutation({
   mutationFn: resumeJob,
   onSuccess: async (job) => {
@@ -192,17 +137,6 @@ const deleteJobMutation = useMutation({
 });
 
 const jobs = computed(() => jobsQuery.data.value?.items ?? []);
-const reviews = computed(() => reviewsQuery.data.value?.items ?? []);
-const rejectedReviews = computed(
-  () => rejectedReviewsQuery.data.value?.items ?? [],
-);
-const previewReview = ref<Review | null>(null);
-const previewMode = ref<"pending" | "rejected">("pending");
-const reviewDecisionLoading = computed<"approve" | "reject" | null>(() =>
-  reviewMutation.isPending.value
-    ? reviewMutation.variables.value?.decision ?? null
-    : null,
-);
 const deleteJobTarget = ref<Job | null>(null);
 const activeJob = computed(() =>
   jobs.value.find((job) => ["queued", "running", "cancelling"].includes(job.status)),
@@ -298,11 +232,8 @@ function phaseLabel(value: string): string {
     rebuilding_ranking: "重算排名",
     finalizing: "收尾",
     valuing: "模型估值",
-    validating: "校验候选",
-    candidate_ready: "候选已入库",
-    awaiting_review: "待复核",
-    review_approved: "已同意",
-    review_rejected: "已拒绝",
+    validating: "发布校验",
+    published: "发布完成",
     completed: "完成",
     blocked: "受阻",
     failed: "失败",
@@ -587,7 +518,7 @@ const workflowSteps = computed<WorkflowStep[]>(() => {
 
   const titles =
     job.job_type === "valuation_refresh"
-      ? ["交易日检查", "模型估值", "候选校验", "等待复核"]
+      ? ["交易日检查", "模型估值", "发布校验", "排名更新"]
       : job.job_type === "instrument_data_refresh"
         ? ["读取标的", "更新行情", "补充证据", "写入数据"]
       : ["交易日检查", "行情抓取", "写入快照", "排名处理"];
@@ -658,9 +589,11 @@ function valuationStepDescriptions(job: Job): string[] {
   const instrument = job.details.instrument;
   return [
     "已创建单标的估值任务",
-    typeof instrument === "string" ? `Codex 分析 ${instrument}` : "Codex 正在生成候选估值",
-    job.details.review_required === true ? "候选数据卡已通过校验" : "等待候选数据卡",
-    job.details.report_id ? `候选版本 #${String(job.details.report_id)}` : "尚未进入复核",
+    typeof instrument === "string" ? `Codex 分析 ${instrument}` : "Codex 正在生成估值",
+    job.details.published === true ? "数据卡与发布包已通过完整校验" : "等待完整校验",
+    job.details.ranking_modified === true
+      ? `估值版本 #${String(job.details.report_id ?? "—")} 已发布，排名已更新`
+      : "等待发布与排名更新",
   ];
 }
 
@@ -692,9 +625,8 @@ function workflowIndex(job: Job): number {
       : job.phase;
   if (job.job_type === "valuation_refresh") {
     if (phase === "valuing") return 1;
-    if (["validating", "candidate_ready"].includes(phase)) return 2;
-    if (phase === "awaiting_review") return 3;
-    if (phase === "completed") return 3;
+    if (phase === "validating") return 2;
+    if (["published", "completed"].includes(phase)) return 3;
     return 0;
   }
   if (phase === "queued") return 0;
@@ -731,17 +663,6 @@ function confirmDeleteJob() {
   deleteJobMutation.mutate(job.id);
 }
 
-function openReviewPreview(review: Review, mode: "pending" | "rejected") {
-  previewReview.value = review;
-  previewMode.value = mode;
-}
-
-function decidePreview(decision: "approve" | "reject") {
-  const review = previewReview.value;
-  if (!review) return;
-  reviewMutation.mutate({ reportId: review.report_id, decision });
-}
-
 function updateExpandedRowKeys(keys: Array<string | number>) {
   if (!keys.length) {
     debugJobId.value = null;
@@ -757,9 +678,6 @@ function renderDebugExpand(job: Job) {
   return h(JobDebugPanel, { jobId: job.id });
 }
 
-function openMarket(id: number) {
-  router.push({ name: "valuation", params: { id }, query: { profile: "balanced" } });
-}
 </script>
 
 <template>
@@ -960,170 +878,6 @@ function openMarket(id: number) {
         </NSpace>
       </NCard>
 
-      <NCard class="review-panel" :bordered="false">
-        <NSpace vertical :size="16">
-          <NSpace class="card-heading" align="center" justify="space-between">
-            <NH2>待复核 Codex 估值</NH2>
-          <NTag :bordered="false" size="small">{{ reviews.length }} 个候选版本</NTag>
-          </NSpace>
-        <NSpace v-if="reviews.length" vertical :size="12">
-          <NCard v-for="review in reviews" :key="review.report_id" size="small" :bordered="false">
-            <NSpace vertical :size="12">
-            <NSpace align="center" justify="space-between">
-              <NSpace vertical :size="4">
-                <NText strong>{{ review.name }}</NText>
-                <NText depth="3">{{ formatDateTime(review.generated_at) }} · 置信度 {{ review.confidence }}</NText>
-              </NSpace>
-              <NTag type="warning" :bordered="false">REVIEW</NTag>
-            </NSpace>
-            <NP>{{ review.thesis }}</NP>
-            <NSpace>
-              <NButton
-                v-for="market in review.markets"
-                :key="market.valuation_market_id"
-                size="tiny"
-                tertiary
-                @click="openMarket(market.valuation_market_id)"
-              >
-                {{ market.market }} · {{ market.code }} · {{ market.verdict }}
-              </NButton>
-            </NSpace>
-            <NSpace>
-              <NButton
-                type="info"
-                size="small"
-                secondary
-                :aria-label="`预览 ${review.name}`"
-                @click="openReviewPreview(review, 'pending')"
-              >
-                <template #icon>
-                  <NIcon :component="EyeOutline" />
-                </template>
-                预览
-              </NButton>
-            </NSpace>
-            </NSpace>
-          </NCard>
-        </NSpace>
-        <NEmpty v-else description="没有待复核候选" />
-        </NSpace>
-      </NCard>
-
-      <NCard
-        v-if="rejectedReviews.length"
-        class="review-panel rejected-review-panel"
-        :bordered="false"
-      >
-        <NSpace vertical :size="16">
-          <NSpace class="card-heading" align="center" justify="space-between">
-            <NH2>已拒绝候选</NH2>
-            <NTag :bordered="false" size="small">
-              {{ rejectedReviews.length }} 个最近版本
-            </NTag>
-          </NSpace>
-          <NSpace vertical :size="12">
-            <NCard
-              v-for="review in rejectedReviews"
-              :key="review.report_id"
-              size="small"
-              :bordered="false"
-            >
-              <NSpace vertical :size="12">
-                <NSpace align="center" justify="space-between">
-                  <NSpace vertical :size="4">
-                    <NText strong>{{ review.name }}</NText>
-                    <NText depth="3">
-                      {{ formatDateTime(review.generated_at) }} · 置信度
-                      {{ review.confidence }}
-                    </NText>
-                  </NSpace>
-                  <NTag type="error" :bordered="false">已拒绝</NTag>
-                </NSpace>
-                <NP>{{ review.thesis }}</NP>
-                <NSpace align="center" justify="space-between">
-                  <NSpace>
-                    <NButton
-                      v-for="market in review.markets"
-                      :key="market.valuation_market_id"
-                      size="tiny"
-                      tertiary
-                      @click="openMarket(market.valuation_market_id)"
-                    >
-                      {{ market.market }} · {{ market.code }} · {{ market.verdict }}
-                    </NButton>
-                  </NSpace>
-                  <NSpace>
-                    <NButton
-                      size="small"
-                      secondary
-                      :aria-label="`预览 ${review.name}`"
-                      @click="openReviewPreview(review, 'rejected')"
-                    >
-                      <template #icon>
-                        <NIcon :component="EyeOutline" />
-                      </template>
-                      预览
-                    </NButton>
-                    <NPopconfirm
-                      positive-text="开始估值"
-                      negative-text="取消"
-                      @positive-click="
-                        revaluationMutation.mutate(review.instrument_id)
-                      "
-                    >
-                      <template #trigger>
-                        <NButton
-                          size="small"
-                          secondary
-                          :aria-label="`重新估值 ${review.name}`"
-                          :loading="
-                            revaluationMutation.isPending.value &&
-                            revaluationMutation.variables.value ===
-                              review.instrument_id
-                          "
-                        >
-                          <template #icon>
-                            <NIcon :component="RefreshOutline" />
-                          </template>
-                          重新估值
-                        </NButton>
-                      </template>
-                      将重新调用 Codex 生成候选估值，完成后进入待复核。
-                    </NPopconfirm>
-                    <NPopconfirm
-                      positive-text="删除"
-                      negative-text="取消"
-                      @positive-click="
-                        deleteReviewMutation.mutate(review.report_id)
-                      "
-                    >
-                      <template #trigger>
-                        <NButton
-                          size="small"
-                          type="error"
-                          secondary
-                          :aria-label="`删除已拒绝候选 ${review.name}`"
-                          :loading="
-                            deleteReviewMutation.isPending.value &&
-                            deleteReviewMutation.variables.value ===
-                              review.report_id
-                          "
-                        >
-                          <template #icon>
-                            <NIcon :component="TrashOutline" />
-                          </template>
-                          删除
-                        </NButton>
-                      </template>
-                      永久删除该已拒绝候选及其估值明细？
-                    </NPopconfirm>
-                  </NSpace>
-                </NSpace>
-              </NSpace>
-            </NCard>
-          </NSpace>
-        </NSpace>
-      </NCard>
     </template>
 
     <NModal
@@ -1171,14 +925,6 @@ function openMarket(id: number) {
       </template>
     </NModal>
 
-    <ReviewPreviewModal
-      v-if="previewReview"
-      :review="previewReview"
-      :mode="previewMode"
-      :decision-loading="reviewDecisionLoading"
-      @close="previewReview = null"
-      @decide="decidePreview"
-    />
     <ValuationRunDrawer
       :show="Boolean(runDrawerId)"
       :run-id="runDrawerId"
