@@ -46,13 +46,17 @@ def test_create_instrument_queues_valuation(
         assert payload["market"] == "A"
         assert payload["code"] == "600036.SH"
         assert payload["status"] == "queued"
+        assert payload["valuation_job_id"] != payload["job_id"]
 
         with Session(engine) as session:
             job = session.get(JobRun, payload["job_id"])
             assert job is not None
-            assert job.job_type == "valuation_refresh"
+            assert job.job_type == "instrument_data_refresh"
             assert job.scope == f"instrument:{payload['instrument_id']}"
             assert job.details["instrument"] == "测试银行"
+            valuation_job = session.get(JobRun, payload["valuation_job_id"])
+            assert valuation_job is not None
+            assert valuation_job.job_type == "valuation_refresh"
 
         duplicate = client.post(
             "/api/v1/instruments",
@@ -90,6 +94,9 @@ def test_create_instrument_queues_valuation(
             job = session.get(JobRun, payload["job_id"])
             assert job is not None
             job.status = "failed"
+            valuation_job = session.get(JobRun, payload["valuation_job_id"])
+            assert valuation_job is not None
+            valuation_job.status = "failed"
             session.commit()
 
         archived = client.delete(f"/api/v1/instruments/{instrument_id}")
@@ -124,7 +131,7 @@ def test_create_instrument_queues_valuation(
         )
         assert purged.status_code == 200
         assert purged.json()["deleted_listings"] == 1
-        assert purged.json()["deleted_jobs"] == 1
+        assert purged.json()["deleted_jobs"] == 2
         with Session(engine) as session:
             assert session.get(JobRun, payload["job_id"]) is None
     finally:

@@ -248,6 +248,27 @@ def classify_path(instrument: object) -> str:
     )
     if any(keyword in industry for keyword in financial_keywords):
         return "financial"
+    cyclical_keywords = (
+        "煤炭",
+        "石油",
+        "化工",
+        "钢铁",
+        "有色",
+        "金属",
+        "建材",
+        "水泥",
+        "玻璃",
+        "航运",
+        "港口",
+        "航空",
+        "房地产",
+        "养殖",
+        "农产品",
+        "造纸",
+        "工程机械",
+    )
+    if any(keyword in industry for keyword in cyclical_keywords):
+        return "cyclical"
     if configured_path in PATH_REQUIREMENTS:
         return configured_path
     return "stable"

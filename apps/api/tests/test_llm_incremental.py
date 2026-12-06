@@ -196,6 +196,27 @@ def test_old_judgment_gets_conservative_market_required_return_defaults() -> Non
     assert values["required_return_h"] == 12.5
 
 
+def test_required_return_cannot_fall_below_conservative_baseline() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    by_key = {
+        item["key"]: item
+        for item in judgment["assumptions"]
+    }
+    by_key["required_return_a"]["value"] = 6.6
+    by_key["h_share_premium"]["value"] = 1.0
+    by_key["required_return_h"]["value"] = 7.6
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summarize_packet(load_fixture("financial_packet")),
+    )
+    values = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+    assert values["required_return_a"] == 11.5
+    assert values["required_return_h"] == 12.5
+
+
 def test_market_required_return_assumptions_must_be_consistent() -> None:
     packet = load_fixture("financial_packet")
     summary = summarize_packet(packet)
@@ -222,13 +243,20 @@ def test_market_required_return_assumptions_must_be_consistent() -> None:
 
 def test_judgment_context_excludes_deterministic_card_models() -> None:
     packet = load_fixture("financial_packet")
+    evidence_by_ref = {
+        str(fact["fact_id"]): fact
+        for fact in packet["facts"]
+    }
     context = build_judgment_context(
         packet_summary=summarize_packet(packet),
         pre_model_change_set=detect_packet_changes(None, packet),
+        evidence_by_ref=evidence_by_ref,
     )
     assert "pb_roe" in context.allowed_model_registry
     assert "market_valuation_metrics" not in context.allowed_model_registry
     assert "position_tranches" not in context.allowed_model_registry
+    assert context.affected_evidence
+    assert all(value is not None for value in context.affected_evidence.values())
 
 
 def test_selected_analysis_model_requires_its_own_assumptions() -> None:

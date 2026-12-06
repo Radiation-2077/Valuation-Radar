@@ -87,6 +87,11 @@ def plan_market_card_models(
     analysis_results: list[dict[str, Any]],
 ) -> list[PlannedModel]:
     facts = _latest_facts(packet)
+    path = str(packet["path_candidates"][0]["path"])
+    is_bank = path == "financial" and any(
+        code in facts
+        for code in ("npl_ratio", "provision_coverage_ratio", "net_interest_margin")
+    )
     assumptions = {
         str(item["key"]): item
         for item in judgment.get("assumptions", [])
@@ -240,6 +245,8 @@ def plan_market_card_models(
         "A": (range_refs, range_values),
     }
     if (
+        is_bank
+        and
         "H" in packet["codes"]
         and roe is not None
         and bps is not None
@@ -313,7 +320,7 @@ def plan_market_card_models(
                     f"missing {label} fact",
                 )
             )
-    if roe is None:
+    if path == "financial" and roe is None:
         errors.append(_error("pb_roe", "roe", "missing ROE fact"))
     for market in sorted(packet["codes"]):
         price = _first_fact(facts, (f"quote.price_{market.lower()}",))
@@ -780,7 +787,12 @@ def _build_gordon(
     errors: list[dict[str, str]] = []
     dividend = _first_fact(
         facts,
-        ("dividend_per_share_cash", "dividend_next"),
+        (
+            "dividend_next",
+            "dividend_per_share_cash",
+            "dividend.cash_per_share_ttm",
+            "dividend.cash_per_share_pretax",
+        ),
     )
     if dividend is None:
         errors.append(
@@ -803,8 +815,8 @@ def _build_gordon(
     )
     values = {
         "dividend_next": dividend["value"] if dividend is not None else None,
-        "required_return": required,
-        "growth": growth,
+        "required_return": required / 100 if required is not None else None,
+        "growth": growth / 100 if growth is not None else None,
         "current_price": (
             current_price["value"] if current_price is not None else None
         ),

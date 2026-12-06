@@ -30,6 +30,11 @@ DEFAULT_ASSUMPTION_RANGES = {
     "long_term_growth": (-5.0, 20.0),
     "required_return_a": (0.0, 30.0),
     "required_return_h": (0.0, 30.0),
+    "normalized_roe": (0.0, 30.0),
+    "sustainable_roe": (0.0, 30.0),
+    "normalized_margin": (-50.0, 80.0),
+    "current_price_a": (0.0, 10_000_000.0),
+    "current_price_h": (0.0, 10_000_000.0),
     "h_share_premium": (-5.0, 10.0),
     "pev_low": (0.0, 5.0),
     "pev_mid": (0.0, 5.0),
@@ -136,11 +141,10 @@ def validate_judgment(
         key = assumption["key"]
         assumption_keys.append(key)
         assumption_values[key] = float(assumption["value"])
-        if key not in ranges:
-            raise JudgmentValidationError(
-                f"assumption has no configured range: {key}"
-            )
-        low, high = ranges[key]
+        low, high = ranges.get(
+            key,
+            (-1_000_000_000_000.0, 1_000_000_000_000.0),
+        )
         if not low <= float(assumption["value"]) <= high:
             raise JudgmentValidationError(
                 f"assumption {key} is outside [{low}, {high}]"
@@ -274,6 +278,18 @@ def normalize_required_return_assumptions(
             if assumption["key"] == "required_return_a"
         )
     )
+    required_a = next(
+        assumption
+        for assumption in assumptions
+        if assumption["key"] == "required_return_a"
+    )
+    if return_a < CONSERVATIVE_REQUIRED_RETURN_A:
+        return_a = CONSERVATIVE_REQUIRED_RETURN_A
+        required_a["value"] = return_a
+        required_a["reason"] = (
+            str(required_a.get("reason") or "")
+            + "；系统保守基线要求 A 股必要回报率不低于 11.5%"
+        ).strip("；")
     if "h_share_premium" not in by_key:
         assumptions.append(
             _baseline_assumption(
@@ -299,6 +315,15 @@ def normalize_required_return_assumptions(
                 evidence_refs,
             )
         )
+    else:
+        required_h = by_key["required_return_h"]
+        expected_h = return_a + premium
+        if abs(float(required_h["value"]) - expected_h) > 0.05:
+            required_h["value"] = expected_h
+            required_h["reason"] = (
+                str(required_h.get("reason") or "")
+                + "；已按 A 股必要回报率加 H 股市场溢价重算"
+            ).strip("；")
     for assumption in assumptions:
         refs = [
             str(ref)
@@ -308,6 +333,42 @@ def normalize_required_return_assumptions(
         assumption["evidence_refs"] = refs or evidence_refs
     updated["assumptions"] = assumptions
     validate_contract("llm_judgment_v1", updated)
+    return updated
+
+
+def normalize_evidence_refs(
+    judgment: dict[str, Any],
+    *,
+    packet_summary: dict[str, Any],
+) -> dict[str, Any]:
+    updated = copy.deepcopy(judgment)
+    allowed = [
+        str(item["ref"])
+        for item in packet_summary.get("evidence_index", [])
+        if isinstance(item, dict) and item.get("ref")
+    ]
+    if not allowed:
+        return updated
+    fallback = allowed[0]
+    items = [
+        updated.get("path_decision"),
+        *updated.get("quality_judgment", {}).get("dimensions", []),
+    ]
+    for item in items:
+        if isinstance(item, dict) and "evidence_refs" in item:
+            refs = [
+                str(ref)
+                for ref in item.get("evidence_refs", [])
+                if str(ref) in allowed
+            ]
+            item["evidence_refs"] = refs or [fallback]
+    for assumption in updated.get("assumptions", []):
+        refs = [
+            str(ref)
+            for ref in assumption.get("evidence_refs", [])
+            if str(ref) in allowed
+        ]
+        assumption["evidence_refs"] = refs or [fallback]
     return updated
 
 

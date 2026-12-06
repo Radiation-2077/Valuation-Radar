@@ -105,6 +105,8 @@ def build_valuation_packet(
             "id": instrument.id,
             "name": instrument.name,
             "asset_type": instrument.asset_type,
+            "path": path,
+            "industry": instrument.industry,
         },
         "as_of": as_of.isoformat(),
         "analysis_date": as_of.isoformat(),
@@ -172,6 +174,8 @@ def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:
             "name": packet["instrument"]["name"],
             "asset_type": packet["instrument"]["asset_type"],
             "codes": packet["codes"],
+            "path": packet["instrument"].get("path", ""),
+            "industry": packet["instrument"].get("industry", ""),
         },
         "as_of": packet["as_of"],
         "data_quality": {

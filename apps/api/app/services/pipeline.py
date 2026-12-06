@@ -657,6 +657,10 @@ def _run_judgment_and_models(
             judgment,
             packet_summary=packet_result.summary,
         )
+        judgment = _normalize_stress_assumptions(
+            judgment,
+            packet_result.packet,
+        )
         _write_json(staging / "llm_judgment.json", judgment)
     if judgment is None:
         return {
@@ -961,6 +965,47 @@ def _evidence_by_ref(packet: dict[str, Any]) -> dict[str, Any]:
         }
     )
     return evidence
+
+
+def _normalize_stress_assumptions(
+    judgment: dict[str, Any],
+    packet: dict[str, Any],
+) -> dict[str, Any]:
+    facts = {
+        str(fact["metric_code"]): fact
+        for fact in packet.get("facts", [])
+    }
+    price_a = facts.get("quote.price_a", {}).get("value")
+    price_h = facts.get("quote.price_h", {}).get("value")
+    hkd_cny = facts.get("macro.hkd_cny", {}).get("value")
+    prices = [
+        float(value)
+        for value in (
+            price_a,
+            (
+                float(price_h) * float(hkd_cny)
+                if isinstance(price_h, (int, float))
+                and isinstance(hkd_cny, (int, float))
+                else None
+            ),
+        )
+        if isinstance(value, (int, float))
+    ]
+    if not prices:
+        return judgment
+    cap = min(prices) * 0.75
+    updated = json.loads(json.dumps(judgment, ensure_ascii=False))
+    for assumption in updated.get("assumptions", []):
+        if assumption.get("key") not in {"stress_price", "stress_value"}:
+            continue
+        value = assumption.get("value")
+        if isinstance(value, (int, float)) and float(value) > cap:
+            assumption["value"] = round(cap, 4)
+            assumption["reason"] = (
+                str(assumption.get("reason") or "")
+                + "；压力价格已限制在当前可交易价格之下"
+            ).strip("；")
+    return updated
 
 
 def _previous_packet(

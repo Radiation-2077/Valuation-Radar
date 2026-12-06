@@ -18,6 +18,7 @@ from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
     ingest_eastmoney_valuation_history,
 )
+from app.domain.quality_profiles import quality_profile_for
 from app.models import Instrument, Listing
 from app.services.refresh import QuoteProvider, refresh_instrument_quotes
 
@@ -111,7 +112,7 @@ def refresh_instrument_evidence(
         security_code=a_listing.code.split(".", 1)[0],
         limits=settings.financial_snapshot_limits,
     )
-    if "银行" in str(instrument.industry or ""):
+    if quality_profile_for("financial", str(instrument.industry or "")) == "bank":
         run_source(
             "bank_disclosures:A",
             ingest_eastmoney_bank_disclosures,

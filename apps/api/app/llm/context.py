@@ -21,11 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SKILL_NAME = "valuation-judgment"
 SKILL_VERSION = "1.0.0"
 PROMPT_VERSION = "judgment.1.0.1"
-ALLOWED_TOOLS = [
-    {"name": "evidence.fact", "read_only": True},
-    {"name": "evidence.metric", "read_only": True},
-    {"name": "evidence.snippet", "read_only": True, "max_chars": 4000},
-]
+ALLOWED_TOOLS: list[dict[str, object]] = []
 
 
 class LLMNotRequired(RuntimeError):
@@ -77,6 +73,14 @@ def build_judgment_context(
             for ref in change["node_refs"]
         }
     )
+    if not selected_refs:
+        selected_refs = sorted(
+            {
+                str(item["ref"])
+                for item in packet_summary.get("evidence_index", [])
+                if isinstance(item, dict) and item.get("ref")
+            }
+        )
     evidence = {
         ref: (evidence_by_ref or {}).get(ref)
         for ref in selected_refs
@@ -243,6 +247,8 @@ def _stable_prompt(*, previous: bool) -> str:
         "packet_summary.evidence_index 是本轮可用证据索引；"
         "change_set 只描述相对上一版的变化，不能据此推断整体证据缺失。"
         "上一版 judgment 中已不再成立的“数据缺失”描述必须删除。\n"
+        "本轮全部可用证据的数值已内联在 affected_evidence，不得调用外部工具；"
+        "直接依据内联事实完成判断。\n"
         "若银行证据索引已包含不良率、关注类贷款占比、逾期率、信用成本、"
         "拨备覆盖率、资本充足率、净息差、RORWA、存款成本、活期存款占比、"
         "LCR、NSFR、零售 AUM 或 MSCI ESG 评级，不得再声称这些指标未进入"
@@ -259,7 +265,11 @@ def _stable_prompt(*, previous: bool) -> str:
         "expected_dividend、expected_growth、expected_fx、expected_valuation、"
         "stress_price、dividend_tax_rate 这些假设；每个假设必须说明单位和证据。\n"
         "required_return_h 必须等于 required_return_a + h_share_premium；"
-        "required_return 仅保留用于旧 judgment 兼容，不用于新市场估值。\n"
+        "不得输出旧字段 required_return。\n"
+        "模型选择必须匹配资产子类型：银行和券商优先 pb_roe；保险有 EV per share "
+        "时选择 pev_sensitivity，没有时选择 pb_roe；周期股优先 "
+        "normalized_earnings_pe；稳定型有现金分红时优先 gordon_reverse，"
+        "否则选择 peg。\n"
         "model_selection 只能选择 allowed_model_registry 中的分析模型；"
         "市场估值、汇率转换、安全边际、仓位和回撤等卡片模型由确定性计划器自动追加。\n"
         + patch_rule

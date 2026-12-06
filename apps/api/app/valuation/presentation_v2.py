@@ -4,7 +4,7 @@ import re
 from datetime import date
 from typing import Any
 
-from app.domain.bank_quality import score_bank_quality
+from app.domain.quality_profiles import score_quality_profile
 from app.valuation.presentation_guides import MODEL_GUIDES
 from app.valuation.registry import MODEL_REGISTRY
 
@@ -174,32 +174,12 @@ def _quality_section(
     judgment: dict[str, Any],
     packet: dict[str, Any],
 ) -> dict[str, Any]:
-    quality = judgment["quality_judgment"]
-    bank = card["path"] == "financial" and "银行" in str(card.get("industry") or "")
-    if bank:
-        scored = score_bank_quality(packet)
-        dimensions = scored["dimensions"]
-        status = scored["status"]
-        score = scored["score"]
-        profile_label = scored["profile_label"]
-        summary = scored["gate_reason"]
-    else:
-        dimensions = []
-        for item in quality["dimensions"]:
-            dimensions.append(
-                {
-                    "key": str(item["key"]),
-                    "label": _quality_label(str(item["key"])),
-                    "score": float(item["score"]),
-                    "status": "rated",
-                    "assessment": str(item["assessment"]),
-                    "missing_inputs": [],
-                }
-            )
-        status = "rated"
-        score = float(quality["score"])
-        profile_label = "综合"
-        summary = "质量评分来自当前证据和固定评分模板。"
+    del judgment
+    scored = score_quality_profile(
+        packet,
+        path=str(card["path"]),
+        industry=str(card.get("industry") or ""),
+    )
     return {
         "id": "quality",
         "role": "quality",
@@ -208,23 +188,17 @@ def _quality_section(
         "blocks": [
             {
                 "type": "quality_radar",
-                "profile": profile_label,
-                "status": status,
-                "score": score,
-                "summary": summary,
-                "dimensions": dimensions,
-                **(
-                    {
-                        "rating": scored["rating"],
-                        "label": scored["label"],
-                        "gate_pass": scored["gate_pass"],
-                        "gate_reason": scored["gate_reason"],
-                        "missing_inputs": scored["missing_inputs"],
-                        "formula_version": scored["formula_version"],
-                    }
-                    if bank
-                    else {}
-                ),
+                "profile": scored["profile_label"],
+                "status": scored["status"],
+                "score": scored["score"],
+                "summary": scored["gate_reason"],
+                "dimensions": scored["dimensions"],
+                "rating": scored["rating"],
+                "label": scored["label"],
+                "gate_pass": scored["gate_pass"],
+                "gate_reason": scored["gate_reason"],
+                "missing_inputs": scored["missing_inputs"],
+                "formula_version": scored["formula_version"],
             }
         ],
     }
@@ -652,9 +626,13 @@ def _conclusion_section(
 
 
 def _quality_status(card: dict[str, Any], packet: dict[str, Any]) -> str:
-    if card["path"] != "financial" or "银行" not in str(card.get("industry") or ""):
-        return "rated"
-    return str(score_bank_quality(packet)["status"])
+    return str(
+        score_quality_profile(
+            packet,
+            path=str(card["path"]),
+            industry=str(card.get("industry") or ""),
+        )["status"]
+    )
 
 
 def _clean_narrative(value: str) -> str:

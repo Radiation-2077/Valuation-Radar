@@ -28,9 +28,10 @@ QUALITY_RATING_LABELS = {
     3: "优秀",
 }
 MODEL_MODULES = {
-    "gordon": "gordon_reverse",
+    "gordon_reverse": "gordon_reverse",
     "peg": "peg",
-    "normalized_pe": "normalized_earnings",
+    "normalized_earnings_pe": "normalized_earnings",
+    "ev_ebitda": "ev_ebitda",
     "pb_roe": "pb_roe",
     "pev_sensitivity": "pev_sensitivity",
     "index_percentile": "index_percentile",
@@ -311,13 +312,25 @@ def assemble_card(
             "gate_pass": False,
             "gate_reason": str(quality_block.get("summary") or "质量数据待补"),
         }
-    elif quality_block is not None and quality_block.get("status") == "rated":
+    elif quality_block is not None and quality_block.get("status") in {
+        "rated",
+        "partial",
+    }:
+        raw_score = quality_block.get("score")
         card["quality"] = {
             "rating": int(quality_block["rating"]),
             "label": str(quality_block["label"]),
-            "score": float(quality_block["score"]),
+            "score": (
+                float(raw_score)
+                if isinstance(raw_score, (int, float))
+                else None
+            ),
             "moat": card["quality"].get("moat", ""),
-            "gate_pass": bool(quality_block["gate_pass"]),
+            "gate_pass": (
+                bool(quality_block["gate_pass"])
+                if quality_block.get("status") == "rated"
+                else False
+            ),
             "gate_reason": str(quality_block["gate_reason"]),
         }
     try:

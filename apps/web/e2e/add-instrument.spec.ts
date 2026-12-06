@@ -10,6 +10,7 @@ test("adds an instrument and queues a valuation job", async ({ page }) => {
       body: JSON.stringify({
         instrument_id: 7,
         job_id: 42,
+        valuation_job_id: 43,
         name: "测试银行",
         market: "A",
         code: "600036.SH",
@@ -33,7 +34,7 @@ test("adds an instrument and queues a valuation job", async ({ page }) => {
     code: "600036.SH",
     asset_type: "stock",
   });
-  await expect(page.getByText("估值任务 #42 已排队", { exact: false })).toBeVisible();
+  await expect(page.getByText("资料更新与估值任务已排队", { exact: false })).toBeVisible();
 });
 
 test("resolves listings from a unique name before creating a valuation job", async ({
@@ -48,6 +49,7 @@ test("resolves listings from a unique name before creating a valuation job", asy
       body: JSON.stringify({
         instrument_id: 8,
         job_id: 43,
+        valuation_job_id: 44,
         name: "招商银行",
         market: "A",
         code: "600036.SH",
@@ -67,5 +69,5 @@ test("resolves listings from a unique name before creating a valuation job", asy
     name: "招商银行",
     asset_type: "stock",
   });
-  await expect(page.getByText("估值任务 #43 已排队", { exact: false })).toBeVisible();
+  await expect(page.getByText("资料更新与估值任务已排队", { exact: false })).toBeVisible();
 });

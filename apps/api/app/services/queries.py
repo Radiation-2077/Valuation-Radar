@@ -429,12 +429,16 @@ def _quality_payload(report: ValuationReport, instrument: Instrument) -> dict[st
                 }
             score = block.get("score")
             return {
-                "rating": instrument.quality_rating,
-                "label": instrument.quality_label,
+                "rating": int(block.get("rating") or 0),
+                "label": str(block.get("label") or instrument.quality_label),
                 "score": float(score) if isinstance(score, (int, float)) else None,
                 "moat": instrument.moat,
-                "gate_pass": instrument.gate_pass,
-                "gate_reason": instrument.gate_reason,
+                "gate_pass": bool(block.get("gate_pass")),
+                "gate_reason": str(
+                    block.get("gate_reason")
+                    or block.get("summary")
+                    or instrument.gate_reason
+                ),
             }
     return {
         "rating": instrument.quality_rating,

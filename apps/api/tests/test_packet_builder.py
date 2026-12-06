@@ -327,8 +327,10 @@ def test_snapshot_corruption_blocks_packet(tmp_path: Path) -> None:
 
 def test_path_requirements_are_explicit() -> None:
     bank = Instrument(name="银行", asset_type="stock", industry="银行")
+    coal = Instrument(name="煤炭", asset_type="stock", industry="煤炭行业")
     etf = Instrument(name="ETF", asset_type="etf", industry="")
     assert classify_path(bank) == "financial"
+    assert classify_path(coal) == "cyclical"
     assert classify_path(etf) == "etf"
     financial_codes = {
         requirement.metric_code for requirement in requirements_for("financial")

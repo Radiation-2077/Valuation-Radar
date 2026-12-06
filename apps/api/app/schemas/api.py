@@ -208,6 +208,7 @@ class InstrumentCreate(BaseModel):
 class InstrumentCreateOut(BaseModel):
     instrument_id: int
     job_id: int
+    valuation_job_id: int
     name: str
     market: str
     code: str

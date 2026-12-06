@@ -209,6 +209,7 @@ export interface InstrumentCreatePayload {
 export interface InstrumentCreateResult {
   instrument_id: number;
   job_id: number;
+  valuation_job_id: number;
   name: string;
   market: string;
   code: string;

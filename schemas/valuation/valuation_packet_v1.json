@@ -53,6 +53,12 @@
             "stock",
             "etf"
           ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "industry": {
+          "type": "string"
         }
       }
     },

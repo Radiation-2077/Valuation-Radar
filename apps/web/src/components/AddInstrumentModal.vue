@@ -35,7 +35,7 @@ const mutation = useMutation({
   mutationFn: (payload: InstrumentCreatePayload) => createInstrument(payload),
   onSuccess: (result) => {
     message.success(
-      `已添加 ${result.name}（${result.code}），估值任务 #${result.job_id} 已排队`,
+      `已添加 ${result.name}（${result.code}），资料更新与估值任务已排队`,
     );
     emit("created", result);
     emit("update:show", false);

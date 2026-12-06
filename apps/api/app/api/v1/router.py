@@ -499,7 +499,7 @@ def create_instrument(
     session: SessionDep,
 ) -> InstrumentCreateOut:
     try:
-        instrument, listing, job = create_instrument_and_queue(
+        instrument, listing, job, valuation_job = create_instrument_and_queue(
             session,
             name=payload.name,
             code=payload.code,
@@ -513,6 +513,7 @@ def create_instrument(
     return InstrumentCreateOut(
         instrument_id=instrument.id,
         job_id=job.id,
+        valuation_job_id=valuation_job.id,
         name=instrument.name,
         market=listing.market,
         code=listing.code,

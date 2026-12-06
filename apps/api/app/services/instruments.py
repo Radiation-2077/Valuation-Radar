@@ -77,7 +77,7 @@ def create_instrument_and_queue(
     name: str,
     code: str | None,
     asset_type: str,
-) -> tuple[Instrument, Listing, JobRun]:
+) -> tuple[Instrument, Listing, JobRun, JobRun]:
     normalized_name = name.strip()
     if not normalized_name:
         raise ValueError("标的名称不能为空")
@@ -153,15 +153,31 @@ def create_instrument_and_queue(
     ]
     session.add_all(listings)
     session.flush()
-    job, _ = queue_job(
+    data_job, _ = queue_job(
+        session,
+        job_type="instrument_data_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument.id}",
+        idempotency_key=f"instrument-data:{instrument.id}:{uuid.uuid4()}",
+    )
+    data_job.details = {
+        **(data_job.details or {}),
+        "instrument": instrument.name,
+        "data_only": True,
+    }
+    valuation_job, _ = queue_job(
         session,
         job_type="valuation_refresh",
         trigger="manual",
         scope=f"instrument:{instrument.id}",
         idempotency_key=f"valuation-refresh:{instrument.id}:{uuid.uuid4()}",
     )
-    job.details = {**(job.details or {}), "instrument": instrument.name}
-    return instrument, listings[0], job
+    valuation_job.details = {
+        **(valuation_job.details or {}),
+        "instrument": instrument.name,
+        "data_policy": "stored_snapshot",
+    }
+    return instrument, listings[0], data_job, valuation_job
 
 
 def archive_instrument(

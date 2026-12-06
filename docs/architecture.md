@@ -59,6 +59,18 @@
 
 卡片只接受 schema `1.2`、presentation `2.0`，以及可追溯的 packet、judgment、model result 和 calculation trace。旧 schema 和旧 presentation 不兼容。
 
+当前已实现五类股票估值档案：
+
+| 路径 | 默认模型 | 质量模板 |
+|---|---|---|
+| 银行 | PB-ROE | 银行五维 |
+| 券商 | PB-ROE | 券商五维 |
+| 保险 | 有 EV 时 P/EV，否则 PB-ROE | 保险五维 |
+| 周期 | 正常化 PE / EV-EBITDA | 周期五维 |
+| 稳定 | Gordon / PEG | 稳定五维 |
+
+ETF 仍由 worker 明确阻塞为 `unsupported_path`。
+
 ## 必要回报率
 
 市场必要回报率只使用 `required_return_a`、`h_share_premium` 和 `required_return_h`。A 股保守基线为 11.5%，H 股市场溢价为 1.0%，H 股必要回报率必须等于两者之和。旧字段 `required_return` 不参与模型、校验或解释。
