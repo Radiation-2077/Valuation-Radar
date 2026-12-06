@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     snapshot_max_decompressed_bytes: int = Field(default=65_536, gt=0)
     financial_max_response_bytes: int = Field(default=2_097_152, gt=0)
     financial_max_decompressed_bytes: int = Field(default=2_097_152, gt=0)
+    business_max_response_bytes: int = Field(default=2_097_152, gt=0)
+    business_max_decompressed_bytes: int = Field(default=2_097_152, gt=0)
     bank_disclosure_max_response_bytes: int = Field(default=3_500_000, gt=0)
     bank_disclosure_max_decompressed_bytes: int = Field(default=3_500_000, gt=0)
     snapshot_max_total_run_bytes: int = Field(default=8_388_608, gt=0)
@@ -80,6 +82,16 @@ class Settings(BaseSettings):
         return SnapshotLimits(
             max_response_bytes=self.financial_max_response_bytes,
             max_decompressed_bytes=self.financial_max_decompressed_bytes,
+            max_total_run_snapshot_bytes=self.snapshot_max_total_run_bytes,
+            snapshot_snippet_bytes=self.snapshot_snippet_bytes,
+            snapshot_retention_days=self.snapshot_retention_days,
+        )
+
+    @property
+    def business_snapshot_limits(self) -> SnapshotLimits:
+        return SnapshotLimits(
+            max_response_bytes=self.business_max_response_bytes,
+            max_decompressed_bytes=self.business_max_decompressed_bytes,
             max_total_run_snapshot_bytes=self.snapshot_max_total_run_bytes,
             snapshot_snippet_bytes=self.snapshot_snippet_bytes,
             snapshot_retention_days=self.snapshot_retention_days,

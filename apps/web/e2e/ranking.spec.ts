@@ -21,6 +21,9 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   );
   expect(Math.max(...topCardBoxes) - Math.min(...topCardBoxes)).toBeLessThan(1);
   await expect(page.locator(".top-thesis").first()).toHaveCSS("-webkit-line-clamp", "4");
+  await page.locator(".top-thesis").first().hover();
+  await page.waitForTimeout(800);
+  await expect(page.locator(".n-tooltip")).toHaveCount(0);
   await expect(page.getByRole("table").first()).toBeVisible();
 
   const aggressiveButton = page.getByRole("button", { name: "进取", exact: true });
@@ -58,6 +61,25 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("max-width", "760px");
   await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("margin-top", "10px");
   await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("line-height", "30.4px");
+  await expect(page.locator(".detail-panel .detail-company-intro")).toHaveCSS(
+    "-webkit-line-clamp",
+    "3",
+  );
+  await expect(page.getByText("估值假设模拟", { exact: true })).toBeVisible();
+  await expect(page.locator(".assumption-control")).toHaveCount(2);
+  await expect(page.getByText("中性目标", { exact: true }).last()).toBeVisible();
+  const detailHeroBox = await page.locator(".detail-panel .detail-hero").boundingBox();
+  const firstMetricCardBox = await page
+    .locator(".detail-panel .n-statistic")
+    .first()
+    .locator("xpath=ancestor::*[contains(@class, 'n-card')][1]")
+    .boundingBox();
+  expect(detailHeroBox).not.toBeNull();
+  expect(firstMetricCardBox).not.toBeNull();
+  const heroToMetricsGap =
+    firstMetricCardBox!.y - (detailHeroBox!.y + detailHeroBox!.height);
+  expect(heroToMetricsGap).toBeGreaterThanOrEqual(20);
+  expect(heroToMetricsGap).toBeLessThanOrEqual(22);
   const fairRangeValue = page
     .locator(".detail-panel .n-statistic")
     .filter({ hasText: "合理区间" })

@@ -6,7 +6,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
@@ -33,6 +33,8 @@ from app.schemas.api import (
     AskCodexConversationOut,
     AskCodexMessageCreate,
     AskCodexMessageOut,
+    AssumptionSimulationOut,
+    AssumptionSimulationRequest,
     ClearJobsOut,
     CodexMilestoneOut,
     DeleteJobOut,
@@ -69,6 +71,7 @@ from app.services.ask_codex import (
     list_conversations,
     message_payload,
 )
+from app.services.assumption_simulation import simulate_valuation_assumptions
 from app.services.codex_activity import build_codex_activity, extract_codex_usage
 from app.services.instruments import (
     InstrumentBusyError,
@@ -185,6 +188,25 @@ def valuation_detail(
     profile: ProfileQuery = DEFAULT_PROFILE,
 ) -> ValuationDetailOut:
     return get_valuation_detail(session, valuation_market_id, profile)
+
+
+@router.post(
+    "/valuations/{valuation_market_id}/simulate",
+    response_model=AssumptionSimulationOut,
+)
+def simulate_valuation(
+    valuation_market_id: int,
+    payload: AssumptionSimulationRequest,
+    session: SessionDep,
+) -> AssumptionSimulationOut:
+    return AssumptionSimulationOut(
+        **simulate_valuation_assumptions(
+            session,
+            valuation_market_id=valuation_market_id,
+            overrides=payload.overrides,
+            storage_root=get_settings().storage_root,
+        )
+    )
 
 
 @router.get("/valuation-runs/compare", response_model=ValuationRunDiffOut)
@@ -712,14 +734,48 @@ def get_job_debug(job_id: int, session: SessionDep) -> JobDebugOut:
     metadata = dict(latest.metadata_json or {}) if latest else {}
     storage_root = get_settings().storage_root
     stdout = _read_log_tail(metadata.get("stdout_path"), storage_root)
+    if not stdout:
+        artifact_dir = (job.details or {}).get("artifact_dir")
+        if isinstance(artifact_dir, str) and artifact_dir:
+            stdout = _read_log_tail(
+                str(Path(artifact_dir) / "judgment" / "codex.stdout.jsonl"),
+                storage_root,
+            )
     current_action, codex_event_data = build_codex_activity(
         stdout,
         running=job.status in {"queued", "running"},
     )
-    if latest is None:
+    if latest is None and not stdout:
         current_action = _job_current_action(job)
+    job_output = _job_out(job, session)
+    judgment_error = _artifact_judgment_error(job, storage_root)
+    if judgment_error is not None:
+        message = str(
+            judgment_error.get("message")
+            or judgment_error.get("error_code")
+            or "判断层执行失败"
+        )
+        error_code = str(
+            judgment_error.get("error_code")
+            or "judgment_execution_error"
+        )
+        job_output = job_output.model_copy(
+            update={
+                "error": message,
+                "error_code": error_code,
+                "error_json": {
+                    **dict(job_output.error_json or {}),
+                    **judgment_error,
+                },
+                "details": {
+                    **job_output.details,
+                    "judgment_error": judgment_error,
+                },
+            }
+        )
+        current_action = f"判断层受阻：{message}"
     return JobDebugOut(
-        job=_job_out(job, session),
+        job=job_output,
         events=events,
         ai_runs=[_ai_run_debug_out(run, storage_root) for run in ai_runs],
         current_action=current_action,
@@ -942,6 +998,25 @@ def _read_log_tail(value: object, storage_root: Path) -> str:
         size = file.tell()
         file.seek(max(0, size - 2_000_000))
         return file.read().decode("utf-8", errors="replace")
+
+
+def _artifact_judgment_error(
+    job: JobRun,
+    storage_root: Path,
+) -> dict[str, Any] | None:
+    artifact_dir = (job.details or {}).get("artifact_dir")
+    if not isinstance(artifact_dir, str) or not artifact_dir:
+        return None
+    path = (Path(artifact_dir) / "run_result.json").resolve()
+    root = storage_root.resolve()
+    if path != root and root not in path.parents:
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    error = payload.get("judgment_error")
+    return dict(error) if isinstance(error, dict) and error else None
 
 
 def _job_current_action(job: JobRun) -> str:

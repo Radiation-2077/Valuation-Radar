@@ -247,7 +247,10 @@ def assemble_card(
         _reuse_or(reusable, "disclaimer", _disclaimer_section()),
     ]
 
-    conclusion = judgment["conclusion"]
+    conclusion = _reconcile_conclusion(
+        judgment["conclusion"],
+        markets,
+    )
     card: dict[str, Any] = {
         "schema_version": "1.2",
         "analysis_date": packet["analysis_date"],
@@ -681,6 +684,8 @@ def _build_source_index(
     index = _SourceIndex()
     as_of = packet["as_of"]
     for fact in packet["facts"]:
+        if not isinstance(fact["value"], (int, float)):
+            continue
         ref = str(fact["fact_id"])
         index.numbers[ref] = ResolvedNumber(
             value=_finite_number(fact["value"], ref, issues),
@@ -1019,8 +1024,109 @@ def _build_market(
             "scenario": assessment["downside_scenario"],
         },
         "position": {"tranches": tranches},
-        "verdict": dict(judgment["conclusion"]["verdict"]),
+        "verdict": _zone_aware_market_verdict(
+            price=price.value,
+            fair_low=fair_low,
+            fair_high=fair_high,
+            verdict=judgment["conclusion"]["verdict"],
+        ),
     }
+
+
+def _zone_aware_market_verdict(
+    *,
+    price: float,
+    fair_low: float,
+    fair_high: float,
+    verdict: Mapping[str, Any],
+) -> dict[str, Any]:
+    current = dict(verdict)
+    code = str(current.get("code") or "")
+    if price > fair_high and code in {"buy", "accumulate"}:
+        return {"code": "watch", "label": "高于合理区间，暂不追高"}
+    if price < fair_low and code in {"watch", "hold"}:
+        return {"code": "watch", "label": "低于合理区间，等待确认"}
+    return current
+
+
+def _reconcile_conclusion(
+    conclusion: dict[str, Any],
+    markets: list[dict[str, Any]],
+) -> dict[str, Any]:
+    reconciled = copy.deepcopy(conclusion)
+    if not markets:
+        return reconciled
+    below = [
+        market
+        for market in markets
+        if float(market["price"]) < float(market["fair_low"])
+    ]
+    above = [
+        market
+        for market in markets
+        if float(market["price"]) > float(market["fair_high"])
+    ]
+    verdict = dict(reconciled.get("verdict") or {})
+    code = str(verdict.get("code") or "")
+    if len(below) == len(markets) and code in {"watch", "hold"}:
+        original_thesis = _remove_contradictory_sentences(
+            str(reconciled.get("thesis") or ""),
+            markers=("等待", "观察"),
+            outcomes=("价格", "估值"),
+            actions=("回落", "下探"),
+        )
+        reconciled["summary"] = (
+            "现价已低于模型合理区间下沿，但周期与盈利证据尚未确认，"
+            "等待基本面改善后再分批介入。"
+        )
+        reconciled["thesis"] = (
+            "当前价格已低于模型的合理区间下沿，决策上不再等待更低股价；"
+            "后续重点是周期、盈利与现金流证据能否确认。"
+            + original_thesis
+        )
+    elif len(above) == len(markets) and code in {"buy", "accumulate"}:
+        original_thesis = _remove_contradictory_sentences(
+            str(reconciled.get("thesis") or ""),
+            markers=("适合", "建议"),
+            outcomes=("分批", "买入", "增配"),
+            actions=(),
+        )
+        reconciled["verdict"] = {
+            "code": "watch",
+            "label": "高于合理区间，暂不追高",
+        }
+        reconciled["summary"] = (
+            "现价高于模型合理区间，暂不追高，等待价格回落或盈利证据上修。"
+        )
+        reconciled["thesis"] = (
+            "当前价格高于模型的合理区间上沿，不能把高景气或高质量直接"
+            "等同于当前具备安全边际。"
+            + original_thesis
+        )
+    return reconciled
+
+
+def _remove_contradictory_sentences(
+    text: str,
+    *,
+    markers: tuple[str, ...],
+    outcomes: tuple[str, ...],
+    actions: tuple[str, ...],
+) -> str:
+    sentences = re.split(r"(?<=[。！？])", text)
+    kept = [
+        sentence
+        for sentence in sentences
+        if not (
+            any(marker in sentence for marker in markers)
+            and any(outcome in sentence for outcome in outcomes)
+            and (
+                not actions
+                or any(action in sentence for action in actions)
+            )
+        )
+    ]
+    return "".join(kept).strip()
 
 
 def _resolve(

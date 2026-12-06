@@ -154,6 +154,7 @@ const latestJobTime = computed(() => {
   return latest?.finished_at ?? latest?.started_at ?? latest?.created_at ?? null;
 });
 const debugJobId = ref<number | null>(null);
+const autoExpandedJobId = ref<number | null>(null);
 const runDrawerId = ref<string | null>(null);
 const expandedRowKeys = computed(() => (debugJobId.value === null ? [] : [debugJobId.value]));
 const clock = ref(Date.now());
@@ -168,6 +169,22 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (clockTimer) clearInterval(clockTimer);
 });
+
+watch(
+  latestJob,
+  (job) => {
+    if (
+      !job
+      || autoExpandedJobId.value === job.id
+      || debugJobId.value !== null
+    ) {
+      return;
+    }
+    autoExpandedJobId.value = job.id;
+    debugJobId.value = job.id;
+  },
+  { immediate: true },
+);
 
 const frequencyOptions = [
   { label: "每个交易日", value: "trading_daily" },

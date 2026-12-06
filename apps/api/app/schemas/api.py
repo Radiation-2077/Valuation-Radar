@@ -401,6 +401,38 @@ class ValuationRunListOut(BaseModel):
     items: list[ValuationRunListItemOut]
 
 
+class AssumptionSimulationRequest(BaseModel):
+    overrides: dict[str, float] = Field(default_factory=dict)
+
+
+class AssumptionControlOut(BaseModel):
+    key: str
+    label: str
+    value: float
+    unit: str
+    minimum: float
+    maximum: float
+    step: float
+    group: str
+    reason: str
+
+
+class AssumptionSimulationOut(BaseModel):
+    schema_version: str = "1.0"
+    basis_run_id: str
+    instrument_id: int
+    instrument_name: str
+    market: str
+    currency: str
+    assumptions: list[AssumptionControlOut]
+    baseline: dict[str, Any]
+    simulated: dict[str, Any]
+    conclusion: dict[str, Any]
+    card: dict[str, Any]
+    published: bool = False
+    override_sha256: str
+
+
 class AskCodexConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     valuation_run_id: str

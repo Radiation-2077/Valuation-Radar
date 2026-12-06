@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import Session
 
 import app.cli as valuation_cli
+import app.services.pipeline as pipeline_module
 from app.core.config import Settings
 from app.data.attempts import AttemptRecorder
 from app.data.collectors.base import HttpCapture
@@ -44,7 +45,8 @@ from app.models import (
     ValuationRun,
 )
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
-from app.services.pipeline import run_valuation
+from app.services.pipeline import _normalize_stress_assumptions, run_valuation
+from app.services.valuation_errors import ValuationBlocked
 
 EASTMONEY_FIXTURES = Path(__file__).parent / "fixtures" / "eastmoney"
 REPORT_FILES = {
@@ -164,6 +166,59 @@ def create_dataset(
             raw={},
         )
     )
+    for index, (metric_code, value, period_type) in enumerate(
+        (
+            (
+                "company.profile",
+                "招商银行经营零售金融、公司金融和财富管理业务，通过存贷款、结算、银行卡和资产管理服务服务个人与企业客户。",
+                "point_in_time",
+            ),
+            (
+                "business.main_business",
+                "公司以零售银行和财富管理为核心，同时经营公司金融与资金业务，通过存贷款、手续费及财富管理服务获取收入。",
+                "point_in_time",
+            ),
+            (
+                "business.competitive_advantage",
+                "零售客户基础、低成本活期存款、财富管理品牌和数字化渠道共同构成客户黏性与低成本负债优势。",
+                "point_in_time",
+            ),
+            (
+                "business.segment_mix",
+                "2026年中报 按产品或服务：零售金融，"
+                "占主营业务收入55.0%；批发金融，占主营业务收入40.0%。",
+                "ytd",
+            ),
+        ),
+        start=1,
+    ):
+        session.add(
+            FactObservation(
+                fact_key=f"business-{index}",
+                instrument_id=instrument.id,
+                provider="test",
+                adapter_id="eastmoney.business.test",
+                metric_code=metric_code,
+                period_start=None,
+                period_end=AS_OF,
+                period_type=period_type,
+                frequency="event",
+                basis="reported",
+                currency="N/A",
+                unit="text",
+                numeric_value=None,
+                text_value=value,
+                observed_at=AS_OF,
+                available_at=AS_OF,
+                available_at_basis="fetched_at",
+                backtest_eligible=False,
+                source_snapshot_id=attempt.snapshot_id,
+                source_attempt_id=attempt.id,
+                source_locator=f"test.{metric_code}",
+                parser_version="test.1.0.0",
+                quality_status="single_source",
+            )
+        )
     session.commit()
     return session, instrument
 
@@ -327,15 +382,27 @@ def test_snapshot_corruption_blocks_packet(tmp_path: Path) -> None:
 
 def test_path_requirements_are_explicit() -> None:
     bank = Instrument(name="银行", asset_type="stock", industry="银行")
+    broker = Instrument(name="券商", asset_type="stock", industry="证券")
     coal = Instrument(name="煤炭", asset_type="stock", industry="煤炭行业")
     etf = Instrument(name="ETF", asset_type="etf", industry="")
     assert classify_path(bank) == "financial"
+    assert classify_path(broker) == "cyclical"
     assert classify_path(coal) == "cyclical"
     assert classify_path(etf) == "etf"
     financial_codes = {
         requirement.metric_code for requirement in requirements_for("financial")
     }
     assert {"revenue", "net_profit_parent", "roe_weighted"} <= financial_codes
+    cyclical_codes = {
+        requirement.metric_code for requirement in requirements_for("cyclical")
+    }
+    assert {
+        "revenue",
+        "net_profit_parent",
+        "normalized_roe_3y",
+        "total_assets",
+        "total_liabilities",
+    } <= cyclical_codes
     for path in ("financial", "stable", "cyclical", "etf"):
         codes = [item.metric_code for item in requirements_for(path)]
         assert len(codes) == len(set(codes))
@@ -554,10 +621,16 @@ class FakeJudgmentExecutor:
             for item in summary["evidence_index"]
             if "roe" in item["label"]
         )
+        business_refs = [
+            item["ref"]
+            for item in summary["evidence_index"]
+            if item["label"].startswith(("business.", "company."))
+        ]
         fixture = Path(__file__).parent / "fixtures" / "valuation" / "llm_judgment.json"
         judgment = json.loads(fixture.read_text(encoding="utf-8"))
         judgment["packet_sha256"] = summary["packet_sha256"]
         judgment["path_decision"]["evidence_refs"] = [roe_ref]
+        judgment["business_analysis"]["evidence_refs"] = business_refs
         base_assessment = judgment["market_assessments"][0]
         judgment["market_assessments"] = [
             {**base_assessment, "market": market}
@@ -700,3 +773,76 @@ def test_valuation_publishes_and_rebuilds_ranking_immediately(
     assert job.details["valuation_pipeline"]["ranking_modified"] is True
     assert job.phase == "published"
     assert session.query(RankingEntry).count() > 0
+
+
+def test_blocked_judgment_error_surfaces_in_job_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    job = JobRun(
+        job_type="valuation_refresh",
+        trigger="manual",
+        scope=f"instrument:{instrument.id}",
+        status="running",
+        phase="valuing",
+        idempotency_key="judgment-blocked-detail",
+    )
+    session.add(job)
+    session.commit()
+    monkeypatch.setattr(
+        pipeline_module,
+        "_run_valuation_pipeline",
+        lambda *args, **kwargs: {
+            "status": "blocked",
+            "judgment_status": "blocked",
+            "judgment_error": {
+                "error_code": "judgment_execution_error",
+                "message": "assumption has no configured range: dividend_tax_rate_a",
+            },
+            "blocking_errors": [],
+            "card_errors": [],
+            "model_errors": [],
+        },
+    )
+
+    with pytest.raises(ValuationBlocked) as raised:
+        run_valuation(
+            session,
+            job,
+            Settings(storage_root=tmp_path),
+        )
+
+    assert "dividend_tax_rate_a" in str(raised.value)
+    assert raised.value.details["judgment_error"]["error_code"] == (
+        "judgment_execution_error"
+    )
+
+
+def test_pb_stress_assumption_is_converted_to_share_price() -> None:
+    packet = {
+        "facts": [
+            {
+                "metric_code": "book_value_per_share",
+                "value": 46.87,
+            },
+            {"metric_code": "quote.price_a", "value": 100.0},
+            {"metric_code": "quote.price_h", "value": 100.0},
+            {"metric_code": "macro.hkd_cny", "value": 1.0},
+        ]
+    }
+    judgment = {
+        "assumptions": [
+            {
+                "key": "stress_price",
+                "value": 0.7,
+                "unit": "倍PB",
+                "reason": "压力情景",
+            }
+        ]
+    }
+
+    normalized = _normalize_stress_assumptions(judgment, packet)
+    stress = normalized["assumptions"][0]
+    assert stress["value"] == pytest.approx(32.809)
+    assert stress["unit"] == "CNY/股"

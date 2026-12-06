@@ -403,6 +403,48 @@ export interface ValuationRunDetail {
   artifacts: Record<string, unknown>;
 }
 
+export interface AssumptionControl {
+  key: string;
+  label: string;
+  value: number;
+  unit: string;
+  minimum: number;
+  maximum: number;
+  step: number;
+  group: string;
+  reason: string;
+}
+
+export interface AssumptionSimulation {
+  schema_version: string;
+  basis_run_id: string;
+  instrument_id: number;
+  instrument_name: string;
+  market: string;
+  currency: string;
+  assumptions: AssumptionControl[];
+  baseline: {
+    price: number;
+    fair_low: number;
+    fair_mid: number;
+    fair_high: number;
+    safety_margin_pct: number;
+    expected_return: Record<string, number>;
+    downside: Record<string, unknown>;
+    verdict: { code: string; label: string };
+  };
+  simulated: AssumptionSimulation["baseline"];
+  conclusion: {
+    verdict: { code: string; label: string };
+    summary: string;
+    thesis: string;
+    confidence: { code: string; label: string };
+  };
+  card: Record<string, unknown>;
+  published: boolean;
+  override_sha256: string;
+}
+
 export interface AskCodexConversation {
   id: number;
   instrument_id: number;

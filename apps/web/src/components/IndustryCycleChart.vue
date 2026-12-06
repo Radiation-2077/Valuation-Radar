@@ -43,7 +43,7 @@ const currentStatus = computed(() =>
 );
 const markerX = computed(() => normalizedPosition.value * 10);
 function cycleY(position: number): number {
-  return 130 - 90 * Math.sin((position / 100) * Math.PI * 2);
+  return 130 + 90 * Math.cos((position / 100) * Math.PI * 2);
 }
 const markerY = computed(() => cycleY(normalizedPosition.value));
 const calloutX = computed(() =>
@@ -75,8 +75,9 @@ const curvePoints = computed(() =>
       <strong>{{ directionDisplay }} · {{ phaseLabel }}</strong>
     </div>
     <div class="cycle-plot">
+      <span class="cycle-extreme cycle-extreme--trough-left">低谷</span>
       <span class="cycle-extreme cycle-extreme--peak">顶峰</span>
-      <span class="cycle-extreme cycle-extreme--trough">低谷</span>
+      <span class="cycle-extreme cycle-extreme--trough-right">低谷</span>
       <div
         class="cycle-current-callout"
         :style="{

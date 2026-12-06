@@ -12,10 +12,14 @@ describe("IndustryCycleChart", () => {
     });
 
     expect(wrapper.find(".cycle-current-point").attributes("cx")).toBe("550");
-    expect(Number(wrapper.find(".cycle-current-point").attributes("cy"))).toBeGreaterThan(80);
+    expect(Number(wrapper.find(".cycle-current-point").attributes("cy"))).toBeCloseTo(
+      44.4,
+      1,
+    );
     expect(wrapper.find(".cycle-stop--peak").exists()).toBe(true);
     expect(wrapper.find(".cycle-stop--trough").exists()).toBe(true);
     expect(wrapper.findAll(".cycle-extreme").map((item) => item.text())).toEqual([
+      "低谷",
       "顶峰",
       "低谷",
     ]);
@@ -36,7 +40,7 @@ describe("IndustryCycleChart", () => {
     expect(wrapper.find(".cycle-current-point").attributes("cx")).toBe("1000");
   });
 
-  it("keeps a full smooth sine wave with aligned peak and trough", () => {
+  it("draws one full trough-peak-trough cosine period", () => {
     const wrapper = mount(IndustryCycleChart, {
       props: { position: 50, phase: "pullback", direction: "down" },
     });
@@ -46,10 +50,30 @@ describe("IndustryCycleChart", () => {
       ?.split(" ")
       .map((point) => point.split(",").map(Number));
 
-    expect(points?.[25]?.[1]).toBeCloseTo(40);
-    expect(points?.[50]?.[1]).toBeCloseTo(130);
-    expect(points?.[75]?.[1]).toBeCloseTo(220);
-    expect(wrapper.find(".cycle-current-point").attributes("cy")).toBe("130");
+    expect(points?.[0]?.[1]).toBeCloseTo(220);
+    expect(points?.[25]?.[1]).toBeCloseTo(130);
+    expect(points?.[50]?.[1]).toBeCloseTo(40);
+    expect(points?.[75]?.[1]).toBeCloseTo(130);
+    expect(points?.[100]?.[1]).toBeCloseTo(220);
+    expect(wrapper.find(".cycle-current-point").attributes("cy")).toBe("40");
+  });
+
+  it("places downswing on the descending half of the curve", () => {
+    const wrapper = mount(IndustryCycleChart, {
+      props: { position: 82, phase: "downswing", direction: "down" },
+    });
+    const points = wrapper
+      .find(".cycle-curve")
+      .attributes("points")
+      ?.split(" ")
+      .map((point) => point.split(",").map(Number));
+
+    expect(points?.[80]?.[1]).toBeLessThan(points?.[82]?.[1] ?? 0);
+    expect(points?.[82]?.[1]).toBeLessThan(points?.[90]?.[1] ?? 0);
+    expect(Number(wrapper.find(".cycle-current-point").attributes("cy"))).toBeCloseTo(
+      168.32,
+      1,
+    );
   });
 
   it("does not invent a cycle direction when the card omits it", () => {

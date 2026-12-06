@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 MACRO_MAX_AGE_DAYS = 10
+BUSINESS_EVIDENCE_MAX_AGE_DAYS = 550
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,63 @@ CARD_METRIC_REQUIREMENTS = (
         ("pb_percentile", "%"),
     )
 )
+
+BUSINESS_METRIC_REQUIREMENTS = (
+    MetricRequirement(
+        metric_code="company.profile",
+        unit="text",
+        max_age_days=BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="business.main_business",
+        unit="text",
+        max_age_days=BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="business.competitive_advantage",
+        unit="text",
+        max_age_days=BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="business.segment_mix",
+        unit="text",
+        max_age_days=BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+        period_types=("ytd", "annual"),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="business.industry_background",
+        unit="text",
+        max_age_days=BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="company.business_scope",
+        unit="text",
+        max_age_days=BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="company.industry",
+        unit="text",
+        max_age_days=BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+)
+REQUIRED_BUSINESS_METRIC_CODES = {
+    "company.profile",
+    "business.main_business",
+    "business.competitive_advantage",
+}
 
 AH_PREMIUM_REQUIREMENTS = (
     MetricRequirement(
@@ -300,6 +359,34 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
         MetricRequirement("total_assets", "CNY"),
         MetricRequirement("total_liabilities", "CNY"),
         MetricRequirement("book_value_per_share", "CNY/share"),
+        MetricRequirement(
+            "normalized_roe_3y",
+            "%",
+            max_age_days=550,
+            period_types=("annual",),
+            optional=True,
+        ),
+        MetricRequirement(
+            "roa",
+            "%",
+            max_age_days=550,
+            period_types=("annual", "ytd", "ttm"),
+            optional=True,
+        ),
+        MetricRequirement(
+            "fee_commission_income_ratio",
+            "%",
+            max_age_days=550,
+            period_types=("annual", "ytd"),
+            optional=True,
+        ),
+        MetricRequirement(
+            "non_interest_income_ratio",
+            "%",
+            max_age_days=550,
+            period_types=("annual", "ytd"),
+            optional=True,
+        ),
         *CARD_METRIC_REQUIREMENTS,
     ),
     "etf": (
@@ -324,8 +411,6 @@ def classify_path(instrument: object) -> str:
     financial_keywords = (
         "银行",
         "保险",
-        "证券",
-        "资本市场",
         "金融服务",
     )
     if any(keyword in industry for keyword in financial_keywords):
@@ -348,6 +433,9 @@ def classify_path(instrument: object) -> str:
         "农产品",
         "造纸",
         "工程机械",
+        "证券",
+        "券商",
+        "资本市场",
     )
     if any(keyword in industry for keyword in cyclical_keywords):
         return "cyclical"
@@ -364,4 +452,28 @@ def requirements_for(path: str) -> tuple[MetricRequirement, ...]:
     unique: dict[str, MetricRequirement] = {}
     for requirement in requirements:
         unique.setdefault(requirement.metric_code, requirement)
+    if path != "etf":
+        for requirement in BUSINESS_METRIC_REQUIREMENTS:
+            unique.setdefault(requirement.metric_code, requirement)
     return tuple(unique.values())
+
+
+def missing_business_metrics(packet: dict[str, object]) -> list[str]:
+    facts = packet.get("facts")
+    as_of_value = packet.get("as_of")
+    try:
+        as_of = date.fromisoformat(str(as_of_value))
+    except ValueError:
+        as_of = date.today()
+    available = set()
+    if isinstance(facts, list):
+        for fact in facts:
+            if not isinstance(fact, dict):
+                continue
+            try:
+                period_end = date.fromisoformat(str(fact.get("period_end")))
+            except ValueError:
+                continue
+            if (as_of - period_end).days <= BUSINESS_EVIDENCE_MAX_AGE_DAYS:
+                available.add(str(fact.get("metric_code") or ""))
+    return sorted(REQUIRED_BUSINESS_METRIC_CODES - available)

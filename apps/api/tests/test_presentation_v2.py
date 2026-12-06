@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import pytest
 
+from app.valuation.card_builder import (
+    _reconcile_conclusion,
+    _zone_aware_market_verdict,
+)
 from app.valuation.presentation_guides import MODEL_GUIDES
 from app.valuation.presentation_v2 import (
     _business_section,
     _cross_market_section,
     _cycle_section,
+    _next_action,
 )
 
 
@@ -125,6 +130,59 @@ def test_cross_market_section_remains_visible_when_fx_is_missing() -> None:
     assert block["type"] == "cross_market_summary"
     assert block["status"] == "unavailable"
     assert "缺少 A/H 结构性溢价数据" in block["summary"]
+
+
+def test_zone_aware_decision_does_not_wait_for_lower_price_below_range() -> None:
+    verdict = _zone_aware_market_verdict(
+        price=24.05,
+        fair_low=26.88,
+        fair_high=43.01,
+        verdict={"code": "watch", "label": "谨慎观望"},
+    )
+    assert verdict == {
+        "code": "watch",
+        "label": "低于合理区间，等待确认",
+    }
+    conclusion = _reconcile_conclusion(
+        {
+            "verdict": {"code": "watch", "label": "谨慎观望"},
+            "summary": "等待价格回落",
+            "thesis": "等待景气与估值同步回落。",
+            "confidence": {"code": "medium", "label": "中"},
+        },
+        [
+            {
+                "price": 24.05,
+                "fair_low": 26.88,
+                "fair_high": 43.01,
+            }
+        ],
+    )
+    assert "不再等待更低股价" in conclusion["thesis"]
+    next_action = _next_action(
+        card={"path": "cyclical", "industry": "黄金"},
+        market={
+            "price": 24.05,
+            "fair_low": 26.88,
+            "fair_high": 43.01,
+        },
+        quality_status="rated",
+    )
+    assert "不再等待更低价格" in next_action
+    assert "商品价格、产量、单位成本和经营现金流" in next_action
+
+
+def test_high_price_cannot_keep_a_buy_verdict() -> None:
+    verdict = _zone_aware_market_verdict(
+        price=54.7,
+        fair_low=31.17,
+        fair_high=42.17,
+        verdict={"code": "accumulate", "label": "分批买入"},
+    )
+    assert verdict == {
+        "code": "watch",
+        "label": "高于合理区间，暂不追高",
+    }
 
 
 def test_cyclical_section_includes_position_chart_and_metric_cards() -> None:

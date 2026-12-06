@@ -467,13 +467,14 @@ function arrayValue<T>(value: unknown): T[] {
 
     <NGrid
       v-else-if="block.type === 'metric_cards'"
+      class="metric-card-grid"
       responsive="screen"
       cols="1 s:2 m:4"
       :x-gap="12"
       :y-gap="12"
     >
       <NGridItem v-for="item in blockObjects(block, 'items')" :key="itemString(item, 'label')">
-        <NCard size="small">
+        <NCard class="metric-card" size="small">
           <NSpace vertical :size="6">
             <NText depth="3">{{ itemString(item, "label") }}</NText>
             <NText strong style="font-size: 18px">

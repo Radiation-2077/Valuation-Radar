@@ -473,6 +473,70 @@ export function installDefaultApiRoutes(page: Page): void {
     if (valuationMatch) {
       return route.fulfill({ json: valuationFixture(Number(valuationMatch[1])) });
     }
+    const simulationMatch = url.pathname.match(
+      /^\/api\/v1\/valuations\/(\d+)\/simulate$/,
+    );
+    if (simulationMatch) {
+      const valuation = valuationFixture(Number(simulationMatch[1]));
+      return route.fulfill({
+        json: {
+          schema_version: "1.0",
+          basis_run_id: "run:e2e-fixture",
+          instrument_id: valuation.instrument_id,
+          instrument_name: valuation.name,
+          market: valuation.market,
+          currency: valuation.currency,
+          assumptions: [
+            {
+              key: "long_term_growth",
+              label: "长期增长",
+              value: 5,
+              unit: "%/年",
+              minimum: -5,
+              maximum: 20,
+              step: 0.5,
+              group: "growth",
+              reason: "E2E 固定假设",
+            },
+            {
+              key: "required_return_a",
+              label: "A 股必要回报率",
+              value: 9,
+              unit: "%/年",
+              minimum: 0,
+              maximum: 30,
+              step: 0.5,
+              group: "discount",
+              reason: "E2E 固定假设",
+            },
+          ],
+          baseline: {
+            price: valuation.price,
+            fair_low: valuation.fair_low,
+            fair_mid: valuation.fair_mid,
+            fair_high: valuation.fair_high,
+            safety_margin_pct: valuation.safety_margin_pct,
+            expected_return: valuation.expected_return,
+            downside: valuation.downside,
+            verdict: { code: "accumulate", label: "分批买入" },
+          },
+          simulated: {
+            price: valuation.price,
+            fair_low: 330,
+            fair_mid: 370,
+            fair_high: 410,
+            safety_margin_pct: 32.4,
+            expected_return: valuation.expected_return,
+            downside: valuation.downside,
+            verdict: { code: "accumulate", label: "分批买入" },
+          },
+          conclusion: valuation.conclusion,
+          card: { name: valuation.name },
+          published: false,
+          override_sha256: "e2e",
+        },
+      });
+    }
     if (url.pathname === "/api/v1/schedule") {
       return route.fulfill({
         json: {

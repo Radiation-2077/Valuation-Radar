@@ -1,6 +1,7 @@
 import type {
   AskCodexConversation,
   AskCodexConversationDetail,
+  AssumptionSimulation,
   ClearJobsResult,
   DeleteJobResult,
   Job,
@@ -80,6 +81,20 @@ export async function fetchValuation(
 ): Promise<ValuationDetail> {
   return request<ValuationDetail>(
     `/api/v1/valuations/${valuationMarketId}?profile=${encodeURIComponent(profile)}`,
+  );
+}
+
+export async function simulateValuationAssumptions(
+  valuationMarketId: number,
+  overrides: Record<string, number>,
+): Promise<AssumptionSimulation> {
+  return request<AssumptionSimulation>(
+    `/api/v1/valuations/${valuationMarketId}/simulate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ overrides }),
+    },
   );
 }
 

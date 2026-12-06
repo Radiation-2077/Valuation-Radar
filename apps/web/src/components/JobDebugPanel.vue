@@ -46,6 +46,20 @@ const marketErrors = computed(() => {
     ? errors.filter((item): item is string => typeof item === "string")
     : [];
 });
+const codexEmptyDescription = computed(() => {
+  const data = debugQuery.data.value;
+  if (!data) return "暂无 Codex milestone";
+  if (
+    !data.ai_runs.length
+    && ["blocked", "failed"].includes(data.job.status)
+  ) {
+    return "任务在进入 Codex 前已受阻，因此没有生成 milestone";
+  }
+  if (!data.ai_runs.length) {
+    return "本次任务复用了已有判断，没有新建 Codex 会话";
+  }
+  return "暂无 Codex milestone";
+});
 
 watch(
   () => props.jobId,
@@ -255,7 +269,11 @@ function tokenCount(
                 </NTimelineItem>
               </NTimeline>
             </NScrollbar>
-            <NEmpty v-else size="small" description="暂无 Codex milestone" />
+            <NEmpty
+              v-else
+              size="small"
+              :description="codexEmptyDescription"
+            />
           </NSpace>
         </NGridItem>
         <NGridItem v-else>

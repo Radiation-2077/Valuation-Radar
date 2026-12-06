@@ -12,15 +12,20 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.data.ah_premium_history import ingest_ah_premium_history
 from app.data.bank_disclosure_ingest import ingest_eastmoney_bank_disclosures
+from app.data.business_ingest import ingest_eastmoney_business
 from app.data.financial_ingest import ingest_eastmoney_financials
 from app.data.hk_pb_history import ingest_hk_pb_history
 from app.data.macro_sources import refresh_macro_observations
+from app.data.packet.requirements import (
+    BUSINESS_EVIDENCE_MAX_AGE_DAYS,
+    REQUIRED_BUSINESS_METRIC_CODES,
+)
 from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
     ingest_eastmoney_valuation_history,
 )
 from app.domain.quality_profiles import quality_profile_for
-from app.models import Instrument, Listing
+from app.models import FactObservation, Instrument, Listing
 from app.services.refresh import QuoteProvider, refresh_instrument_quotes
 
 
@@ -112,6 +117,14 @@ def refresh_instrument_evidence(
         market="A",
         security_code=a_listing.code.split(".", 1)[0],
         limits=settings.financial_snapshot_limits,
+    )
+    run_source(
+        "business:A",
+        ingest_eastmoney_business,
+        market="A",
+        security_code=a_listing.code.split(".", 1)[0],
+        limits=settings.business_snapshot_limits,
+        extra={"as_of": as_of},
     )
     if quality_profile_for("financial", str(instrument.industry or "")) == "bank":
         run_source(
@@ -246,6 +259,103 @@ def refresh_instrument_evidence(
             for source in sources
             for attempt_id in source["attempt_ids"]
         ],
+    }
+
+
+def ensure_business_evidence(
+    session: Session,
+    *,
+    settings: Settings,
+    instrument_id: int,
+    run_id: str,
+    as_of: date,
+) -> dict[str, Any]:
+    available = {
+        metric_code
+        for metric_code, period_end in session.execute(
+            select(
+                FactObservation.metric_code,
+                FactObservation.period_end,
+            ).where(
+                FactObservation.instrument_id == instrument_id,
+                FactObservation.metric_code.in_(REQUIRED_BUSINESS_METRIC_CODES),
+                FactObservation.observed_at <= as_of,
+                FactObservation.available_at <= as_of,
+            )
+        )
+        if (as_of - period_end).days <= BUSINESS_EVIDENCE_MAX_AGE_DAYS
+    }
+    missing = sorted(REQUIRED_BUSINESS_METRIC_CODES - available)
+    if not missing:
+        return {
+            "enabled": True,
+            "status": "cached",
+            "sources": [],
+            "message": "公司业务与护城河证据已存在，本轮复用本地证据",
+        }
+    a_listing = session.scalar(
+        select(Listing)
+        .where(
+            Listing.instrument_id == instrument_id,
+            Listing.market == "A",
+        )
+        .order_by(Listing.id)
+        .limit(1)
+    )
+    if a_listing is None:
+        return {
+            "enabled": True,
+            "status": "blocked",
+            "sources": [],
+            "message": "缺少 A 股上市记录，无法补取公司业务资料",
+        }
+    try:
+        result = ingest_eastmoney_business(
+            session,
+            storage_root=settings.storage_root,
+            instrument_id=instrument_id,
+            security_code=a_listing.code.split(".", 1)[0],
+            run_id=run_id,
+            market="A",
+            as_of=as_of,
+            limits=settings.business_snapshot_limits,
+            retry_policy=settings.quote_retry_policy,
+        )
+    except Exception as exc:
+        return {
+            "enabled": True,
+            "status": "failed",
+            "sources": [],
+            "attempt_ids": [],
+            "message": str(exc),
+            "missing": missing,
+        }
+    return {
+        "enabled": True,
+        "status": result.status,
+        "sources": [
+            {
+                "source": f"business:{report.report_name}",
+                "status": report.status,
+                "fact_count": len(report.fact_ids),
+                "attempt_ids": [
+                    f"attempt:{item}"
+                    for item in report.attempt_ids
+                ],
+                "error_code": (
+                    report.error_codes[0]
+                    if report.error_codes
+                    else None
+                ),
+            }
+            for report in result.reports
+        ],
+        "attempt_ids": [
+            f"attempt:{item}"
+            for report in result.reports
+            for item in report.attempt_ids
+        ],
+        "missing": missing,
     }
 
 

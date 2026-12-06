@@ -73,9 +73,9 @@ ETF 仍由 worker 明确阻塞为 `unsupported_path`。
 
 ## 必要回报率
 
-市场必要回报率只使用 `required_return_a`、`h_share_premium` 和 `required_return_h`。A 股保守基线为 11.5%，H 股市场溢价为 1.0%，H 股必要回报率必须等于两者之和。旧字段 `required_return` 不参与模型、校验或解释。
+市场必要回报率只使用 `required_return_a`、`h_share_premium` 和 `required_return_h`。A 股基线按资产类型区分：银行为 11.5%，非银金融、稳定型和周期型为 9.0%；H 股市场溢价为 1.0%，H 股必要回报率必须等于两者之和。旧字段 `required_return` 不参与模型、校验或解释。
 
-11.5% 是显式市场假设，不是财报事实，也不是逐项 CAPM 精算结果。问 Codex 必须说明它是计算值还是假设、记录的选择依据、是否只是保守基线或行业典型值，以及它作为 PB-ROE 中的 `r` 如何影响结果。
+上述必要回报率是显式市场假设，不是财报事实，也不是逐项 CAPM 精算结果。问 Codex 必须说明它是计算值还是假设、记录的选择依据、是否只是保守基线或行业典型值，以及它作为 PB-ROE 中的 `r` 如何影响结果。
 
 ## 问 Codex
 

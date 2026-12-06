@@ -63,7 +63,7 @@ SAFETY_MARGIN_DEFINITION = ModelDefinition(
 EXPECTED_RETURN_FORMULA = _formula(
     "expected_return_total.v1",
     r"$ER = d + g + fx + v$",
-    "预期收益由股息、增长、汇率和估值修复贡献相加。",
+    "预期收益由股息、增长、汇率和估值修复贡献相加，各分项统一使用百分点。",
 )
 
 
@@ -91,7 +91,7 @@ def _expected_return(inputs: ModelInputs) -> ModelCalculation:
 
 EXPECTED_RETURN_DEFINITION = ModelDefinition(
     model_id="expected_return_total",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable", "cyclical", "financial", "etf"}),
     required_inputs=("dividend", "growth", "fx", "valuation"),
     output_keys=(

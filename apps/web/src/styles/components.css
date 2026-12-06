@@ -776,19 +776,25 @@
   z-index: 1;
   font-size: 0.72rem;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .cycle-extreme--peak {
   top: 2px;
-  left: 25%;
+  left: 50%;
   transform: translateX(-50%);
   color: var(--cycle-peak-text);
 }
 
-.cycle-extreme--trough {
+.cycle-extreme--trough-left {
   bottom: 2px;
-  left: 75%;
-  transform: translateX(-50%);
+  left: 0;
+  color: var(--cycle-trough-text);
+}
+
+.cycle-extreme--trough-right {
+  right: 0;
+  bottom: 2px;
   color: var(--cycle-trough-text);
 }
 
@@ -809,6 +815,19 @@
 .report-block-stack .n-grid-item,
 .report-block-stack .n-space-item {
   min-width: 0;
+}
+
+.metric-card-grid {
+  grid-auto-rows: 1fr;
+}
+
+.metric-card-grid .n-grid-item,
+.metric-card-grid .metric-card {
+  height: 100%;
+}
+
+.metric-card-grid .metric-card > .n-card-content {
+  height: 100%;
 }
 
 .report-block-stack .table-shell tbody tr:last-child td {
@@ -1123,7 +1142,7 @@
   grid-template-columns: minmax(0, 1.6fr) minmax(280px, 0.8fr);
   gap: 24px;
   align-items: start;
-  margin-bottom: 24px;
+  margin-bottom: 0;
   padding-bottom: 24px;
   border-bottom: 1px solid var(--ui-line);
 }

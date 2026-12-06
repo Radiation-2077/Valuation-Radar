@@ -25,6 +25,14 @@ FINANCIAL_METRICS = {
     "net_profit_ttm",
     "dividend.cash_per_share_ttm",
 }
+BUSINESS_METRICS = {
+    "company.profile",
+    "company.business_scope",
+    "business.main_business",
+    "business.segment_mix",
+    "business.industry_background",
+    "business.competitive_advantage",
+}
 
 METRIC_MODELS = {
     "quote": ("safety_margin", "expected_return_total"),
@@ -55,8 +63,22 @@ METRIC_MODELS = {
 
 CHANGE_SECTIONS = {
     "price_changed": ["dashboard", "valuation", "expected_return"],
-    "new_financial_period": ["quality", "model_analysis", "valuation", "risks", "conclusion"],
-    "financial_restatement": ["quality", "model_analysis", "valuation", "risks", "conclusion"],
+    "new_financial_period": [
+        "business",
+        "quality",
+        "model_analysis",
+        "valuation",
+        "risks",
+        "conclusion",
+    ],
+    "financial_restatement": [
+        "business",
+        "quality",
+        "model_analysis",
+        "valuation",
+        "risks",
+        "conclusion",
+    ],
     "model_version_changed": ["model_analysis", "valuation"],
     "classification_changed": ["quality", "cycle", "model_analysis", "valuation", "conclusion"],
     "model_output_changed": ["valuation", "expected_return", "risks", "conclusion"],
@@ -88,6 +110,7 @@ def detect_packet_changes(
                 "normalized_earnings_pe",
             ],
             affected_sections=[
+                "business",
                 "quality",
                 "cycle",
                 "model_analysis",
@@ -176,6 +199,34 @@ def detect_packet_changes(
                 materiality="high",
                 requires_judgment_llm=True,
                 reason="同一报告期事实发生变化",
+            )
+        )
+
+    business_changes: set[str] = set()
+    for metric_code in sorted(BUSINESS_METRICS):
+        previous = previous_latest.get(metric_code)
+        current = current_latest.get(metric_code)
+        if current is None:
+            continue
+        if previous is None or previous.get("value") != current.get("value"):
+            business_changes.add(metric_code)
+    if business_changes:
+        changes.append(
+            _change(
+                "industry_evidence_changed",
+                node_refs=_fact_refs_for_metrics(current_packet, business_changes),
+                affected_metrics=sorted(business_changes),
+                affected_models=[],
+                affected_sections=[
+                    "business",
+                    "quality",
+                    "cycle",
+                    "risks",
+                    "conclusion",
+                ],
+                materiality="high",
+                requires_judgment_llm=True,
+                reason="公司业务、收入结构或护城河证据发生变化",
             )
         )
 

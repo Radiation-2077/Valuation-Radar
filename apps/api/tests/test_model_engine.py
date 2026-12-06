@@ -37,16 +37,16 @@ def test_common_outcome_models_are_deterministic() -> None:
         get_model("expected_return_total"),
         ModelInputs(
             values={
-                "dividend": 0.03,
-                "growth": 0.04,
+                "dividend": 3.0,
+                "growth": 4.0,
                 "fx": 0.0,
-                "valuation": 0.02,
+                "valuation": 2.0,
             },
             refs=refs("dividend", "growth", "fx", "valuation"),
         ),
         run_id="run:models",
     )
-    assert expected_return["outputs"]["expected_return_total"] == pytest.approx(0.09)
+    assert expected_return["outputs"]["expected_return_total"] == pytest.approx(9.0)
 
     positions = run_model(
         get_model("position_tranches"),
@@ -54,6 +54,12 @@ def test_common_outcome_models_are_deterministic() -> None:
         run_id="run:models",
     )
     assert positions["outputs"]["allocation_total"] == pytest.approx(1)
+
+
+def test_cyclical_registry_exposes_pb_roe_for_brokers() -> None:
+    assert "pb_roe" in {
+        model.model_id for model in models_for_path("cyclical")
+    }
 
 
 def test_bank_pb_roe_matches_manual_calculation() -> None:

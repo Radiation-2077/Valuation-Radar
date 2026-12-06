@@ -32,6 +32,43 @@ QUALITY_DIMENSION_KEYS = {
     "moat",
     "survival",
 }
+BUSINESS_EVIDENCE_CODES = {
+    "company.profile",
+    "company.business_scope",
+    "business.main_business",
+    "business.segment_mix",
+    "business.industry_background",
+    "business.competitive_advantage",
+}
+BUSINESS_UNCERTAINTY_MARKERS = (
+    "信息不足",
+    "无法判断",
+    "未能判断",
+    "无法确认",
+    "不能确认",
+    "无法验证",
+    "不能验证",
+    "未提供",
+    "缺少",
+    "未内联",
+    "不推断",
+    "不虚构",
+    "暂无法",
+    "待补充",
+)
+PERCENT_ASSUMPTION_UNITS = {
+    "h_share_premium": "%/年",
+    "long_term_growth": "%/年",
+    "expected_growth": "%/年",
+    "expected_fx": "%/年",
+    "expected_valuation": "%/年",
+    "growth_pct": "%/年",
+    "required_return_a": "%/年",
+    "required_return_h": "%/年",
+    "normalized_roe": "%",
+    "sustainable_roe": "%",
+    "normalized_margin": "%",
+}
 DEFAULT_ASSUMPTION_RANGES = {
     "long_term_growth": (-5.0, 20.0),
     "required_return_a": (0.0, 30.0),
@@ -60,7 +97,9 @@ DEFAULT_ASSUMPTION_RANGES = {
     "dividend_tax_rate": (0.0, 50.0),
 }
 
-CONSERVATIVE_REQUIRED_RETURN_A = 11.5
+BANK_REQUIRED_RETURN_A = 11.5
+NON_BANK_REQUIRED_RETURN_A = 9.0
+CONSERVATIVE_REQUIRED_RETURN_A = NON_BANK_REQUIRED_RETURN_A
 CONSERVATIVE_H_SHARE_PREMIUM = 1.0
 
 
@@ -129,6 +168,10 @@ def validate_judgment(
         judgment["business_analysis"]["evidence_refs"],
         allowed_refs,
         "business_analysis",
+    )
+    _validate_business_analysis(
+        judgment["business_analysis"],
+        packet_summary=packet_summary,
     )
     for dimension in judgment["quality_judgment"]["dimensions"]:
         _validate_refs(
@@ -232,6 +275,62 @@ def validate_analysis_model_selection(
     return model_ids
 
 
+def _validate_business_analysis(
+    analysis: dict[str, Any],
+    *,
+    packet_summary: dict[str, Any],
+) -> None:
+    for key in ("business", "profit_logic", "moat"):
+        text = str(analysis.get(key) or "").strip()
+        if len(text) < 20:
+            raise JudgmentValidationError(
+                f"business_analysis.{key} must contain a substantive conclusion"
+            )
+        marker = next(
+            (item for item in BUSINESS_UNCERTAINTY_MARKERS if item in text),
+            None,
+        )
+        if marker is not None:
+            raise JudgmentValidationError(
+                "business_analysis."
+                f"{key} cannot present '{marker}' as the business conclusion"
+            )
+    if len(analysis.get("business_lines") or []) < 2:
+        raise JudgmentValidationError(
+            "business_analysis.business_lines must describe at least two businesses"
+        )
+    if len(analysis.get("profit_drivers") or []) < 2:
+        raise JudgmentValidationError(
+            "business_analysis.profit_drivers must contain at least two drivers"
+        )
+    if len(analysis.get("moat_factors") or []) < 2:
+        raise JudgmentValidationError(
+            "business_analysis.moat_factors must contain at least two factors"
+        )
+    if len(analysis.get("moat_constraints") or []) < 2:
+        raise JudgmentValidationError(
+            "business_analysis.moat_constraints must contain at least two constraints"
+        )
+    for index, line in enumerate(analysis.get("business_lines") or []):
+        if len(str(line.get("description") or "").strip()) < 12:
+            raise JudgmentValidationError(
+                "business_analysis.business_lines"
+                f"[{index}].description is too short"
+            )
+    business_refs = {
+        str(item["ref"])
+        for item in packet_summary.get("evidence_index", [])
+        if isinstance(item, dict)
+        and str(item.get("label") or "") in BUSINESS_EVIDENCE_CODES
+    }
+    if business_refs and not business_refs.intersection(
+        str(ref) for ref in analysis.get("evidence_refs", [])
+    ):
+        raise JudgmentValidationError(
+            "business_analysis must cite company or business evidence"
+        )
+
+
 def normalize_required_return_assumptions(
     judgment: dict[str, Any],
     *,
@@ -274,16 +373,22 @@ def normalize_required_return_assumptions(
         )
 
     if "required_return_a" not in by_key:
+        required_return_floor = _required_return_floor_a(packet_summary)
         assumptions.append(
             _baseline_assumption(
                 "required_return_a",
-                CONSERVATIVE_REQUIRED_RETURN_A,
+                required_return_floor,
                 "%",
-                "系统的保守 A 股股权必要回报率基线，按无风险利率、"
-                "中国股票风险溢价和银行风险缓冲设置。",
+                "系统的 A 股股权必要回报率基线，按无风险利率、"
+                "中国股票风险溢价和资产类型风险缓冲设置。",
                 evidence_refs,
             )
         )
+    _normalize_percentage_assumptions(assumptions)
+    by_key = {
+        str(assumption["key"]): assumption
+        for assumption in assumptions
+    }
     return_a = float(
         next(
             assumption["value"]
@@ -296,12 +401,14 @@ def normalize_required_return_assumptions(
         for assumption in assumptions
         if assumption["key"] == "required_return_a"
     )
-    if return_a < CONSERVATIVE_REQUIRED_RETURN_A:
-        return_a = CONSERVATIVE_REQUIRED_RETURN_A
+    required_return_floor = _required_return_floor_a(packet_summary)
+    if return_a < required_return_floor:
+        return_a = required_return_floor
         required_a["value"] = return_a
         required_a["reason"] = (
             str(required_a.get("reason") or "")
-            + "；系统保守基线要求 A 股必要回报率不低于 11.5%"
+            + f"；系统基线要求该资产类型的 A 股必要回报率不低于 "
+            f"{required_return_floor:.1f}%"
         ).strip("；")
     if "h_share_premium" not in by_key:
         assumptions.append(
@@ -418,6 +525,56 @@ def normalize_evidence_refs(
     return updated
 
 
+def _normalize_percentage_assumptions(
+    assumptions: list[dict[str, Any]],
+) -> None:
+    for assumption in assumptions:
+        key = str(assumption.get("key") or "")
+        canonical_unit = PERCENT_ASSUMPTION_UNITS.get(key)
+        if canonical_unit is None:
+            continue
+        value = assumption.get("value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        unit = str(assumption.get("unit") or "").strip()
+        normalized_unit = unit.casefold().replace(" ", "")
+        if any(
+            marker in normalized_unit
+            for marker in ("%", "percent", "percentage", "pct", "百分", "百分点")
+        ):
+            assumption["unit"] = canonical_unit
+            continue
+        if any(
+            marker in normalized_unit
+            for marker in ("decimal", "fraction", "ratio", "小数")
+        ):
+            assumption["value"] = float(value) * 100
+            assumption["unit"] = canonical_unit
+            assumption["reason"] = (
+                str(assumption.get("reason") or "")
+                + "；已将小数口径统一换算为百分点"
+            ).strip("；")
+            continue
+        if unit:
+            raise JudgmentValidationError(
+                f"assumption {key} must use percentage-point unit {canonical_unit}"
+            )
+
+
+def _required_return_floor_a(packet_summary: dict[str, Any]) -> float:
+    instrument = packet_summary.get("instrument")
+    instrument = instrument if isinstance(instrument, dict) else {}
+    identity = (
+        str(instrument.get("name") or "")
+        + str(instrument.get("industry") or "")
+    )
+    return (
+        BANK_REQUIRED_RETURN_A
+        if "银行" in identity
+        else NON_BANK_REQUIRED_RETURN_A
+    )
+
+
 def _ensure_conclusion_summary(judgment: dict[str, Any]) -> None:
     conclusion = judgment.get("conclusion")
     if not isinstance(conclusion, dict) or conclusion.get("summary"):
@@ -476,6 +633,10 @@ def carry_forward_judgment(
         raise JudgmentCarryForwardError(
             "one or more changes require an LLM judgment update"
         )
+    _validate_business_analysis(
+        judgment["business_analysis"],
+        packet_summary={"evidence_index": []},
+    )
     updated = copy.deepcopy(judgment)
     updated["packet_sha256"] = new_packet_sha256
     _ensure_conclusion_summary(updated)

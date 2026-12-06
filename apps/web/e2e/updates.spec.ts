@@ -45,7 +45,6 @@ test("shows schedule controls and update history", async ({ page }) => {
     .locator(".jobs-panel .n-data-table thead th")
     .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().width));
   await expect(expandButton).toBeVisible();
-  await expandButton.click();
   await expect(page.getByText("任务事件流")).toBeVisible();
   await expect(page.getByText("Codex 事件流")).toBeVisible();
   await expect(page.getByText("Codex 当前动作")).toBeVisible();
@@ -396,7 +395,6 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
   const nextDuration = Number.parseInt((await duration.innerText()).replace(/\D/g, ""), 10);
   expect(nextDuration).toBeGreaterThan(initialDuration);
 
-  await page.locator(".n-data-table-expand-trigger").first().click();
   const eventStream = page.locator(".debug-events--task");
   const codexStream = page.locator(".debug-events--codex");
   await expect(page.getByText("Codex 当前动作")).toBeVisible();
@@ -526,7 +524,6 @@ test("uses a distinct debug layout for market refresh jobs", async ({ page }) =>
   const row = page.locator(".n-data-table-tr").filter({ hasText: "行情刷新" }).first();
   await expect(row).toBeVisible();
   await expect(row.locator("td").nth(3)).toHaveText("—");
-  await row.locator(".n-data-table-expand-trigger").click();
   await expect(page.getByText("刷新结果", { exact: true })).toBeVisible();
   await expect(page.getByText(/^有效行情/)).toBeVisible();
   await expect(page.getByText("Codex 当前动作", { exact: true })).toHaveCount(0);
@@ -569,12 +566,14 @@ test("keeps only one task expanded and switches to the newly opened task", async
   await page.goto("/updates");
   const expandTriggers = page.locator(".n-data-table-expand-trigger");
   await expect(expandTriggers).toHaveCount(2);
-
-  await expandTriggers.nth(0).click();
   await expect(page.getByText("任务 #998 Debug", { exact: true })).toBeVisible();
   await expect(page.getByText("任务 #999 Debug", { exact: true })).toHaveCount(0);
 
   await expandTriggers.nth(1).click();
   await expect(page.getByText("任务 #999 Debug", { exact: true })).toBeVisible();
   await expect(page.getByText("任务 #998 Debug", { exact: true })).toHaveCount(0);
+
+  await expandTriggers.nth(0).click();
+  await expect(page.getByText("任务 #998 Debug", { exact: true })).toBeVisible();
+  await expect(page.getByText("任务 #999 Debug", { exact: true })).toHaveCount(0);
 });

@@ -178,27 +178,33 @@ def _dashboard_section(
 
 def _business_section(judgment: dict[str, Any]) -> dict[str, Any]:
     analysis = judgment.get("business_analysis") or {}
+    if not analysis:
+        raise ValueError("business_analysis is required for the business section")
     business = _clean_narrative(
         str(
             analysis.get("business")
             or judgment.get("conclusion", {}).get("thesis")
-            or "公司业务概况待补充。"
+            or ""
         )
     )
     profit_logic = _clean_narrative(
         str(
             analysis.get("profit_logic")
             or judgment.get("path_decision", {}).get("reason")
-            or "主要利润来源待补充。"
+            or ""
         )
     )
     moat = _clean_narrative(
         str(
             analysis.get("moat")
             or judgment.get("quality_judgment", {}).get("moat")
-            or "护城河判断待补充。"
+            or ""
         )
     )
+    if not business or not profit_logic or not moat:
+        raise ValueError(
+            "business_analysis must provide business, profit logic and moat"
+        )
     business_lines = [
         {
             "name": _clean_narrative(str(item.get("name") or "")),
@@ -1098,6 +1104,8 @@ def _conclusion_section(
     quality_status: str,
 ) -> dict[str, Any]:
     current = float(market["price"])
+    fair_low = float(market["fair_low"])
+    fair_high = float(market["fair_high"])
     mid = float(market["fair_mid"])
     first_tier = float(market["position"]["tranches"][0]["price"])
     discount = (mid - current) / mid * 100
@@ -1107,6 +1115,13 @@ def _conclusion_section(
         (
             f"第一档触发价 {first_tier:.2f}，当前"
             f"{'已触发' if current <= first_tier else '尚未触发'}。"
+        ),
+        (
+            "现价低于合理区间下沿。"
+            if current < fair_low
+            else "现价高于合理区间上沿。"
+            if current > fair_high
+            else "现价处于合理区间内。"
         ),
         (
             "银行质量评分待补，当前不支持提高评价。"
@@ -1122,20 +1137,63 @@ def _conclusion_section(
         "blocks": [
             {
                 "type": "final_assessment",
-                "verdict": str(judgment["conclusion"]["verdict"]["label"]),
+                "verdict": str(market["verdict"]["label"]),
                 "reasons": reasons,
-                "next_action": (
-                    f"观察价格是否进入 {first_tier:.2f} 以下。"
-                    if quality_status == "unrated"
-                    else (
-                        f"观察价格是否进入 {first_tier:.2f} 以下；"
-                        "若进入且最新财报确认资产质量、净息差和"
-                        "资本充足率未恶化，再执行第一档。"
-                    )
+                "next_action": _next_action(
+                    card=card,
+                    market=market,
+                    quality_status=quality_status,
                 ),
             }
         ],
     }
+
+
+def _next_action(
+    *,
+    card: dict[str, Any],
+    market: dict[str, Any],
+    quality_status: str,
+) -> str:
+    current = float(market["price"])
+    fair_low = float(market["fair_low"])
+    fair_high = float(market["fair_high"])
+    evidence = _confirmation_evidence(card)
+    if current < fair_low:
+        if quality_status == "unrated":
+            return (
+                "现价已低于合理区间下沿，不再等待更低价格；"
+                "先补足质量评分，再结合后续证据执行第一档。"
+            )
+        return (
+            "现价已低于合理区间下沿，不再等待更低价格；"
+            f"等待{evidence}确认未恶化后执行第一档。"
+        )
+    if current > fair_high:
+        return (
+            f"现价高于合理区间上沿，等待价格回到 {fair_low:.2f} 附近，"
+            f"或{evidence}明显改善并上修合理区间。"
+        )
+    return (
+        f"现价处于合理区间内，观察是否回落至 {fair_low:.2f} 附近；"
+        f"若同时获得{evidence}确认，再执行第一档。"
+    )
+
+
+def _confirmation_evidence(card: dict[str, Any]) -> str:
+    path = str(card.get("path") or "")
+    industry = str(card.get("industry") or "")
+    if path == "financial" and "银行" in industry:
+        return "资产质量、净息差和资本充足率"
+    if path == "financial" and "保险" in industry:
+        return "新业务价值、投资收益和偿付能力"
+    if path == "financial":
+        return "成交活跃度、投行业务和资本回报"
+    if path == "cyclical":
+        return "商品价格、产量、单位成本和经营现金流"
+    if path == "etf":
+        return "指数估值、跟踪误差和流动性"
+    return "收入、毛利率和经营现金流"
 
 
 def _quality_status(card: dict[str, Any], packet: dict[str, Any]) -> str:
@@ -1162,6 +1220,7 @@ def _clean_narrative(value: str) -> str:
         cleaned,
     )
     cleaned = re.sub(r"。{2,}", "。", cleaned)
+    cleaned = re.sub(r"[（(]\s*[。；，,;]*\s*[）)]", "", cleaned)
     cleaned = re.sub(
         r"[（(]\s*证据[:：][^）)]*[）)]",
         "",

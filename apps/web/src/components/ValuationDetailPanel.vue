@@ -35,6 +35,7 @@ import {
 import type { ProfileCode } from "@/api/types";
 import AskCodexFloating from "@/components/AskCodexFloating.vue";
 import ReportDetailSections from "@/components/ReportDetailSections.vue";
+import ValuationAssumptionEditor from "@/components/ValuationAssumptionEditor.vue";
 import {
   formatDate,
   formatMoney,
@@ -257,7 +258,7 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
           <NEllipsis
             v-if="companyIntro"
             class="detail-company-intro"
-            :line-clamp="2"
+            :line-clamp="3"
             tooltip
           >
             {{ companyIntro }}
@@ -322,7 +323,7 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
             </NGridItem>
           </NGrid>
           <NText depth="3" class="valuation-action-hint">
-            更新数据不会改变当前估值；重新估值使用当前已入库数据。
+            更新数据不会改变当前估值；重新估值会补取缺失的公司业务资料并重算报告。
           </NText>
         </NCard>
       </header>
@@ -334,6 +335,10 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
           </NCard>
         </NGridItem>
       </NGrid>
+
+      <ValuationAssumptionEditor
+        :valuation-market-id="query.data.value.valuation_market_id"
+      />
 
       <ReportDetailSections
         v-if="reportSections.length"

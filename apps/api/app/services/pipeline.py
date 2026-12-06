@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.data.packet.builder import build_valuation_packet
 from app.data.packet.contracts import validate_contract
+from app.data.packet.requirements import missing_business_metrics
 from app.llm.change_detector import (
     detect_packet_changes,
     detect_post_model_changes,
@@ -35,7 +36,10 @@ from app.models import (
     ValuationRun,
 )
 from app.services.importer import import_valuation_card
-from app.services.instrument_data import refresh_instrument_evidence
+from app.services.instrument_data import (
+    ensure_business_evidence,
+    refresh_instrument_evidence,
+)
 from app.services.job_events import append_job_event
 from app.services.valuation_errors import ValuationBlocked
 from app.services.valuation_runs import ValuationRunStateError, publish_valuation_run
@@ -86,11 +90,13 @@ def _run_valuation_pipeline(
             as_of=as_of,
         )
     else:
-        supplemental = {
-            "enabled": False,
-            "status": "disabled",
-            "sources": [],
-        }
+        supplemental = ensure_business_evidence(
+            session,
+            settings=settings,
+            instrument_id=instrument_id,
+            run_id=run_id,
+            as_of=as_of,
+        )
     try:
         packet_result = build_valuation_packet(
             session,
@@ -109,6 +115,20 @@ def _run_valuation_pipeline(
             instrument_id=instrument_id,
             supplemental=supplemental,
         )
+    if packet_result.packet is not None:
+        missing_business = missing_business_metrics(packet_result.packet)
+        if missing_business:
+            return _pipeline_failure(
+                settings,
+                job,
+                error_code="business_evidence_missing",
+                message=(
+                    "公司业务与护城河证据不完整，已停止生成报告；缺少："
+                    + "、".join(missing_business)
+                ),
+                instrument_id=instrument_id,
+                supplemental=supplemental,
+            )
     previous = _previous_packet(session, settings.storage_root, instrument_id)
     change_set = (
         detect_packet_changes(
@@ -305,6 +325,9 @@ def run_valuation(
             *list(result.get("card_errors") or []),
             *list(result.get("model_errors") or []),
         ]
+        judgment_error = result.get("judgment_error")
+        if isinstance(judgment_error, dict) and judgment_error:
+            errors.append(judgment_error)
         message = (
             str(errors[0].get("message"))
             if errors and isinstance(errors[0], dict)
@@ -321,6 +344,7 @@ def run_valuation(
                 "valuation_run_id": result.get("run_id"),
                 "artifact_dir": result.get("artifact_dir"),
                 "errors": errors,
+                "judgment_error": judgment_error,
             },
         )
 
@@ -983,6 +1007,7 @@ def _normalize_stress_assumptions(
         str(fact["metric_code"]): fact
         for fact in packet.get("facts", [])
     }
+    bps = facts.get("book_value_per_share", {}).get("value")
     price_a = facts.get("quote.price_a", {}).get("value")
     price_h = facts.get("quote.price_h", {}).get("value")
     hkd_cny = facts.get("macro.hkd_cny", {}).get("value")
@@ -1007,6 +1032,22 @@ def _normalize_stress_assumptions(
         if assumption.get("key") not in {"stress_price", "stress_value"}:
             continue
         value = assumption.get("value")
+        unit = str(assumption.get("unit") or "").casefold()
+        if (
+            isinstance(value, (int, float))
+            and any(marker in unit for marker in ("pb", "市净率", "倍pb"))
+        ):
+            if not isinstance(bps, (int, float)):
+                raise ValueError(
+                    "PB-based stress assumption requires book value per share"
+                )
+            assumption["value"] = float(value) * float(bps)
+            assumption["unit"] = "CNY/股"
+            assumption["reason"] = (
+                str(assumption.get("reason") or "")
+                + "；已将压力PB按每股净资产换算为压力价格"
+            ).strip("；")
+            value = assumption["value"]
         if isinstance(value, (int, float)) and float(value) > cap:
             assumption["value"] = round(cap, 4)
             assumption["reason"] = (

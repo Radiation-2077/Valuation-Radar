@@ -51,7 +51,7 @@ const bandType = (band: string): "success" | "info" | "warning" | "error" => {
       <NStatistic label="预期年化" :value="formatPercent(item.expected_return.total)" />
       <NStatistic label="最大回撤" :value="formatPercent(item.max_drawdown_pct)" />
     </div>
-    <NEllipsis class="top-thesis" :line-clamp="4" tooltip>
+    <NEllipsis class="top-thesis" :line-clamp="4">
       {{ item.thesis }}
     </NEllipsis>
     <NTag class="top-verdict" size="small" :bordered="false" type="success">

@@ -217,6 +217,81 @@ def test_required_return_cannot_fall_below_conservative_baseline() -> None:
     assert values["required_return_h"] == 12.5
 
 
+def test_non_bank_required_return_uses_nine_percent_floor() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    by_key = {
+        item["key"]: item
+        for item in judgment["assumptions"]
+    }
+    by_key["required_return_a"]["value"] = 6.6
+    by_key["h_share_premium"]["value"] = 1.0
+    by_key["required_return_h"]["value"] = 7.6
+    summary = summarize_packet(load_fixture("financial_packet"))
+    summary["instrument"]["name"] = "示例证券"
+    summary["instrument"]["industry"] = "证券"
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summary,
+    )
+    values = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+    assert values["required_return_a"] == 9.0
+    assert values["required_return_h"] == 10.0
+
+
+def test_decimal_percentage_assumptions_are_normalized_to_points() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    by_key = {
+        item["key"]: item
+        for item in judgment["assumptions"]
+    }
+    by_key["long_term_growth"].update(
+        {"value": 0.03, "unit": "decimal/year"}
+    )
+    by_key["expected_growth"].update(
+        {"value": 0.03, "unit": "decimal/year"}
+    )
+    by_key["expected_valuation"].update(
+        {"value": 0.02, "unit": "decimal/year"}
+    )
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summarize_packet(load_fixture("financial_packet")),
+    )
+    values = {
+        item["key"]: item
+        for item in normalized["assumptions"]
+    }
+    assert values["long_term_growth"]["value"] == pytest.approx(3.0)
+    assert values["long_term_growth"]["unit"] == "%/年"
+    assert values["expected_growth"]["value"] == pytest.approx(3.0)
+    assert values["expected_growth"]["unit"] == "%/年"
+    assert values["expected_valuation"]["value"] == pytest.approx(2.0)
+    assert values["expected_valuation"]["unit"] == "%/年"
+
+
+def test_expected_return_contribution_rejects_multiple_units() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    by_key = {
+        item["key"]: item
+        for item in judgment["assumptions"]
+    }
+    by_key["expected_valuation"].update(
+        {"value": 0.95, "unit": "倍PB"}
+    )
+
+    with pytest.raises(
+        Exception,
+        match="expected_valuation must use percentage-point unit",
+    ):
+        normalize_required_return_assumptions(
+            judgment,
+            packet_summary=summarize_packet(load_fixture("financial_packet")),
+        )
+
+
 def test_market_required_return_assumptions_must_be_consistent() -> None:
     packet = load_fixture("financial_packet")
     summary = summarize_packet(packet)

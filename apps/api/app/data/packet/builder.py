@@ -223,6 +223,13 @@ def _summary_evidence_facts(
     limit: int = 48,
 ) -> list[dict[str, Any]]:
     priority_codes = {
+        "business.main_business": 1,
+        "business.segment_mix": 2,
+        "business.competitive_advantage": 3,
+        "company.profile": 4,
+        "business.industry_background": 5,
+        "company.business_scope": 6,
+        "company.industry": 7,
         "book_value_per_share": 20,
         "revenue": 21,
         "net_profit_parent": 22,
@@ -411,7 +418,12 @@ def _packet_facts(quality: QualityReport) -> list[dict[str, Any]]:
     seen: set[str] = set()
     for resolved in quality.resolved.values():
         for fact in _latest_fact_versions(resolved.facts):
-            if fact.numeric_value is None:
+            value = (
+                fact.numeric_value
+                if fact.numeric_value is not None
+                else fact.text_value
+            )
+            if value is None:
                 continue
             ref = f"fact:{fact.id}"
             if ref in seen:
@@ -428,7 +440,7 @@ def _packet_facts(quality: QualityReport) -> list[dict[str, Any]]:
                     ),
                     "period_end": fact.period_end.isoformat(),
                     "period_type": fact.period_type,
-                    "value": fact.numeric_value,
+                    "value": value,
                     "unit": fact.unit,
                     "observed_at": fact.observed_at.isoformat(),
                     "available_at": fact.available_at.isoformat(),

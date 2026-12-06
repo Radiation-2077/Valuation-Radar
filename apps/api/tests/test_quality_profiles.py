@@ -37,6 +37,7 @@ def _packet() -> dict:
     [
         ("stable", "食品饮料", "stable"),
         ("cyclical", "煤炭行业", "cyclical"),
+        ("cyclical", "证券", "broker"),
         ("financial", "证券", "broker"),
         ("financial", "保险", "insurance"),
     ],
