@@ -25,6 +25,7 @@ import {
   computed,
   onBeforeUnmount,
   onMounted,
+  reactive,
   ref,
   watch,
 } from "vue";
@@ -54,12 +55,56 @@ const expanded = ref(false);
 const panelLeaving = ref(false);
 const panel = ref<HTMLElement>();
 const trigger = ref<InstanceType<typeof NButton>>();
+const geometry = reactive({
+  x: 0,
+  y: 0,
+  width: 560,
+  height: 620,
+});
+const collapseTransform = ref("translate(0, 0) scale(1, 1)");
+let dragState:
+  | {
+      pointerX: number;
+      pointerY: number;
+      x: number;
+      y: number;
+    }
+  | null = null;
+let resizeState:
+  | {
+      pointerX: number;
+      pointerY: number;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      direction: ResizeDirection;
+    }
+  | null = null;
+type ResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+const resizeDirections: ResizeDirection[] = [
+  "n",
+  "s",
+  "e",
+  "w",
+  "ne",
+  "nw",
+  "se",
+  "sw",
+];
 const selectedConversationId = ref<number | null>(null);
 const question = ref("");
 const streamingQuestion = ref("");
 const streamingStatus = ref("");
 const streamingBlocks = ref<Record<string, unknown>[]>([]);
-const showTrigger = computed(() => !expanded.value && !panelLeaving.value);
+const showTrigger = computed(() => !expanded.value);
+const panelStyle = computed(() => ({
+  left: `${geometry.x}px`,
+  top: `${geometry.y}px`,
+  width: `${geometry.width}px`,
+  height: `${geometry.height}px`,
+  "--ask-collapse-transform": collapseTransform.value,
+}));
 
 const conversationsQuery = useQuery({
   queryKey: computed(() => [
@@ -198,11 +243,31 @@ const deleteMutation = useMutation({
 
 function expand() {
   panelLeaving.value = false;
+  const margin = window.innerWidth <= 720 ? 12 : 24;
+  geometry.width = Math.min(560, window.innerWidth - margin * 2);
+  geometry.height = Math.min(620, window.innerHeight - 88);
+  geometry.x = window.innerWidth - geometry.width - margin;
+  geometry.y = window.innerHeight - geometry.height - margin;
   expanded.value = true;
   void conversationsQuery.refetch();
 }
 
 function collapse() {
+  const rect = panel.value?.getBoundingClientRect();
+  const margin = window.innerWidth <= 720 ? 12 : 24;
+  const targetSize = 54;
+  if (rect) {
+    const targetX =
+      window.innerWidth - margin - targetSize / 2;
+    const targetY =
+      window.innerHeight - margin - targetSize / 2;
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    collapseTransform.value = [
+      `translate(${targetX - centerX}px, ${targetY - centerY}px)`,
+      `scale(${targetSize / rect.width}, ${targetSize / rect.height})`,
+    ].join(" ");
+  }
   panelLeaving.value = true;
   expanded.value = false;
 }
@@ -218,26 +283,122 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
-function handleScroll(event: Event) {
-  if (!expanded.value) return;
-  const target = event.target;
-  if (
-    target instanceof Node &&
-    panel.value?.contains(target)
-  ) {
+function startDrag(event: PointerEvent) {
+  if (!expanded.value || (event.target as Element | null)?.closest("button")) {
     return;
   }
-  collapse();
+  event.preventDefault();
+  dragState = {
+    pointerX: event.clientX,
+    pointerY: event.clientY,
+    x: geometry.x,
+    y: geometry.y,
+  };
+  window.addEventListener("pointermove", moveDrag);
+  window.addEventListener("pointerup", endInteraction, { once: true });
+}
+
+function moveDrag(event: PointerEvent) {
+  if (!dragState) return;
+  const maxX = Math.max(12, window.innerWidth - Math.min(geometry.width, 180));
+  const maxY = Math.max(72, window.innerHeight - 80);
+  geometry.x = clamp(
+    dragState.x + event.clientX - dragState.pointerX,
+    12,
+    maxX,
+  );
+  geometry.y = clamp(
+    dragState.y + event.clientY - dragState.pointerY,
+    72,
+    maxY,
+  );
+}
+
+function startResize(event: PointerEvent, direction: ResizeDirection) {
+  event.preventDefault();
+  event.stopPropagation();
+  resizeState = {
+    pointerX: event.clientX,
+    pointerY: event.clientY,
+    x: geometry.x,
+    y: geometry.y,
+    width: geometry.width,
+    height: geometry.height,
+    direction,
+  };
+  window.addEventListener("pointermove", moveResize);
+  window.addEventListener("pointerup", endInteraction, { once: true });
+}
+
+function moveResize(event: PointerEvent) {
+  if (!resizeState) return;
+  const dx = event.clientX - resizeState.pointerX;
+  const dy = event.clientY - resizeState.pointerY;
+  const minWidth = window.innerWidth <= 720 ? 280 : 380;
+  const minHeight = 320;
+  const direction = resizeState.direction;
+  if (direction.includes("e")) {
+    geometry.width = clamp(
+      resizeState.width + dx,
+      minWidth,
+      window.innerWidth - geometry.x - 12,
+    );
+  }
+  if (direction.includes("w")) {
+    const maxX = resizeState.x + resizeState.width - minWidth;
+    geometry.x = clamp(resizeState.x + dx, 12, maxX);
+    geometry.width = resizeState.width + resizeState.x - geometry.x;
+  }
+  if (direction.includes("s")) {
+    geometry.height = clamp(
+      resizeState.height + dy,
+      minHeight,
+      window.innerHeight - geometry.y - 12,
+    );
+  }
+  if (direction.includes("n")) {
+    const maxY = resizeState.y + resizeState.height - minHeight;
+    geometry.y = clamp(resizeState.y + dy, 72, maxY);
+    geometry.height = resizeState.height + resizeState.y - geometry.y;
+  }
+}
+
+function endInteraction() {
+  dragState = null;
+  resizeState = null;
+  window.removeEventListener("pointermove", moveDrag);
+  window.removeEventListener("pointermove", moveResize);
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(Math.max(value, minimum), Math.max(minimum, maximum));
+}
+
+function handleResize() {
+  if (!expanded.value) return;
+  geometry.x = clamp(geometry.x, 12, window.innerWidth - 180);
+  geometry.y = clamp(geometry.y, 72, window.innerHeight - 80);
+  geometry.width = clamp(
+    geometry.width,
+    280,
+    window.innerWidth - geometry.x - 12,
+  );
+  geometry.height = clamp(
+    geometry.height,
+    320,
+    window.innerHeight - geometry.y - 12,
+  );
 }
 
 onMounted(() => {
-  window.addEventListener("scroll", handleScroll, true);
   window.addEventListener("keydown", handleKeydown);
+  window.addEventListener("resize", handleResize);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("scroll", handleScroll, true);
+  endInteraction();
   window.removeEventListener("keydown", handleKeydown);
+  window.removeEventListener("resize", handleResize);
 });
 
 function blockText(block: Record<string, unknown>): string {
@@ -294,11 +455,13 @@ function groundingLabel(item: AskCodexMessage): string {
       <section
         v-if="expanded"
         ref="panel"
-        class="ask-float-panel"
+        :class="['ask-float-panel', { 'ask-float-panel--collapsing': panelLeaving }]"
+        :style="panelStyle"
         role="dialog"
         aria-label="问 Codex"
+        @wheel.stop
       >
-        <header class="ask-float-header">
+        <header class="ask-float-header" @pointerdown="startDrag">
           <NSpace align="center" :size="8">
             <NIcon :component="ChatbubblesOutline" />
             <strong>问 Codex</strong>
@@ -507,6 +670,13 @@ function groundingLabel(item: AskCodexMessage): string {
             </NButton>
           </template>
         </div>
+        <div
+          v-for="direction in resizeDirections"
+          :key="direction"
+          :class="['ask-float-resize-edge', `ask-float-resize-edge--${direction}`]"
+          :data-resize-direction="direction"
+          @pointerdown="startResize($event, direction)"
+        />
       </section>
     </Transition>
 

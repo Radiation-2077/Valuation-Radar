@@ -44,6 +44,10 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await expect(page).toHaveURL(/profile=aggressive/);
   await expect(page).toHaveURL(/\/valuations\/\d+/);
   await expect(page.locator(".detail-panel")).toBeVisible();
+  const backBar = page.locator(".detail-backbar");
+  const initialBackBarBox = await backBar.boundingBox();
+  expect(initialBackBarBox).not.toBeNull();
+  expect(initialBackBarBox!.height).toBeCloseTo(40, 0);
   await expect(page.locator(".detail-panel h1")).toContainText("宁德时代");
   await expect(page.locator(".detail-panel h1")).toHaveCSS("font-size", "36px");
   await expect(page.locator(".detail-panel .detail-title")).toHaveCSS("margin-top", "8px");
@@ -51,9 +55,9 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
     "-webkit-line-clamp",
     "3",
   );
-  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("max-width", "640px");
-  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("margin-top", "8px");
-  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("line-height", "28px");
+  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("max-width", "760px");
+  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("margin-top", "10px");
+  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("line-height", "30.4px");
   const fairRangeValue = page
     .locator(".detail-panel .n-statistic")
     .filter({ hasText: "合理区间" })
@@ -72,11 +76,20 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   const qualityCard = page.locator(".n-card").filter({
     has: page.getByRole("heading", { name: /一、标的质地/ }),
   });
+  const businessCard = page.locator(".n-card").filter({
+    has: page.getByRole("heading", { name: "公司业务与护城河" }),
+  });
   const decisionDashboardBox = await decisionDashboard.boundingBox();
+  const businessCardBox = await businessCard.boundingBox();
   const qualityCardBox = await qualityCard.boundingBox();
   expect(decisionDashboardBox).not.toBeNull();
+  expect(businessCardBox).not.toBeNull();
   expect(qualityCardBox).not.toBeNull();
-  expect(qualityCardBox!.y - (decisionDashboardBox!.y + decisionDashboardBox!.height)).toBeCloseTo(
+  expect(businessCardBox!.y - (decisionDashboardBox!.y + decisionDashboardBox!.height)).toBeCloseTo(
+    20,
+    0,
+  );
+  expect(qualityCardBox!.y - (businessCardBox!.y + businessCardBox!.height)).toBeCloseTo(
     20,
     0,
   );
@@ -128,6 +141,11 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
     });
   expect(cycleSignalGap).toBeCloseTo(20, 0);
   await expect(page.getByRole("heading", { name: "决策仪表盘" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "公司业务与护城河" }),
+  ).toBeVisible();
+  await expect(page.getByText("怎么赚钱", { exact: true })).toBeVisible();
+  await expect(page.getByText("护城河在哪里", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: /一、标的质地/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: /二、产业周期定位/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: /三、跨市场校正/ })).toBeVisible();
@@ -149,6 +167,38 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   const rangePositionChart = page.locator(".detail-panel .range-position-chart").last();
   await expect(rangePositionChart).toContainText("合理区间");
   await expect(rangePositionChart.locator(".range-position-status")).toContainText("现价");
+  const markerLabels = rangePositionChart.locator(".range-position-marker-label");
+  await expect(markerLabels).toHaveCount(4);
+  const currentMarkerColor = await rangePositionChart
+    .locator("[data-marker-role='current']")
+    .getAttribute("data-marker-color");
+  const accentColor = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--ui-accent").trim(),
+  );
+  expect(currentMarkerColor).toBe(accentColor);
+  const markerBoxes = await markerLabels.evaluateAll((labels) =>
+    labels.map((label) => {
+      const rect = label.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    }),
+  );
+  const chartBox = await rangePositionChart.boundingBox();
+  expect(chartBox).not.toBeNull();
+  for (const box of markerBoxes) {
+    expect(box.left).toBeGreaterThanOrEqual(chartBox!.x);
+    expect(box.right).toBeLessThanOrEqual(chartBox!.x + chartBox!.width + 0.5);
+  }
+  for (let left = 0; left < markerBoxes.length; left += 1) {
+    for (let right = left + 1; right < markerBoxes.length; right += 1) {
+      const horizontal =
+        markerBoxes[left].right > markerBoxes[right].left &&
+        markerBoxes[right].right > markerBoxes[left].left;
+      const vertical =
+        markerBoxes[left].bottom > markerBoxes[right].top &&
+        markerBoxes[right].bottom > markerBoxes[left].top;
+      expect(horizontal && vertical).toBe(false);
+    }
+  }
   await expect(rangePositionChart).toContainText("正常化 EPS");
   expect(await rangePositionChart.getAttribute("data-scenarios")).toContain("¥320");
   await expect(page.getByRole("heading", { name: /估值情景对比/ })).toHaveCount(0);
@@ -197,6 +247,19 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await expect(returnStack).toHaveAttribute("data-segment-count", "3");
   await expect(page.getByRole("heading", { name: /七、预期收益率/ })).toBeVisible();
   expect(await page.locator(".detail-panel canvas").count()).toBeGreaterThanOrEqual(6);
+
+  await page.locator(".app-scrollbar .n-scrollbar-container").evaluate((element) => {
+    element.scrollTo({ top: element.scrollHeight });
+  });
+  const backButton = page.getByRole("button", { name: "返回排名" });
+  await expect(backButton).toBeVisible();
+  const backBarBox = await backBar.boundingBox();
+  expect(backBarBox).not.toBeNull();
+  expect(backBarBox!.y).toBeCloseTo(64, 0);
+  expect(backBarBox!.height).toBeCloseTo(initialBackBarBox!.height, 0);
+  await backButton.click();
+  await expect(page).toHaveURL(/\/(?:\?|$)/);
+  await expect(page.getByRole("heading", { name: "风险调整后的性价比" })).toBeVisible();
 });
 
 test("renders unavailable gauges with an explicit missing value", async ({ page }) => {
@@ -211,19 +274,85 @@ test("renders unavailable gauges with an explicit missing value", async ({ page 
   await expect(page.getByRole("img", { name: /安全边际/ }).first()).toBeVisible();
 });
 
-test("keeps Ask Codex floating and collapses it when the page scrolls", async ({
+test("keeps Ask Codex open while the page scrolls and supports drag and resize", async ({
   page,
 }) => {
   await page.goto("/valuations/14?profile=balanced");
   const trigger = page.getByRole("button", { name: "展开问 Codex" });
   await expect(trigger).toBeVisible();
   await trigger.click();
-  await expect(page.getByRole("dialog", { name: "问 Codex" })).toBeVisible();
-  await page.locator(".n-scrollbar-container").first().evaluate((element) => {
+  const panel = page.getByRole("dialog", { name: "问 Codex" });
+  await expect(panel).toBeVisible();
+  const initial = await panel.boundingBox();
+  expect(initial).not.toBeNull();
+  const initialStyle = await panel.evaluate((element) => ({
+    width: getComputedStyle(element).width,
+    height: getComputedStyle(element).height,
+  }));
+
+  await page.locator(".app-scrollbar .n-scrollbar-container").evaluate((element) => {
     element.scrollTop = 640;
     element.dispatchEvent(new Event("scroll"));
   });
-  await expect(page.getByRole("dialog", { name: "问 Codex" })).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  const afterPageScroll = await panel.boundingBox();
+  expect(afterPageScroll).not.toBeNull();
+  const afterScrollStyle = await panel.evaluate((element) => ({
+    width: getComputedStyle(element).width,
+    height: getComputedStyle(element).height,
+  }));
+  expect(afterScrollStyle).toEqual(initialStyle);
+
+  const headerBox = await panel.locator(".ask-float-header").boundingBox();
+  expect(headerBox).not.toBeNull();
+  await page.mouse.move(headerBox!.x + 80, headerBox!.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(headerBox!.x + 80, headerBox!.y - 60, { steps: 6 });
+  await page.mouse.up();
+  const afterDrag = await panel.boundingBox();
+  expect(afterDrag).not.toBeNull();
+  expect(afterDrag!.y).toBeLessThan(initial!.y);
+  expect(afterDrag!.y).toBeGreaterThanOrEqual(72);
+
+  const westEdge = panel.locator(".ask-float-resize-edge--w");
+  const northEdge = panel.locator(".ask-float-resize-edge--n");
+  const northWestCorner = panel.locator(".ask-float-resize-edge--nw");
+  await expect(westEdge).toHaveCSS("cursor", "ew-resize");
+  await expect(northEdge).toHaveCSS("cursor", "ns-resize");
+  await expect(northWestCorner).toHaveCSS("cursor", "nwse-resize");
+
+  const westEdgeBox = await westEdge.boundingBox();
+  expect(westEdgeBox).not.toBeNull();
+  await page.mouse.move(westEdgeBox!.x + 4, westEdgeBox!.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(westEdgeBox!.x + 56, westEdgeBox!.y + 40, { steps: 6 });
+  await page.mouse.up();
+  const afterWidthResize = await panel.boundingBox();
+  expect(afterWidthResize).not.toBeNull();
+  expect(afterWidthResize!.x).toBeGreaterThan(afterDrag!.x + 40);
+  expect(afterWidthResize!.width).toBeLessThan(afterDrag!.width - 40);
+
+  const northEdgeBox = await northEdge.boundingBox();
+  expect(northEdgeBox).not.toBeNull();
+  await page.mouse.move(northEdgeBox!.x + 80, northEdgeBox!.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(northEdgeBox!.x + 80, northEdgeBox!.y + 36, { steps: 6 });
+  await page.mouse.up();
+  const afterHeightResize = await panel.boundingBox();
+  expect(afterHeightResize).not.toBeNull();
+  expect(afterHeightResize!.y).toBeGreaterThan(afterWidthResize!.y + 20);
+  expect(afterHeightResize!.height).toBeLessThan(afterWidthResize!.height - 20);
+
+  await panel.getByRole("button", { name: "收起问 Codex" }).click();
+  const collapseState = await panel.evaluate((element) => ({
+    transform: element.style.getPropertyValue("--ask-collapse-transform"),
+    transition: getComputedStyle(element).transitionDuration,
+  }));
+  const collapseTransform = collapseState.transform;
+  expect(collapseTransform).toContain("scale(");
+  expect(collapseState.transition).toContain("0.24s");
+  await expect(trigger).toBeVisible();
+  await expect(panel).toHaveCount(0);
   await expect(trigger).toBeVisible();
 });
 

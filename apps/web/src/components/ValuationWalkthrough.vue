@@ -12,9 +12,10 @@ import {
 import EvidencePopover from "@/components/EvidencePopover.vue";
 import MathFormula from "@/components/MathFormula.vue";
 import { formatMoney, formatPercent } from "@/lib/format";
-import type {
-  PrimaryWalkthroughModel,
-  WalkthroughRange,
+import {
+  formulaSymbolLatex,
+  type PrimaryWalkthroughModel,
+  type WalkthroughRange,
 } from "@/lib/valuation-walkthrough";
 
 defineProps<{
@@ -88,7 +89,10 @@ function kindLabel(value: string): string {
             size="small"
             :bordered="false"
           >
-            <MathFormula :latex="symbol" class="formula-legend-symbol" />
+            <MathFormula
+              :latex="formulaSymbolLatex(symbol)"
+              class="formula-legend-symbol"
+            />
             <span class="formula-legend-label">{{ label }}</span>
           </NTag>
         </NSpace>

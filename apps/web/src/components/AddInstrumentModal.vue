@@ -82,7 +82,7 @@ function submit() {
   >
     <NSpace vertical :size="16">
       <NAlert type="info" :bordered="false">
-        添加后会立即创建估值任务。Codex 完成并通过严格校验后，结果进入待复核区。
+        添加后会立即创建估值任务。Codex 完成并通过完整性校验后，结果直接发布并进入排名。
       </NAlert>
       <NFormItem label="标的名称" required>
         <NInput

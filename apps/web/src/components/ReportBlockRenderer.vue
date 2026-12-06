@@ -291,18 +291,14 @@ function premiumDonutProps(block: ReportDetailBlock): {
   });
   const pair = Array.isArray(block.market_pair) ? block.market_pair.join("/") : "A/H";
   const total = numberValue(block.total_premium_pct);
-  const actual = items.find((item) => itemString(item, "label").includes("残余"));
-  const actualValue = actual ? numberValue(actual.contribution_pct) : null;
   return {
     value: total === null ? "—" : `${total > 0 ? "+" : ""}${formatPercent(total)}`,
-    comparisonValue:
-      actualValue === null
-        ? undefined
-        : `${actualValue > 0 ? "+" : ""}${formatPercent(actualValue)}`,
     label: `${pair} 名义溢价`,
     background: `conic-gradient(${stops.join(",")})`,
     context: items.map((item) => itemString(item, "label")).join(" / "),
-    labels: items.map((item) => itemString(item, "label")),
+    labels: items
+      .filter((item) => (numberValue(item.share_pct) ?? 0) > 0)
+      .map((item) => itemString(item, "label")),
   };
 }
 

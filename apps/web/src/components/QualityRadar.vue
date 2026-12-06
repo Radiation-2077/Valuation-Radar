@@ -12,7 +12,16 @@ interface QualityDimension {
   score: number | null;
   status: string;
   assessment: string;
+  metrics?: QualityMetric[];
   missing_inputs?: string[];
+}
+
+interface QualityMetric {
+  label: string;
+  value?: number | null;
+  unit?: string;
+  display?: string;
+  score?: number | null;
 }
 
 const props = defineProps<{
@@ -145,7 +154,18 @@ onBeforeUnmount(() => {
               {{ item.score ? `${item.score.toFixed(1)}/10` : "待评级" }}
             </NTag>
           </div>
-          <NText depth="2">{{ item.assessment }}</NText>
+          <NText v-if="!item.metrics?.length" depth="2">
+            {{ item.assessment }}
+          </NText>
+          <div v-if="item.metrics?.length" class="quality-metric-list">
+            <div
+              v-for="metric in item.metrics"
+              :key="metric.label"
+              class="quality-metric-row"
+            >
+              <span>{{ metric.display || metric.label }}</span>
+            </div>
+          </div>
           <NText
             v-if="item.missing_inputs?.length"
             depth="3"

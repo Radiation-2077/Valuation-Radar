@@ -12,6 +12,7 @@ describe("IndustryCycleChart", () => {
     });
 
     expect(wrapper.find(".cycle-current-point").attributes("cx")).toBe("550");
+    expect(Number(wrapper.find(".cycle-current-point").attributes("cy"))).toBeGreaterThan(80);
     expect(wrapper.find(".cycle-stop--peak").exists()).toBe(true);
     expect(wrapper.find(".cycle-stop--trough").exists()).toBe(true);
     expect(wrapper.findAll(".cycle-extreme").map((item) => item.text())).toEqual([
@@ -33,6 +34,22 @@ describe("IndustryCycleChart", () => {
     expect(wrapper.attributes("data-position")).toBe("100");
     expect(wrapper.attributes("data-phase")).toBe("downswing");
     expect(wrapper.find(".cycle-current-point").attributes("cx")).toBe("1000");
+  });
+
+  it("keeps a full smooth sine wave with aligned peak and trough", () => {
+    const wrapper = mount(IndustryCycleChart, {
+      props: { position: 50, phase: "pullback", direction: "down" },
+    });
+    const points = wrapper
+      .find(".cycle-curve")
+      .attributes("points")
+      ?.split(" ")
+      .map((point) => point.split(",").map(Number));
+
+    expect(points?.[25]?.[1]).toBeCloseTo(40);
+    expect(points?.[50]?.[1]).toBeCloseTo(130);
+    expect(points?.[75]?.[1]).toBeCloseTo(220);
+    expect(wrapper.find(".cycle-current-point").attributes("cy")).toBe("130");
   });
 
   it("does not invent a cycle direction when the card omits it", () => {

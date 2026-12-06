@@ -89,6 +89,14 @@ test("renders the v2 explained valuation and fixed Ask Codex entry", async ({
                 score: null,
                 status: "unrated",
                 assessment: "核心数据待补。",
+                metrics: [
+                  {
+                    label: "净利率",
+                    value: 8.42,
+                    display: "净利率 8.42%",
+                    score: 7.1,
+                  },
+                ],
               })),
             },
           ],
@@ -202,12 +210,124 @@ test("renders the v2 explained valuation and fixed Ask Codex entry", async ({
 
   await page.goto(`/valuations/${valuationMarketId}?profile=balanced`);
   await expect(page.getByText("待评级", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("净利率 8.42%", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.locator(".quality-metric-row").first().locator(".n-tag"),
+  ).toHaveCount(0);
   await expect(page.locator(".valuation-walkthrough, .valuation-formula-card")).toHaveCount(1);
   await expect(page.locator(".katex-error")).toHaveCount(0);
   await expect(page.getByText("加权平均买入价")).toBeVisible();
   await expect(page.getByText("下一观察点")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "展开问 Codex" }),
+  ).toBeVisible();
+});
+
+test("renders cyclical position and cross-market premium decomposition", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  const valuationMarketId = 104;
+  await page.route(
+    `**/api/v1/valuations/${valuationMarketId}*`,
+    async (route) => {
+      const payload = valuationFixture(valuationMarketId);
+      payload.report_detail.sections = [
+        {
+          id: "cycle",
+          role: "cycle",
+          title: "产业周期与市场结构",
+          market: "common",
+          blocks: [
+            { type: "industry_lifecycle", stage: "成熟期" },
+            {
+              type: "metric_cards",
+              items: [
+                {
+                  label: "景气周期位置",
+                  value: "62/100",
+                  detail: "0 为谷底、50 为中性、100 为顶峰。",
+                },
+              ],
+            },
+            {
+              type: "industry_cycle",
+              position: 62,
+              phase: "pullback",
+              direction: "down",
+            },
+          ],
+        },
+        {
+          id: "cross-market",
+          role: "cross_market",
+          title: "跨市场与溢价",
+          market: "common",
+          blocks: [
+            {
+              type: "metric_cards",
+              items: [
+                {
+                  label: "历史结构性区间",
+                  value: "-7.0% ~ +4.3%",
+                  detail: "A/H 月线历史结构性溢价区间。",
+                },
+              ],
+            },
+            {
+              type: "premium_donut",
+              market_pair: ["A", "H"],
+              total_premium_pct: 15,
+              items: [
+                {
+                  label: "股息税差",
+                  contribution_pct: 25,
+                  share_pct: 20.94,
+                  tone: "blue",
+                },
+                {
+                  label: "贴现率差",
+                  contribution_pct: 26.42,
+                  share_pct: 22.13,
+                  tone: "green",
+                },
+                {
+                  label: "市场分割与筹码",
+                  contribution_pct: -52.19,
+                  share_pct: 43.72,
+                  tone: "gold",
+                },
+                {
+                  label: "残余（真实相对贵贱）",
+                  contribution_pct: 15.77,
+                  share_pct: 13.21,
+                  tone: "red",
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      await route.fulfill({ json: payload });
+    },
+  );
+
+  await page.goto(`/valuations/${valuationMarketId}?profile=balanced`);
+  await expect(page.locator(".industry-cycle-chart")).toBeVisible();
+  await expect(page.getByText("景气周期位置", { exact: true })).toBeVisible();
+  await expect(page.getByText("当前：↓ 高位回落")).toBeVisible();
+  await expect(page.locator(".premium-donut-chart")).toBeVisible();
+  await expect(page.locator(".premium-donut-chart")).toHaveAttribute(
+    "data-border-width",
+    "1",
+  );
+  await expect(page.locator(".premium-donut-chart")).toHaveAttribute(
+    "data-border-color",
+    "rgba(255, 255, 255, 0.88)",
+  );
+  await expect(page.getByText("历史结构性区间", { exact: true }).last()).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: /股息税差.*贴现率差.*市场分割与筹码.*残余/ }),
   ).toBeVisible();
 });
 

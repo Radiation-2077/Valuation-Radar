@@ -41,8 +41,8 @@ import {
   formatMoneyRange,
   formatNumber,
   formatPercent,
+  industryLabel,
   marketLabels,
-  pathLabels,
 } from "@/lib/format";
 import { cleanReportNarrative } from "@/lib/report-detail";
 import { routeDocumentTitle, valuationDocumentTitle } from "@/lib/page-title";
@@ -196,17 +196,33 @@ const kpis = computed(() => {
 });
 
 const reportSections = computed(() => query.data.value?.report_detail.sections ?? []);
+const companyIntro = computed(() => {
+  const business = reportSections.value.find(
+    (section) => section.role === "business",
+  );
+  const paragraph = business?.blocks.find((block) => block.type === "paragraph");
+  return typeof paragraph?.text === "string"
+    ? cleanReportNarrative(paragraph.text)
+    : "";
+});
 const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null);
 </script>
 
 <template>
   <div class="detail-panel">
-    <NButton text class="back-link" @click="emit('close')">
-      <span class="back-link-content">
-        <NIcon :component="ChevronBackOutline" :size="22" aria-hidden="true" />
-        <span>返回排名</span>
-      </span>
-    </NButton>
+    <div class="detail-backbar">
+      <NButton
+        text
+        class="back-link"
+        aria-label="返回排名"
+        @click="emit('close')"
+      >
+        <span class="back-link-content">
+          <NIcon :component="ChevronBackOutline" :size="22" aria-hidden="true" />
+          <span>返回排名</span>
+        </span>
+      </NButton>
+    </div>
 
     <div v-if="query.isPending.value" class="loading-state">
       <NSpin size="large" />
@@ -224,8 +240,7 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
         <div class="detail-identity">
           <NSpace :size="8" :wrap="true">
             <NTag :bordered="false">
-              {{ pathLabels[query.data.value.path] ?? query.data.value.path }} /
-              {{ query.data.value.industry }}
+              {{ industryLabel(query.data.value.industry) }}
             </NTag>
             <NTag :bordered="false">{{ query.data.value.cycle.stage }}</NTag>
           </NSpace>
@@ -237,7 +252,15 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
             <NText depth="3">{{ query.data.value.code }}</NText>
           </div>
           <NEllipsis class="detail-thesis" :line-clamp="3" tooltip>
-            {{ cleanReportNarrative(query.data.value.conclusion.thesis) }}
+            {{ cleanReportNarrative(query.data.value.conclusion.summary) }}
+          </NEllipsis>
+          <NEllipsis
+            v-if="companyIntro"
+            class="detail-company-intro"
+            :line-clamp="2"
+            tooltip
+          >
+            {{ companyIntro }}
           </NEllipsis>
         </div>
         <NCard class="verdict-panel" size="small">

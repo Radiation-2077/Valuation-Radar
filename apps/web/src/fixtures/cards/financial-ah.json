@@ -282,6 +282,39 @@
         ]
       },
       {
+        "id": "business",
+        "role": "business",
+        "title": "公司业务与护城河",
+        "market": "common",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "公司通过保险、银行和资产管理业务向个人与机构客户提供长期保障、财富管理和综合金融服务。"
+          },
+          {
+            "type": "grid",
+            "columns": [
+              [
+                {
+                  "type": "callout",
+                  "tone": "info",
+                  "title": "怎么赚钱",
+                  "body": "通过承保利润、投资收益和客户综合金融服务获得收入。"
+                }
+              ],
+              [
+                {
+                  "type": "callout",
+                  "tone": "pos",
+                  "title": "护城河在哪里",
+                  "body": "综合金融牌照、庞大客户基础、代理人渠道和品牌信任构成主要护城河。"
+                }
+              ]
+            ]
+          }
+        ]
+      },
+      {
         "id": "quality",
         "role": "quality",
         "title": "标的质地",

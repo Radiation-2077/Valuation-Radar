@@ -49,6 +49,11 @@ describe("report detail helpers", () => {
         "银行业（成熟期；盈利受净息差和信用成本驱动，证据：fact:1064、fact:1224、attempt:2）处于成熟期。",
       ),
     ).toBe("银行业（成熟期；盈利受净息差和信用成本驱动）处于成熟期。");
+    expect(
+      cleanReportNarrative(
+        "利润仍处高位，但不能直接外推。evidence_refs: fact:657, fact:761, fact:762",
+      ),
+    ).toBe("利润仍处高位，但不能直接外推。");
   });
 
   it("hides market-specific sections from the other market", () => {

@@ -94,6 +94,11 @@ export const pathLabels: Record<string, string> = {
   etf: "ETF",
 };
 
+export function industryLabel(value: string): string {
+  const base = value.split(/[（(；;]/, 1)[0]?.trim() ?? "";
+  return base.split("-").at(-1)?.trim() || value;
+}
+
 export const marketLabels: Record<string, string> = {
   A: "A 股",
   H: "H 股",

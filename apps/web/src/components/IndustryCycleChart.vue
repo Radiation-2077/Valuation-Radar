@@ -42,12 +42,10 @@ const currentStatus = computed(() =>
       : phaseLabel.value,
 );
 const markerX = computed(() => normalizedPosition.value * 10);
-const markerY = computed(
-  () =>
-    130 -
-    Math.sin(((normalizedPosition.value - 25) / 100) * Math.PI * 2) *
-      90,
-);
+function cycleY(position: number): number {
+  return 130 - 90 * Math.sin((position / 100) * Math.PI * 2);
+}
+const markerY = computed(() => cycleY(normalizedPosition.value));
 const calloutX = computed(() =>
   Math.max(62, Math.min(938, markerX.value)),
 );
@@ -57,7 +55,7 @@ const calloutTop = computed(() =>
 const curvePoints = computed(() =>
   Array.from({ length: 101 }, (_, index) => {
     const x = index * 10;
-    const y = 130 - Math.sin(((index - 25) / 100) * Math.PI * 2) * 90;
+    const y = cycleY(index);
     return `${x},${y}`;
   }).join(" "),
 );

@@ -7,6 +7,7 @@ import { NSpace, NText } from "naive-ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { formatPercent } from "@/lib/format";
+import { chartThemeColors, observeChartTheme } from "@/lib/chart-theme";
 import { parseConicGradient } from "@/lib/report-detail";
 
 use([PieChart, TooltipComponent, LegendComponent, CanvasRenderer]);
@@ -23,6 +24,9 @@ const props = defineProps<{
 const element = ref<HTMLDivElement>();
 let chart: ECharts | undefined;
 let observer: ResizeObserver | undefined;
+let stopThemeObserver: (() => void) | undefined;
+const borderColor = ref("#0b1c29");
+const borderWidth = ref(3);
 
 const segments = computed(() => {
   const parsed = parseConicGradient(props.background);
@@ -41,6 +45,10 @@ const legendLabels = computed(() =>
 );
 
 function render() {
+  const light = document.documentElement.dataset.theme === "light";
+  const theme = chartThemeColors();
+  borderColor.value = light ? "rgba(255, 255, 255, 0.88)" : "#0b1c29";
+  borderWidth.value = light ? 1 : 3;
   chart?.setOption(
     {
       animationDuration: 500,
@@ -57,7 +65,7 @@ function render() {
         itemHeight: 9,
         itemGap: 14,
         textStyle: {
-          color: "#9fb1bf",
+          color: theme.muted,
           fontSize: 12,
         },
         data: legendLabels.value,
@@ -72,9 +80,9 @@ function render() {
           label: { show: false },
           labelLine: { show: false },
           itemStyle: {
-            borderColor: "#0b1c29",
-            borderRadius: 6,
-            borderWidth: 3,
+            borderColor: borderColor.value,
+            borderRadius: light ? 4 : 6,
+            borderWidth: borderWidth.value,
           },
           emphasis: { scale: true, scaleSize: 5 },
           data: segments.value.map((segment, index) => ({
@@ -94,6 +102,7 @@ onMounted(() => {
   chart = init(element.value);
   observer = new ResizeObserver(() => chart?.resize());
   observer.observe(element.value);
+  stopThemeObserver = observeChartTheme(render);
   render();
 });
 
@@ -101,6 +110,7 @@ watch(() => [props.background, props.value, props.label, props.labels], render);
 
 onBeforeUnmount(() => {
   observer?.disconnect();
+  stopThemeObserver?.();
   chart?.dispose();
 });
 </script>
@@ -109,6 +119,8 @@ onBeforeUnmount(() => {
   <div
     class="premium-donut-chart"
     role="img"
+    :data-border-color="borderColor"
+    :data-border-width="borderWidth"
     :aria-label="`${context || label}：名义${value}${comparisonValue ? `，实际${comparisonValue}` : ''}；${legendLabels.join('、')}`"
   >
     <div ref="element" class="premium-donut-canvas" />

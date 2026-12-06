@@ -8,7 +8,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import {
   classifyPricePosition,
-  pricePositionColor,
   scenarioMarkerColor,
   type PricePosition,
 } from "@/lib/range-position";
@@ -34,7 +33,7 @@ const theme = ref(chartThemeColors());
 const position = computed<PricePosition>(() =>
   classifyPricePosition(props.pinLeft, props.fillLeft, props.fillWidth),
 );
-const positionColor = computed(() => pricePositionColor(position.value));
+const currentMarkerColor = computed(() => theme.value.accent);
 const statusLabel = computed(() => {
   if (position.value === "low") return "低估";
   if (position.value === "high") return "高估";
@@ -79,31 +78,45 @@ const rangeLabel = computed(
   () => `${formatPrice(axisBounds.value.low)}–${formatPrice(axisBounds.value.high).replace(axisSymbol.value, "")}`,
 );
 const scenarioLabels = ["保守", "中性", "乐观"];
+const markerItems = computed(() => {
+  const scenarios = (props.scenarios ?? [])
+    .map((scenario, index) => {
+      const value = Number.parseFloat(scenario.label.replace(/[^\d.-]/g, ""));
+      if (!Number.isFinite(value)) return null;
+      const name =
+        scenario.label
+          .replace(/\s*(?:HK\$|¥|\$)?\s*-?\d[\d,]*(?:\.\d+)?\s*$/, "")
+          .trim() || scenarioLabels[index] || `情景${index + 1}`;
+      return {
+        label: `${name} ${formatPrice(value)}`,
+        color: scenarioMarkerColor(index),
+        role: `scenario-${index}`,
+      };
+    })
+    .filter(
+      (item): item is { label: string; color: string; role: string } =>
+        item !== null,
+    );
+  return [
+    {
+      label: props.pinLabel,
+      color: currentMarkerColor.value,
+      role: "current",
+    },
+    ...scenarios,
+  ];
+});
 const scenarioMarkers = computed(() =>
   (props.scenarios ?? [])
     .map((scenario, index) => {
       const value = Number.parseFloat(scenario.label.replace(/[^\d.-]/g, ""));
       if (!Number.isFinite(value)) return null;
       const color = scenarioMarkerColor(index);
-      const name =
-        scenario.label
-          .replace(/\s*(?:HK\$|¥|\$)?\s*-?\d[\d,]*(?:\.\d+)?\s*$/, "")
-          .trim() || scenarioLabels[index] || `情景${index + 1}`;
       return {
         xAxis: value,
         symbol: ["none", "none"],
         label: {
-          show: true,
-          position: "end",
-          rotate: 0,
-          formatter: `${name} ${formatPrice(value)}`,
-          color: theme.value.labelText,
-          fontWeight: scenario.highlight ? 600 : 400,
-          backgroundColor: theme.value.labelBackground,
-          borderColor: color,
-          borderWidth: 1,
-          borderRadius: 4,
-          padding: [3, 6],
+          show: false,
         },
         lineStyle: {
           color,
@@ -117,7 +130,7 @@ const scenarioMarkers = computed(() =>
 
 function render() {
   chart?.setOption({
-    grid: { left: 24, right: 24, top: 46, bottom: 36 },
+    grid: { left: 24, right: 24, top: 24, bottom: 32 },
     xAxis: {
       type: "value",
       min: axisBounds.value.min,
@@ -166,26 +179,17 @@ function render() {
         silent: true,
         data: [axisBounds.value.high - axisBounds.value.low],
         itemStyle: {
-          color: positionColor.value,
+          color: currentMarkerColor.value,
           borderRadius: 9,
         },
         markLine: {
           symbol: ["none", "circle"],
           symbolSize: 10,
           label: {
-            show: true,
-            position: "end",
-            rotate: 0,
-            formatter: props.pinLabel,
-            color: theme.value.labelText,
-            backgroundColor: theme.value.labelBackground,
-            borderColor: positionColor.value,
-            borderWidth: 1,
-            borderRadius: 4,
-            padding: [4, 7],
+            show: false,
           },
           lineStyle: {
-            color: positionColor.value,
+            color: currentMarkerColor.value,
             width: 2,
             type: "dashed",
           },
@@ -239,6 +243,19 @@ onBeforeUnmount(() => {
         {{ pinLabel }} · {{ statusLabel }}
       </NTag>
     </NSpace>
+    <div class="range-position-markers">
+      <span
+        v-for="item in markerItems"
+        :key="item.label"
+        class="range-position-marker-label"
+        :data-marker-role="item.role"
+        :data-marker-color="item.color"
+        :style="{ borderColor: item.color }"
+      >
+        <i :style="{ backgroundColor: item.color }" aria-hidden="true" />
+        {{ item.label }}
+      </span>
+    </div>
     <div ref="element" class="range-position-canvas" />
     <NText v-if="explanation" class="range-position-explanation" depth="2">
       {{ explanation }}

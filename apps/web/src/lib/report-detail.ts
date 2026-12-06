@@ -25,9 +25,14 @@ export function cleanReportNarrative(text: string): string {
       /\b(?:fact|macro|quote|attempt|snap|model|assumption|parameter):[A-Za-z0-9_.@:/-]+/g,
       "",
     )
+    .replace(/[（(][^（）()]*(?:公开业务事实|业务事实|公司公开)[^）)]*[）)]/g, "")
     .replace(/[（(]\s*证据[:：][^）)]*[）)]/g, "")
     .replace(
       /[，,；;]?\s*(?:证据|依据)[:：]\s*[、,，；;\s]*(?=[）)])/g,
+      "",
+    )
+    .replace(
+      /\s*(?:evidence_refs?|证据引用)\s*[:：]\s*[^。\n]*/gi,
       "",
     )
     .replace(/([、,，；;])\s*([）)])/g, "$2")
