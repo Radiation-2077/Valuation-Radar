@@ -66,9 +66,8 @@ def test_market_required_returns_use_conservative_a_and_h_baseline() -> None:
     assert _required_return_for_market(assumptions, "H") == 12.5
 
 
-def test_market_required_return_ignores_aggressive_legacy_value() -> None:
+def test_market_required_return_uses_baseline_when_market_assumption_missing() -> None:
     assumptions = {
-        "required_return": {"value": 9.0},
         "h_share_premium": {"value": 1.0},
     }
     assert _required_return_for_market(assumptions, "A") == 11.5

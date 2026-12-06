@@ -52,7 +52,7 @@ def get_valuation_run_detail(
         "error_message": run.error,
         "retryable": run.retryable,
         "replayable": run.status
-        in {"awaiting_review", "published", "shadow_completed"}
+        in {"awaiting_review", "published"}
         and bool(run.bundle_path),
         "audit_boundary": (
             "audit_replay reproduces the frozen run; it is not an investment "

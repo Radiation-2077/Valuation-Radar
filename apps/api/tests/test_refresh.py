@@ -15,7 +15,7 @@ from app.db.base import Base
 from app.models import Instrument, JobRun, Listing, QuoteObservation
 from app.providers.tencent import ListingRef, QuoteBatch, QuoteData
 from app.services.refresh import RefreshSummary, refresh_market_data
-from app.services.revaluation import ValuationBlocked
+from app.services.valuation_errors import ValuationBlocked
 
 OBSERVED_AT = datetime(2026, 10, 21, 8, 0, tzinfo=UTC).replace(tzinfo=None)
 
@@ -56,7 +56,7 @@ def _session(tmp_path: Path) -> Session:
 
 def test_refresh_reuses_ranking_when_quote_is_unchanged(tmp_path: Path) -> None:
     phases: list[str] = []
-    settings = Settings(legacy_common_dir=tmp_path / "missing-common")
+    settings = Settings(storage_root=tmp_path / "storage")
 
     with _session(tmp_path) as session:
         first = refresh_market_data(
@@ -271,12 +271,18 @@ def test_worker_marks_valuation_data_failure_blocked(
                 status="queued",
                 phase="queued",
                 idempotency_key="worker-blocked",
-                    details={"pipeline_mode": "legacy"},
+                details={"data_policy": "stored_snapshot"},
             )
         )
         session.commit()
 
-    def fail_with_block(_: object, __: object, ___: object) -> None:
+    def fail_with_block(
+        _: object,
+        __: object,
+        ___: object,
+        **kwargs: object,
+    ) -> None:
+        del kwargs
         raise ValuationBlocked(
             "本次行情未取得",
             error_code="incomplete_batch",
@@ -284,7 +290,7 @@ def test_worker_marks_valuation_data_failure_blocked(
         )
 
     monkeypatch.setattr(worker, "SessionLocal", session_factory)
-    monkeypatch.setattr(worker, "run_valuation_refresh", fail_with_block)
+    monkeypatch.setattr(worker, "run_valuation", fail_with_block)
     monkeypatch.setattr(worker, "get_settings", lambda: Settings())
 
     assert worker.process_next_job() is True

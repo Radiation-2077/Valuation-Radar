@@ -10,27 +10,27 @@ from app.valuation.card_builder import (
 )
 
 
-class ShadowCardBlocked(ValueError):
+class CardAssemblyBlocked(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
 
 
 @dataclass(frozen=True)
-class ShadowCardResult:
+class CardAssemblyResult:
     card: dict[str, Any]
     assembly_input: dict[str, Any]
     validation_report: dict[str, Any]
 
 
-def build_shadow_card(
+def assemble_valuation_card(
     *,
     run_id: str,
     packet: dict[str, Any],
     judgment: dict[str, Any],
     model_results: list[dict[str, Any]],
     generated_at: str,
-) -> ShadowCardResult:
+) -> CardAssemblyResult:
     facts = _latest_facts(packet)
     results = {
         _result_key(result): result
@@ -42,9 +42,9 @@ def build_shadow_card(
     }
     missing_macro = sorted(key for key, value in macro.items() if value is None)
     if missing_macro:
-        raise ShadowCardBlocked(
-            "shadow_card_macro_missing",
-            "shadow card macro inputs are missing: "
+        raise CardAssemblyBlocked(
+            "card_macro_missing",
+            "card macro inputs are missing: "
             + ", ".join(missing_macro),
         )
     macro_refs = {
@@ -83,7 +83,7 @@ def build_shadow_card(
         judgment=judgment,
         model_results=model_results,
     )
-    return ShadowCardResult(
+    return CardAssemblyResult(
         card=card,
         assembly_input=assembly_input,
         validation_report=validation,
@@ -99,8 +99,8 @@ def _market_source(
 ) -> dict[str, Any]:
     price = _first_fact(facts, (f"quote.price_{market.lower()}",))
     if price is None:
-        raise ShadowCardBlocked(
-            "shadow_card_price_missing",
+        raise CardAssemblyBlocked(
+            "card_price_missing",
             f"{market} price is missing",
         )
     percentile = _first_fact(
@@ -115,8 +115,8 @@ def _market_source(
         ),
     )
     if percentile is None:
-        raise ShadowCardBlocked(
-            "shadow_card_percentile_missing",
+        raise CardAssemblyBlocked(
+            "card_percentile_missing",
             f"{market} PB percentile is missing",
         )
     required_models = {
@@ -133,9 +133,9 @@ def _market_source(
         if f"{model_id}@{market}" not in results
     )
     if missing_models:
-        raise ShadowCardBlocked(
-            "shadow_card_model_missing",
-            f"{market} shadow card is missing models: "
+        raise CardAssemblyBlocked(
+            "card_model_missing",
+            f"{market} card is missing models: "
             + ", ".join(missing_models),
         )
     range_id = (
@@ -223,9 +223,9 @@ def _global_range_result_id(
             "fair_price_high",
         }.issubset(result.get("outputs", {})):
             return model_id
-    raise ShadowCardBlocked(
-        "shadow_card_range_missing",
-        "shadow card is missing fair low/mid/high outputs",
+    raise CardAssemblyBlocked(
+        "card_range_missing",
+        "card is missing fair low/mid/high outputs",
     )
 
 

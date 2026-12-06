@@ -27,11 +27,10 @@ from app.llm.executor import CodexJudgmentExecutor
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import JobRun, ValuationRun
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
-from app.services.importer import import_legacy_cards
-from app.services.pipeline import run_new_valuation, run_shadow_audit
-from app.services.revaluation import ValuationBlocked
+from app.services.pipeline import run_valuation
 from app.services.reviews import approve_review
 from app.services.run_diagnostics import explain_blocked_run
+from app.services.valuation_errors import ValuationBlocked
 from app.valuation.card_builder import (
     assemble_card,
     build_card_validation_report,
@@ -51,7 +50,6 @@ from app.valuation.replay import (
 def main() -> None:
     parser = argparse.ArgumentParser(prog="valuation-api")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    _add_legacy_commands(subparsers)
     _add_evidence_command(subparsers)
     valuation_parser = subparsers.add_parser(
         "valuation",
@@ -64,29 +62,12 @@ def main() -> None:
     _add_valuation_commands(valuation_subparsers)
     args = parser.parse_args()
 
-    if args.command == "import-legacy":
-        _run_import_legacy(args)
-    elif args.command == "prepare-valuation":
-        _run_prepare(args)
-    elif args.command == "evidence":
+    if args.command == "evidence":
         _run_evidence(args)
     elif args.command == "valuation":
         _dispatch_valuation(args)
     else:
         raise SystemExit(f"unknown command: {args.command}")
-
-
-def _add_legacy_commands(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
-    import_parser = subparsers.add_parser("import-legacy", help="导入现有 JSON 数据卡")
-    import_parser.add_argument("--data-dir", required=True)
-    legacy_prepare = subparsers.add_parser(
-        "prepare-valuation",
-        help="构建 quality-gated valuation packet（兼容入口）",
-    )
-    _add_prepare_arguments(legacy_prepare)
-
 
 def _add_evidence_command(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
@@ -181,26 +162,15 @@ def _add_valuation_commands(
     backtest.add_argument("--max-positions", type=int, default=10)
     backtest.add_argument("--out", type=Path)
 
-    shadow = subparsers.add_parser(
-        "shadow",
-        help="独立运行新链路影子审计，不创建候选或修改排名",
+    run = subparsers.add_parser(
+        "run",
+        help="运行估值并生成待复核候选",
     )
-    shadow.add_argument("--instrument-id", type=int, required=True)
-    shadow.add_argument("--llm", action="store_true")
-    shadow.add_argument("--force-judgment", action="store_true")
-    shadow.add_argument("--supplemental", action="store_true")
-    shadow.add_argument("--out", type=Path)
-
-    new = subparsers.add_parser(
-        "new",
-        help="运行确定性估值链并生成待复核候选",
-    )
-    new.add_argument("--instrument-id", type=int, required=True)
-    new.add_argument("--llm", action="store_true")
-    new.add_argument("--force-judgment", action="store_true")
-    new.add_argument("--supplemental", action="store_true")
-    new.add_argument("--approve", action="store_true")
-    new.add_argument("--out", type=Path)
+    run.add_argument("--instrument-id", type=int, required=True)
+    run.add_argument("--force-judgment", action="store_true")
+    run.add_argument("--supplemental", action="store_true")
+    run.add_argument("--approve", action="store_true")
+    run.add_argument("--out", type=Path)
 
 
 def _add_prepare_arguments(parser: argparse.ArgumentParser) -> None:
@@ -237,21 +207,10 @@ def _dispatch_valuation(args: argparse.Namespace) -> None:
         _run_explain_blocked(args)
     elif args.valuation_command == "backtest":
         _run_backtest(args)
-    elif args.valuation_command == "shadow":
-        _run_shadow(args)
-    elif args.valuation_command == "new":
-        _run_new(args)
+    elif args.valuation_command == "run":
+        _run_valuation_command(args)
     else:
         raise SystemExit(f"unknown valuation command: {args.valuation_command}")
-
-
-def _run_import_legacy(args: argparse.Namespace) -> None:
-    with SessionLocal() as session:
-        summary = import_legacy_cards(
-            session,
-            data_dir=Path(args.data_dir),
-        )
-    _print_json(summary.__dict__)
 
 
 def _run_prepare(args: argparse.Namespace) -> None:
@@ -535,14 +494,9 @@ def _run_backtest(args: argparse.Namespace) -> None:
     _print_json(report)
 
 
-def _run_shadow(args: argparse.Namespace) -> None:
+def _run_valuation_command(args: argparse.Namespace) -> None:
     settings = get_settings().model_copy(
-        update={
-            "valuation_pipeline_mode": "shadow",
-            "shadow_llm_enabled": args.llm,
-            "shadow_force_judgment": args.force_judgment,
-            "shadow_supplemental_refresh_enabled": args.supplemental,
-        }
+        update={"force_judgment": args.force_judgment}
     )
     now = datetime.now(UTC).replace(tzinfo=None).isoformat()
     with SessionLocal() as session:
@@ -551,74 +505,14 @@ def _run_shadow(args: argparse.Namespace) -> None:
             trigger="manual",
             scope=f"instrument:{args.instrument_id}",
             status="running",
-            phase="shadow",
-            idempotency_key=f"shadow:{args.instrument_id}:{now}",
-            details={"instrument_id": args.instrument_id},
-        )
-        session.add(job)
-        session.commit()
-        report = run_shadow_audit(
-            session,
-            job,
-            settings,
-            primary_report_id=None,
-            primary_error=None,
-        )
-        job.status = (
-            "succeeded"
-            if report.get("status")
-            in {"card_completed", "model_completed", "awaiting_judgment"}
-            else "blocked"
-            if report.get("status") in {"blocked", "card_blocked"}
-            else "failed"
-        )
-        job.phase = "shadow_audit"
-        job.details = {
-            **(job.details or {}),
-            "pipeline_mode": "shadow",
-            "shadow_pipeline": report,
-        }
-        job.finished_at = datetime.now(UTC).replace(tzinfo=None)
-        session.commit()
-    payload = {
-        "job_id": job.id,
-        **report,
-    }
-    if args.out is not None:
-        _write_json(args.out, payload)
-    _print_json(payload)
-    if payload.get("status") not in {
-        "card_completed",
-        "model_completed",
-        "awaiting_judgment",
-    }:
-        raise SystemExit(2)
-
-
-def _run_new(args: argparse.Namespace) -> None:
-    settings = get_settings().model_copy(
-        update={
-            "valuation_pipeline_mode": "new",
-            "shadow_llm_enabled": args.llm,
-            "shadow_force_judgment": args.force_judgment,
-            "shadow_supplemental_refresh_enabled": args.supplemental,
-        }
-    )
-    now = datetime.now(UTC).replace(tzinfo=None).isoformat()
-    with SessionLocal() as session:
-        job = JobRun(
-            job_type="valuation_refresh",
-            trigger="manual",
-            scope=f"instrument:{args.instrument_id}",
-            status="running",
-            phase="new",
-            idempotency_key=f"new:{args.instrument_id}:{now}",
+            phase="valuing",
+            idempotency_key=f"valuation:{args.instrument_id}:{now}",
             details={"instrument_id": args.instrument_id},
         )
         session.add(job)
         session.commit()
         try:
-            report = run_new_valuation(
+            report = run_valuation(
                 session,
                 job,
                 settings,

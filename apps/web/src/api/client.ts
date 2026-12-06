@@ -312,12 +312,6 @@ export async function resumeJob(jobId: number): Promise<Job> {
   });
 }
 
-export async function pauseJob(jobId: number): Promise<Job> {
-  return request<Job>(`/api/v1/jobs/${jobId}/pause`, {
-    method: "POST",
-  });
-}
-
 export async function createInstrument(
   payload: InstrumentCreatePayload,
 ): Promise<InstrumentCreateResult> {

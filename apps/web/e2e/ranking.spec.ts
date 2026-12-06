@@ -227,17 +227,6 @@ test("keeps Ask Codex floating and collapses it when the page scrolls", async ({
   await expect(trigger).toBeVisible();
 });
 
-test("merges a legacy scenario section into the valuation range", async ({ page }) => {
-  await page.goto("/valuations/1?profile=balanced");
-
-  await expect(page.getByText("估值情景对比", { exact: false })).toHaveCount(0);
-  const range = page.locator(".range-position-chart").first();
-  await expect(range).toHaveAttribute(
-    "data-scenarios",
-    "保守 ¥4.5|中性 ¥5.3|乐观 ¥6.3",
-  );
-});
-
 test("keeps the ranking usable on a narrow screen", async ({ page }) => {
   await page.goto("/?profile=balanced");
 

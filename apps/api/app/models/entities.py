@@ -100,7 +100,7 @@ class ValuationReport(TimestampMixin, Base):
     generated_at: Mapped[datetime | None] = mapped_column(DateTime)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     schema_version: Mapped[str] = mapped_column(String(20), default="1.0")
-    source: Mapped[str] = mapped_column(String(30), default="legacy")
+    source: Mapped[str] = mapped_column(String(30), default="valuation")
     macro: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     risks: Mapped[list[str]] = mapped_column(JSON, default=list)
     missing: Mapped[list[str]] = mapped_column(JSON, default=list)

@@ -28,7 +28,6 @@ QUALITY_DIMENSION_KEYS = {
 }
 DEFAULT_ASSUMPTION_RANGES = {
     "long_term_growth": (-5.0, 20.0),
-    "required_return": (0.0, 30.0),
     "required_return_a": (0.0, 30.0),
     "required_return_h": (0.0, 30.0),
     "h_share_premium": (-5.0, 10.0),
@@ -232,7 +231,7 @@ def normalize_required_return_assumptions(
         for item in packet_summary.get("evidence_index", [])
         if isinstance(item, dict) and item.get("ref")
     }
-    source = by_key.get("required_return_a") or by_key.get("required_return")
+    source = by_key.get("required_return_a")
     evidence_refs = (
         list(source.get("evidence_refs", []))
         if source is not None

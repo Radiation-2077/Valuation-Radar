@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,19 +22,14 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_prefix: str = "/api/v1"
     database_url: str = f"sqlite:///{PROJECT_ROOT / 'storage' / 'app.db'}"
-    legacy_data_dir: Path = PROJECT_ROOT.parent / "data"
-    legacy_reports_dir: Path = PROJECT_ROOT.parent
-    legacy_common_dir: Path | None = None
     timezone: str = "Asia/Shanghai"
     codex_binary: str = "codex"
     codex_timeout_seconds: int = 1_200
     codex_model: str | None = None
     codex_debug: bool = False
     codex_trace: bool = False
-    valuation_pipeline_mode: Literal["legacy", "shadow", "new"] = "new"
-    shadow_llm_enabled: bool = False
-    shadow_force_judgment: bool = False
-    shadow_supplemental_refresh_enabled: bool = False
+    valuation_llm_enabled: bool = True
+    force_judgment: bool = False
     snapshot_max_response_bytes: int = Field(default=65_536, gt=0)
     snapshot_max_decompressed_bytes: int = Field(default=65_536, gt=0)
     financial_max_response_bytes: int = Field(default=2_097_152, gt=0)
@@ -69,7 +63,7 @@ class Settings(BaseSettings):
 
     @property
     def common_dir(self) -> Path:
-        return self.legacy_common_dir or self.storage_root / "common"
+        return self.storage_root / "common"
 
     @property
     def snapshot_limits(self) -> SnapshotLimits:

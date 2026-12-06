@@ -201,7 +201,7 @@ class InstrumentListOut(BaseModel):
 
 class InstrumentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    code: str | None = Field(default=None, min_length=5, max_length=30)
+    code: str | None = Field(default=None, min_length=5, max_length=80)
     asset_type: Literal["stock", "etf"] = "stock"
 
 
@@ -209,9 +209,9 @@ class InstrumentCreateOut(BaseModel):
     instrument_id: int
     job_id: int
     name: str
-    market: str | None
-    code: str | None
-    currency: str | None
+    market: str
+    code: str
+    currency: str
     asset_type: str
     status: str
 

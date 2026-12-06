@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import httpx
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.data.macro_sources import refresh_macro_observations
+from app.data.macro_sources import _fetch_china_10y, refresh_macro_observations
 from app.data.packet.builder import _macro_packet_facts
 from app.data.policies import RetryPolicy, SnapshotLimits
 from app.db.base import Base
@@ -20,6 +21,32 @@ LIMITS = SnapshotLimits(
     snapshot_snippet_bytes=4096,
     snapshot_retention_days=365,
 )
+
+
+def test_china_bond_uses_recent_business_day_on_weekend() -> None:
+    requested_dates: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        work_date = parse_qs(request.content.decode())["workTime"][0]
+        requested_dates.append(work_date)
+        assert work_date == "2026-12-04"
+        return httpx.Response(
+            200,
+            text="<table><tr><td>10.0y</td><td>1.56</td></tr></table>",
+            headers={"content-type": "text/html; charset=utf-8"},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = _fetch_china_10y(
+            client,
+            as_of=date(2026, 12, 6),
+            max_age_days=10,
+        )
+
+    assert result.error_code is None
+    assert result.observed_at == date(2026, 12, 4)
+    assert result.items == [("rf_cny", 1.56, "%")]
+    assert requested_dates == ["2026-12-04"]
 
 
 def test_macro_sources_persist_cn_us_rates_and_fx(tmp_path: Path) -> None:

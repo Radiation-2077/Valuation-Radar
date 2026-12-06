@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
@@ -38,6 +39,7 @@ from app.schemas.api import (
     ScoreOut,
     ValuationDetailOut,
 )
+from app.services.evidence_text import EvidenceTextFormatter
 from app.services.ranking import latest_run, stale_days
 
 
@@ -52,7 +54,42 @@ def get_ranking(
         raise HTTPException(status_code=422, detail={"message": f"未知风险偏好：{profile}"})
     run = latest_run(session, profile)
     if run is None:
-        raise HTTPException(status_code=503, detail={"message": "尚无可用排名，请先导入数据"})
+        profile_definition = PROFILES[profile]
+        stale_after = _stale_after_days(session)
+        return RankingResponse(
+            profile=profile,
+            profile_label=profile_definition.label,
+            profile_description=profile_definition.description,
+            profile_weights={
+                "margin": profile_definition.margin,
+                "base": profile_definition.base,
+                "risk": profile_definition.risk,
+                "stability": profile_definition.stability,
+            },
+            algorithm_version="empty",
+            main_board=[],
+            etfs=[],
+            excluded=[],
+            top_three=[],
+            counts={
+                "all": 0,
+                "main_board": 0,
+                "etfs": 0,
+                "excluded": 0,
+                "stale": 0,
+            },
+            freshness=FreshnessOut(
+                ranking_as_of=datetime.now(UTC).replace(tzinfo=None),
+                latest_analysis_date=None,
+                latest_price_date=None,
+                stale_after_days=stale_after,
+                stale_units=0,
+                status="empty",
+            ),
+            available_industries=[],
+            available_paths=[],
+            available_markets=[],
+        )
 
     entries = (
         session.scalars(
@@ -86,8 +123,14 @@ def get_ranking(
     latest_quotes: dict[int, QuoteObservation] = {}
     for quote in quote_rows:
         latest_quotes.setdefault(quote.listing_id, quote)
+    formatter = EvidenceTextFormatter(session)
     items = [
-        _item_from_entry(entry, stale_after, latest_quotes.get(entry.valuation_market.listing_id))
+        _item_from_entry(
+            entry,
+            stale_after,
+            latest_quotes.get(entry.valuation_market.listing_id),
+            formatter,
+        )
         for entry in entries
     ]
     all_items = list(items)
@@ -212,7 +255,8 @@ def get_valuation_detail(
         and valuation_run.previous_published_run_id is not None
         else None
     )
-    quality_payload = _quality_payload(report, instrument)
+    formatter = EvidenceTextFormatter(session)
+    quality_payload = formatter.payload(_quality_payload(report, instrument))
     raw_market = _raw_market(report, market)
     context = context_from_card(
         report.raw_card,
@@ -272,8 +316,8 @@ def get_valuation_detail(
                 if isinstance((other.downside or {}).get("max_drawdown_pct"), (int, float))
                 else None
             ),
-            downside=other.downside,
-            position=other.position,
+            downside=formatter.payload(other.downside or {}),
+            position=formatter.payload(other.position or {}),
             gauges=other.gauges,
             verdict=other.verdict,
         )
@@ -321,7 +365,7 @@ def get_valuation_detail(
         currency=market.listing.currency,
         asset_type=instrument.asset_type,
         path=instrument.path,
-        industry=instrument.industry,
+        industry=formatter.text(instrument.industry),
         analysis_date=report.analysis_date,
         generated_at=report.generated_at,
         price_date=quote.quote_date if quote else market.price_date,
@@ -330,7 +374,7 @@ def get_valuation_detail(
         cycle=CycleOut(stage=instrument.cycle_stage, position=instrument.cycle_position),
         conclusion={
             "verdict": display_label(conclusion.get("verdict")),
-            "thesis": str(conclusion.get("thesis") or ""),
+            "thesis": formatter.text(str(conclusion.get("thesis") or "")),
             "confidence": display_label(conclusion.get("confidence")),
         },
         price=current_price,
@@ -351,18 +395,20 @@ def get_valuation_detail(
         },
         gauges=market.gauges,
         expected_return=market.expected_return,
-        downside=market.downside,
-        position=market.position,
+        downside=formatter.payload(raw_market.get("downside") or {}),
+        position=formatter.payload(raw_market.get("position") or {}),
         verdict=market.verdict,
         score=score,
-        risks=report.risks,
-        missing=report.missing,
-        notes=report.notes,
+        risks=formatter.payload(report.risks),
+        missing=formatter.payload(report.missing),
+        notes=formatter.text(report.notes),
         risk_flags=entry.risk_flags if entry else rebuilt.risk_flags,
-        excluded_reasons=entry.excluded_reasons if entry else rebuilt.excluded_reasons,
+        excluded_reasons=formatter.payload(
+            entry.excluded_reasons if entry else rebuilt.excluded_reasons
+        ),
         same_company=same_company,
         macro=report.macro,
-        report_detail=report.detail_json or {},
+        report_detail=formatter.payload(report.detail_json or {}),
     )
 
 
@@ -455,6 +501,7 @@ def _item_from_entry(
     entry: RankingEntry,
     stale_after: int,
     quote: QuoteObservation | None,
+    formatter: EvidenceTextFormatter,
 ) -> RankingItemOut:
     market = entry.valuation_market
     report = market.report
@@ -471,7 +518,7 @@ def _item_from_entry(
         market=market.listing.market,
         code=market.listing.code,
         currency=market.listing.currency,
-        industry=instrument.industry,
+        industry=formatter.text(instrument.industry),
         path=instrument.path,
         analysis_date=report.analysis_date,
         stale_days=age,
@@ -484,7 +531,9 @@ def _item_from_entry(
         expected_return=market.expected_return,
         max_drawdown_pct=entry.max_drawdown_pct,
         verdict=market.verdict,
-        thesis=str((report.raw_card.get("conclusion") or {}).get("thesis") or ""),
+        thesis=formatter.text(
+            str((report.raw_card.get("conclusion") or {}).get("thesis") or "")
+        ),
         confidence=instrument.confidence,
         rank=entry.rank,
         score=ScoreOut(

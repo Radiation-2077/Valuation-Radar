@@ -751,10 +751,7 @@
       ],
       "properties": {
         "schema_version": {
-          "enum": [
-            "1.2",
-            "2.0"
-          ]
+          "const": "2.0"
         },
         "sections": {
           "type": "array",

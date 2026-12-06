@@ -210,9 +210,9 @@ export interface InstrumentCreateResult {
   instrument_id: number;
   job_id: number;
   name: string;
-  market: string | null;
-  code: string | null;
-  currency: string | null;
+  market: string;
+  code: string;
+  currency: string;
   asset_type: string;
   status: string;
 }

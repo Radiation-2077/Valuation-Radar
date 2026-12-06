@@ -337,50 +337,6 @@ test("resumes an interrupted Codex valuation job", async ({ page }) => {
   await expect(page.getByText("任务 #808 已恢复并重新排队")).toBeVisible();
 });
 
-test("pauses a running Codex valuation job", async ({ page }) => {
-  let pausedJob = 0;
-  const runningJob = {
-    id: 809,
-    job_type: "valuation_refresh",
-    trigger: "manual",
-    scope: "instrument:4",
-    status: "running",
-    phase: "valuing",
-    scheduled_for: null,
-    started_at: "2026-10-25T01:00:00",
-    finished_at: null,
-    error: "",
-    details: { instrument: "香港证券ETF" },
-    created_at: "2026-10-25T01:00:00",
-  };
-
-  await page.route("**/api/v1/jobs?limit=20", (route) =>
-    route.fulfill({ json: { items: [runningJob] } }),
-  );
-  await page.route("**/api/v1/jobs/809/pause", (route) => {
-    pausedJob = 809;
-    return route.fulfill({
-      json: {
-        ...runningJob,
-        status: "paused",
-        phase: "paused",
-        finished_at: "2026-10-25T01:05:00",
-        details: {
-          ...runningJob.details,
-          paused_from_phase: "valuing",
-        },
-      },
-    });
-  });
-
-  await page.goto("/updates");
-  const row = page.locator(".n-data-table-tr").filter({ hasText: "#809" });
-  await row.getByRole("button", { name: "暂停任务 #809" }).click();
-
-  expect(pausedJob).toBe(809);
-  await expect(page.getByText("任务 #809 已暂停")).toBeVisible();
-});
-
 test("confirms a running job deletion in one modal", async ({ page }) => {
   let deleteCalls = 0;
   const runningJob = {
@@ -570,7 +526,7 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
         ai_runs: [
           {
             id: 1,
-            status: "paused",
+            status: "completed",
             model: "test-model",
             cli_version: "codex-test",
             exit_code: -3,

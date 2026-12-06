@@ -173,8 +173,7 @@
             "synthetic",
             "live_run",
             "backtest",
-            "shadow",
-            "new"
+            "valuation"
       ]
     }
   },

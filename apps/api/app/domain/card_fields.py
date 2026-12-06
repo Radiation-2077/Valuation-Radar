@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 def display_label(value: object, default: str = "") -> str:
-    """Read a legacy string or a v1.2 code/label object for display."""
+    """Read a plain string or a code/label object for display."""
     if isinstance(value, str):
         return value or default
     if isinstance(value, dict):

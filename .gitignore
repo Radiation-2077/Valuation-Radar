@@ -24,6 +24,7 @@ storage/logs/
 storage/source_snapshots/
 storage/samples/
 storage/staging/
+storage/valuation_work/
 storage/runs/
 storage/shadow_runs/
 storage/shadow_bundles/

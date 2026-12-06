@@ -110,13 +110,13 @@ def _model_results(
             {
                 "roe": 12.0,
                 "growth": growth,
-                "required_return": 9.0,
-                "book_value_per_share": 17.3333333333,
+                "required_return": 11.5,
+                "book_value_per_share": 24.5555555556,
             },
             refs={
                 "roe": "metric:roe-normalized",
                 "growth": "assumption:long_term_growth",
-                "required_return": "assumption:required_return",
+                "required_return": "assumption:required_return_a",
                 "book_value_per_share": "fact:book-value",
             },
         ),
@@ -972,8 +972,8 @@ def test_model_cache_only_recomputes_affected_model() -> None:
                 {
                     "roe": 12.0,
                     "growth": 3.0,
-                    "required_return": 9.0,
-                    "book_value_per_share": 17.3333333333,
+                    "required_return": 11.5,
+                    "book_value_per_share": 24.5555555556,
                 }
             ),
         ),
@@ -998,8 +998,8 @@ def test_model_cache_only_recomputes_affected_model() -> None:
                 {
                     "roe": 12.0,
                     "growth": 3.2,
-                    "required_return": 9.0,
-                    "book_value_per_share": 17.3333333333,
+                    "required_return": 11.5,
+                    "book_value_per_share": 24.5555555556,
                 }
             ),
         ),

@@ -174,56 +174,6 @@ def test_resume_blocked_valuation_job(tmp_path: Path) -> None:
         app.dependency_overrides.clear()
 
 
-def test_pause_and_resume_running_valuation_job(tmp_path: Path) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'pause-job.db'}")
-    Base.metadata.create_all(engine)
-    with Session(engine) as setup:
-        instrument = Instrument(name="暂停测试标的")
-        setup.add(instrument)
-        setup.flush()
-        job = JobRun(
-            job_type="valuation_refresh",
-            trigger="manual",
-            scope=f"instrument:{instrument.id}",
-            status="running",
-            phase="valuing",
-            idempotency_key="pause-running-job",
-            started_at=datetime.now(UTC).replace(tzinfo=None)
-            - timedelta(seconds=12),
-            details={
-                "instrument": instrument.name,
-                "execution_seconds": 30,
-            },
-        )
-        setup.add(job)
-        setup.commit()
-        job_id = job.id
-
-    def override_db() -> Generator[Session, None, None]:
-        with Session(engine) as session:
-            yield session
-
-    app.dependency_overrides[get_db] = override_db
-    try:
-        client = TestClient(app)
-        paused = client.post(f"/api/v1/jobs/{job_id}/pause")
-        assert paused.status_code == 200
-        payload = paused.json()
-        assert payload["status"] == "paused"
-        assert payload["phase"] == "paused"
-        assert payload["details"]["paused_from_phase"] == "valuing"
-        assert payload["details"]["execution_seconds"] >= 41
-        assert payload["finished_at"] is not None
-
-        resumed = client.post(f"/api/v1/jobs/{job_id}/resume")
-        assert resumed.status_code == 202
-        assert resumed.json()["status"] == "queued"
-        assert resumed.json()["details"]["execution_seconds"] >= 41
-        assert "paused_from_phase" not in resumed.json()["details"]
-    finally:
-        app.dependency_overrides.clear()
-
-
 def test_delete_running_job_waits_for_worker_termination(tmp_path: Path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'delete-running-job.db'}")
     Base.metadata.create_all(engine)
@@ -344,20 +294,7 @@ def test_execution_time_accumulates_across_attempts() -> None:
         phase="valuing",
         idempotency_key="cumulative-execution-job",
         started_at=now - timedelta(seconds=15),
-        details={
-            "debug_events": [
-                {
-                    "at": "2026-10-24T16:00:00.000Z",
-                    "phase": "valuing",
-                    "message": "任务开始执行",
-                },
-                {
-                    "at": "2026-10-24T16:00:20.000Z",
-                    "phase": "paused",
-                    "message": "已暂停",
-                },
-            ]
-        },
+        details={"execution_seconds": 20},
     )
 
     assert accumulate_execution_seconds(job, now) >= 34

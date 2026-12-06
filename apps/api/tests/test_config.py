@@ -10,25 +10,13 @@ def test_relative_storage_root_resolves_from_project_root() -> None:
     assert settings.staging_dir.is_absolute()
 
 
-def test_pipeline_mode_defaults_to_new_and_allows_legacy_and_shadow() -> None:
-    assert Settings(_env_file=None).valuation_pipeline_mode == "new"
-    assert Settings(_env_file=None).shadow_llm_enabled is False
-    assert Settings(_env_file=None).shadow_force_judgment is False
-    assert Settings(_env_file=None).shadow_supplemental_refresh_enabled is False
-    assert (
-        Settings(
-            _env_file=None,
-            valuation_pipeline_mode="shadow",
-        ).valuation_pipeline_mode
-        == "shadow"
-    )
-    assert (
-        Settings(
-            _env_file=None,
-            valuation_pipeline_mode="new",
-        ).valuation_pipeline_mode
-        == "new"
-    )
+def test_valuation_settings_have_no_legacy_mode_switch() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.valuation_llm_enabled is True
+    assert settings.force_judgment is False
+    assert not hasattr(settings, "valuation_pipeline_mode")
+    assert not hasattr(settings, "shadow_llm_enabled")
 
 
 def test_snapshot_and_retry_policy_settings_are_typed() -> None:

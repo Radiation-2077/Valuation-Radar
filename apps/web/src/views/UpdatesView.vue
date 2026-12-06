@@ -43,7 +43,6 @@ import {
   fetchRejectedReviews,
   fetchReviews,
   fetchSchedule,
-  pauseJob,
   requestRevaluation,
   resumeJob,
   updateSchedule,
@@ -162,16 +161,6 @@ const resumeMutation = useMutation({
     message.error(error.message || "任务恢复失败");
   },
 });
-const pauseMutation = useMutation({
-  mutationFn: pauseJob,
-  onSuccess: async (job) => {
-    await queryClient.invalidateQueries({ queryKey: ["jobs"] });
-    message.success(`任务 #${job.id} 已暂停`);
-  },
-  onError: (error: Error) => {
-    message.error(error.message || "任务暂停失败");
-  },
-});
 const clearMutation = useMutation({
   mutationFn: clearJobs,
   onSuccess: async (result) => {
@@ -271,7 +260,6 @@ function jobLabel(status: string): string {
     failed: "失败",
     cancelled: "已取消",
     interrupted: "已中断",
-    paused: "已暂停",
     cancelling: "终止中",
   };
   return labels[status] ?? status;
@@ -282,7 +270,7 @@ function statusType(status: string): "default" | "success" | "warning" | "error"
   if (status === "partial") return "warning";
   if (status === "blocked") return "warning";
   if (status === "failed") return "error";
-  if (["interrupted", "paused", "cancelling"].includes(status)) return "warning";
+  if (["interrupted", "cancelling"].includes(status)) return "warning";
   if (["running", "queued"].includes(status)) return "info";
   return "default";
 }
@@ -320,7 +308,6 @@ function phaseLabel(value: string): string {
     failed: "失败",
     cancelled: "取消",
     interrupted: "中断",
-    paused: "暂停",
     cancelling: "终止中",
   };
   return labels[value] ?? value;
@@ -335,62 +322,14 @@ function jobActivityTime(job: Job): number {
   return serverTime(value);
 }
 
-function legacyExecutionSeconds(job: Job): number | null {
-  const events = job.details.debug_events;
-  if (!Array.isArray(events)) return null;
-  const terminalPhases = new Set([
-    "awaiting_review",
-    "cancelled",
-    "blocked",
-    "completed",
-    "failed",
-    "interrupted",
-    "paused",
-    "review_approved",
-    "review_rejected",
-  ]);
-  let startedAt: number | null = null;
-  let total = 0;
-  let sawAttempt = false;
-  for (const event of events) {
-    if (
-      typeof event !== "object" ||
-      event === null ||
-      !("at" in event) ||
-      !("phase" in event)
-    ) {
-      continue;
-    }
-    const phase = typeof event.phase === "string" ? event.phase : "";
-    const at = typeof event.at === "string" ? serverTime(event.at) : NaN;
-    if (!Number.isFinite(at)) continue;
-    if (
-      "message" in event &&
-      event.message === "任务开始执行"
-    ) {
-      startedAt = at;
-      sawAttempt = true;
-      continue;
-    }
-    if (startedAt !== null && terminalPhases.has(phase)) {
-      total += Math.max(0, (at - startedAt) / 1_000);
-      startedAt = null;
-    }
-  }
-  return sawAttempt ? total : null;
-}
-
 function durationLabel(
   job: Job,
   now = clock.value,
   withCumulativePrefix = true,
 ): string {
   const savedSeconds = detailNumber(job, "execution_seconds");
-  const legacySeconds =
-    savedSeconds === null ? legacyExecutionSeconds(job) : null;
   let totalSeconds =
     savedSeconds ??
-    legacySeconds ??
     (job.started_at && job.finished_at
       ? Math.max(
           0,
@@ -407,7 +346,6 @@ function durationLabel(
   const seconds = Math.floor(totalSeconds);
   const cumulative =
     savedSeconds !== null ||
-    legacySeconds !== null ||
     Number(job.details.resume_count ?? 0) > 0;
   let label: string;
   if (seconds < 60) {
@@ -471,42 +409,6 @@ const jobColumns = computed<DataTableColumns<Job>>(() => {
     render: (job) => phaseLabel(job.phase),
   },
   {
-    title: "影子审计",
-    key: "shadow_audit",
-    width: 96,
-    render: (job) => {
-      const shadow = job.details.shadow_pipeline;
-      if (!shadow || typeof shadow !== "object" || !("status" in shadow)) {
-        return h("span", { class: "job-action-empty" }, "—");
-      }
-      const status = String(shadow.status);
-      const succeeded = [
-        "accepted",
-        "model_completed",
-        "card_completed",
-      ].includes(status);
-      const waitingOrBlocked = [
-        "awaiting_judgment",
-        "blocked",
-        "card_blocked",
-      ].includes(status);
-      return h(
-        NTag,
-        {
-          size: "small",
-          type:
-            succeeded
-              ? "success"
-              : waitingOrBlocked
-                ? "warning"
-                : "error",
-          bordered: false,
-        },
-        { default: () => status },
-      );
-    },
-  },
-  {
     title: "运行证据",
     key: "valuation_run_id",
     width: 96,
@@ -557,23 +459,10 @@ const jobColumns = computed<DataTableColumns<Job>>(() => {
         return h("span", { class: "job-action-empty" }, "—");
       }
       if (["queued", "running"].includes(job.status)) {
-        return h(
-          NButton,
-          {
-            size: "small",
-            secondary: true,
-            type: "warning",
-            "aria-label": `暂停任务 #${job.id}`,
-            loading:
-              pauseMutation.isPending.value &&
-              pauseMutation.variables.value === job.id,
-            onClick: () => pauseMutation.mutate(job.id),
-          },
-          { default: () => "暂停" },
-        );
+        return h("span", { class: "job-action-empty" }, "—");
       }
       if (
-        !["failed", "blocked", "cancelled", "interrupted", "paused"].includes(
+        !["failed", "blocked", "cancelled", "interrupted"].includes(
           job.status,
         )
       ) {
@@ -669,15 +558,6 @@ const workflowNotice = computed<WorkflowNotice | null>(() => {
       message: `任务在${phaseText}阶段中断，累计执行 ${durationLabel(job, clock.value, false)}；可点击“恢复”继续。`,
     };
   }
-  if (job.status === "paused") {
-    const phase = job.details.paused_from_phase;
-    const phaseText = typeof phase === "string" ? phaseLabel(phase) : "当前";
-    return {
-      type: "warning",
-      title: "任务已暂停",
-      message: `任务在${phaseText}阶段暂停，累计执行 ${durationLabel(job, clock.value, false)}；可点击“恢复”继续。`,
-    };
-  }
   if (job.status === "cancelled") {
     return {
       type: "warning",
@@ -721,13 +601,12 @@ const workflowSteps = computed<WorkflowStep[]>(() => {
   const failed = ["failed", "blocked", "cancelled", "interrupted"].includes(
     job.status,
   );
-  const paused = job.status === "paused";
   const completed = ["succeeded", "partial"].includes(job.status);
 
   return titles.map((title, index) => {
     let status: WorkflowStatus = "wait";
     if (completed || index < currentIndex) status = "finish";
-    if (!completed && !paused && index === currentIndex) {
+    if (!completed && index === currentIndex) {
       status = failed ? "error" : "process";
     }
     return { title, description: descriptions[index], status };
@@ -810,9 +689,7 @@ function workflowIndex(job: Job): number {
   const phase =
     typeof job.details.failed_phase === "string"
       ? job.details.failed_phase
-      : typeof job.details.paused_from_phase === "string"
-        ? job.details.paused_from_phase
-        : job.phase;
+      : job.phase;
   if (job.job_type === "valuation_refresh") {
     if (phase === "valuing") return 1;
     if (["validating", "candidate_ready"].includes(phase)) return 2;

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -22,6 +23,7 @@ from app.models import (
     AiRun,
     Instrument,
     JobRun,
+    Listing,
     ScheduleSetting,
     ValuationReport,
     ValuationRun,
@@ -75,6 +77,7 @@ from app.services.ask_codex import (
     message_payload,
 )
 from app.services.codex_activity import build_codex_activity, extract_codex_usage
+from app.services.evidence_text import EvidenceTextFormatter
 from app.services.instruments import (
     InstrumentBusyError,
     InstrumentConflictError,
@@ -87,7 +90,6 @@ from app.services.instruments import (
 from app.services.job_events import append_job_event
 from app.services.job_lifecycle import (
     accumulate_execution_seconds,
-    pause_valuation_job,
     resume_valuation_job,
 )
 from app.services.queries import (
@@ -260,7 +262,7 @@ def valuation_runs_for_instrument(
                 status=run.status,
                 stage=run.stage,
                 replayable=run.status
-                in {"awaiting_review", "published", "shadow_completed"}
+                in {"awaiting_review", "published"}
                 and bool(run.bundle_path),
                 bundle_available=bool(run.bundle_path),
                 previous_published_run_id=previous.run_id if previous is not None else None,
@@ -417,7 +419,7 @@ def stream_ask_codex_message(
     session: SessionDep,
     executor: ExplainExecutorDep,
 ) -> StreamingResponse:
-    def event_stream():
+    def event_stream() -> Iterator[str]:
         yield _sse(
             "status",
             {"message": "正在核对本次估值的证据、公式和假设…"},
@@ -512,9 +514,9 @@ def create_instrument(
         instrument_id=instrument.id,
         job_id=job.id,
         name=instrument.name,
-        market=listing.market if listing else None,
-        code=listing.code if listing else None,
-        currency=listing.currency if listing else None,
+        market=listing.market,
+        code=listing.code,
+        currency=listing.currency,
         asset_type=instrument.asset_type,
         status=job.status,
     )
@@ -780,18 +782,6 @@ def resume_job(job_id: int, session: SessionDep) -> JobOut:
     return _job_out(job, session)
 
 
-@router.post("/jobs/{job_id}/pause", response_model=JobOut)
-def pause_job(job_id: int, session: SessionDep) -> JobOut:
-    job = session.get(JobRun, job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail={"message": "任务不存在"})
-    try:
-        job = pause_valuation_job(session, job)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
-    return _job_out(job, session)
-
-
 @router.post(
     "/instruments/{instrument_id}/data-refreshes",
     response_model=JobOut,
@@ -810,6 +800,7 @@ def request_instrument_data_refresh(
             status_code=409,
             detail={"message": "标的已归档，请先恢复后再更新数据"},
         )
+    _require_listing(session, instrument_id)
     job, _ = queue_job(
         session,
         job_type="instrument_data_refresh",
@@ -846,6 +837,7 @@ def request_revaluation(
             status_code=409,
             detail={"message": "标的已归档，请先恢复后再重新估值"},
         )
+    _require_listing(session, instrument_id)
     job, _ = queue_job(
         session,
         job_type="valuation_refresh",
@@ -857,7 +849,6 @@ def request_revaluation(
     job.details = {
         **(job.details or {}),
         "instrument": instrument.name,
-        "pipeline_mode": "new",
         "data_policy": "stored_snapshot",
     }
     session.commit()
@@ -867,7 +858,13 @@ def request_revaluation(
 
 @router.get("/reviews", response_model=ReviewListOut)
 def reviews(session: SessionDep) -> ReviewListOut:
-    return ReviewListOut(items=[_review_out(report) for report in list_review_reports(session)])
+    formatter = EvidenceTextFormatter(session)
+    return ReviewListOut(
+        items=[
+            _review_out(report, formatter)
+            for report in list_review_reports(session)
+        ]
+    )
 
 
 @router.get("/reviews/rejected", response_model=ReviewListOut)
@@ -875,9 +872,10 @@ def rejected_reviews(
     session: SessionDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> ReviewListOut:
+    formatter = EvidenceTextFormatter(session)
     return ReviewListOut(
         items=[
-            _review_out(report)
+            _review_out(report, formatter)
             for report in list_rejected_reports(session, limit=limit)
         ]
     )
@@ -964,6 +962,24 @@ def _job_out(job: JobRun, session: Session | None = None) -> JobOut:
     )
 
 
+def _require_listing(session: Session, instrument_id: int) -> None:
+    listing_id = session.scalar(
+        select(Listing.id)
+        .where(
+            Listing.instrument_id == instrument_id,
+            Listing.enabled.is_(True),
+        )
+        .limit(1)
+    )
+    if listing_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "该标的没有证券代码，请删除后使用名称和代码重新添加"
+            },
+        )
+
+
 def _ai_run_debug_out(run: AiRun, storage_root: Path) -> AiRunDebugOut:
     metadata = dict(run.metadata_json or {})
     usage = extract_codex_usage(
@@ -1018,7 +1034,6 @@ def _job_current_action(job: JobRun) -> str:
         "finalizing": "正在整理任务结果",
         "awaiting_review": "等待人工复核",
         "interrupted": "任务因服务重启中断，可恢复执行",
-        "paused": "任务已暂停，可恢复执行",
         "review_approved": "候选估值已批准并发布",
         "review_rejected": "候选估值已拒绝",
         "completed": "任务已完成",
@@ -1028,7 +1043,10 @@ def _job_current_action(job: JobRun) -> str:
     return actions.get(job.phase, f"当前阶段：{job.phase}")
 
 
-def _review_out(report: ValuationReport) -> ReviewOut:
+def _review_out(
+    report: ValuationReport,
+    formatter: EvidenceTextFormatter,
+) -> ReviewOut:
     conclusion = report.raw_card.get("conclusion") or {}
     return ReviewOut(
         report_id=report.id,
@@ -1036,7 +1054,7 @@ def _review_out(report: ValuationReport) -> ReviewOut:
         name=report.instrument.name,
         analysis_date=report.analysis_date,
         generated_at=report.generated_at,
-        thesis=str(conclusion.get("thesis") or ""),
+        thesis=formatter.text(str(conclusion.get("thesis") or "")),
         confidence=confidence_label(conclusion.get("confidence"), ""),
         markets=[
             ReviewMarketOut(

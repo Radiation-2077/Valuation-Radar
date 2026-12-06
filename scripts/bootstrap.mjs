@@ -5,7 +5,6 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  readFileSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,14 +100,6 @@ function findPython() {
   );
 }
 
-function envValue(text, key) {
-  const match = text.match(new RegExp(`^${key}=(.*)$`, "m"));
-  if (!match) {
-    return null;
-  }
-  return match[1].trim().replace(/^(['"])(.*)\1$/, "$2");
-}
-
 function main() {
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   if (nodeMajor < 22) {
@@ -158,24 +149,6 @@ function main() {
     "upgrade",
     "head",
   ]);
-
-  const envText = existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
-  const configuredDataDir = envValue(envText, "LEGACY_DATA_DIR") || "../data";
-  const dataDir = path.isAbsolute(configuredDataDir)
-    ? configuredDataDir
-    : path.resolve(root, configuredDataDir);
-  if (existsSync(dataDir)) {
-    console.log(`Importing legacy cards from ${dataDir}`);
-    runPython([
-      "-m",
-      "app.cli",
-      "import-legacy",
-      "--data-dir",
-      dataDir,
-    ]);
-  } else {
-    console.log(`Skipping legacy import: ${dataDir} does not exist`);
-  }
 
   console.log("\nBootstrap complete. Start the development services with:");
   console.log("  pnpm dev");

@@ -1,21 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import date
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from app.data.listing_resolver import ListingCandidate
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.models import Instrument, JobRun, Listing
-from app.services.revaluation import _prompt
+from app.services import instruments as instrument_service
 
 
-def test_create_instrument_queues_valuation(tmp_path: Path) -> None:
+def test_create_instrument_queues_valuation(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'instruments.db'}")
     Base.metadata.create_all(engine)
 
@@ -24,6 +27,14 @@ def test_create_instrument_queues_valuation(tmp_path: Path) -> None:
             yield session
 
     app.dependency_overrides[get_db] = override_db
+    monkeypatch.setattr(
+        instrument_service,
+        "resolve_listing_by_name",
+        lambda name, asset_type: [
+            ListingCandidate(name, "A", "600000.SH", "CNY"),
+            ListingCandidate(name, "H", "00939.HK", "HKD"),
+        ],
+    )
     try:
         client = TestClient(app)
         response = client.post(
@@ -62,8 +73,7 @@ def test_create_instrument_queues_valuation(tmp_path: Path) -> None:
             json={"name": "仅名称标的", "asset_type": "stock"},
         )
         assert no_code.status_code == 202
-        assert no_code.json()["market"] is None
-        assert no_code.json()["code"] is None
+        assert no_code.json()["code"] == "600000.SH"
 
         invalid = client.post(
             "/api/v1/instruments",
@@ -121,35 +131,56 @@ def test_create_instrument_queues_valuation(tmp_path: Path) -> None:
         app.dependency_overrides.clear()
 
 
-def test_name_only_prompt_requires_dual_market_discovery() -> None:
-    prompt = _prompt(
-        Instrument(name="示例公司", asset_type="stock", path="stable"),
-        {"listings": []},
-        date(2026, 10, 24),
-        "示例公司_2026-10-24.json",
-        has_previous_card=False,
-    )
+def test_empty_database_returns_empty_ranking(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'empty-ranking.db'}")
+    Base.metadata.create_all(engine)
 
-    assert "按标的名检索上市代码" in prompt
-    assert "A/H 两地上市" in prompt
-    assert "默认完整调研两个市场" in prompt
-    assert "industry_lifecycle" in prompt
-    assert "industry_cycle" in prompt
-    assert "substitution" in prompt
-    assert "explanation" in prompt
+    def override_db() -> Generator[Session, None, None]:
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        response = TestClient(app).get(
+            "/api/v1/rankings",
+            params={"profile": "balanced"},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["counts"]["all"] == 0
+        assert payload["main_board"] == []
+        assert payload["freshness"]["status"] == "empty"
+    finally:
+        app.dependency_overrides.clear()
 
 
-def test_single_side_code_prompt_still_requires_dual_market_check() -> None:
-    prompt = _prompt(
-        Instrument(name="示例公司", asset_type="stock", path="stable"),
-        {"listings": [{"market": "A", "code": "600000.SH"}]},
-        date(2026, 10, 24),
-        "示例公司_2026-10-24.json",
-        has_previous_card=True,
-    )
+def test_task_creation_rejects_instrument_without_listing(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'missing-listing.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as setup:
+        instrument = Instrument(name="无代码标的")
+        setup.add(instrument)
+        setup.commit()
+        instrument_id = instrument.id
 
-    assert "仍须核实是否存在另一地上市" in prompt
-    assert "A/H 两地上市，默认完整调研两个市场" in prompt
+    def override_db() -> Generator[Session, None, None]:
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        client = TestClient(app)
+        revaluation = client.post(
+            f"/api/v1/instruments/{instrument_id}/revaluations"
+        )
+        data_refresh = client.post(
+            f"/api/v1/instruments/{instrument_id}/data-refreshes"
+        )
+        assert revaluation.status_code == 409
+        assert data_refresh.status_code == 409
+        assert "没有证券代码" in revaluation.json()["detail"]["message"]
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_instrument_tasks_split_data_refresh_and_revaluation(
@@ -200,7 +231,6 @@ def test_instrument_tasks_split_data_refresh_and_revaluation(
         assert revaluation.status_code == 202
         revaluation_job = revaluation.json()
         assert revaluation_job["job_type"] == "valuation_refresh"
-        assert revaluation_job["details"]["pipeline_mode"] == "new"
         assert revaluation_job["details"]["data_policy"] == "stored_snapshot"
     finally:
         app.dependency_overrides.clear()

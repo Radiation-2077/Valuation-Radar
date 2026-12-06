@@ -255,6 +255,10 @@ def classify_path(instrument: object) -> str:
 
 def requirements_for(path: str) -> tuple[MetricRequirement, ...]:
     try:
-        return PATH_REQUIREMENTS[path]
+        requirements = PATH_REQUIREMENTS[path]
     except KeyError as exc:
         raise ValueError(f"unsupported valuation path: {path}") from exc
+    unique: dict[str, MetricRequirement] = {}
+    for requirement in requirements:
+        unique.setdefault(requirement.metric_code, requirement)
+    return tuple(unique.values())

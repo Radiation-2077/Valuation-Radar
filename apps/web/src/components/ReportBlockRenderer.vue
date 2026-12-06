@@ -213,13 +213,6 @@ function scenarioBarProps(block: ReportDetailBlock): Array<{
   highlight: boolean;
 }> {
   const items = blockObjects(block, "items");
-  if ("height" in (items[0] ?? {})) {
-    return items.map((item) => ({
-      label: itemString(item, "label"),
-      height: itemNumber(item, "height"),
-      highlight: itemBoolean(item, "highlight"),
-    }));
-  }
   return items.map((item, index) => ({
     label: `${itemString(item, "label")} ${priceText(item.price, block.currency)}`,
     height: 55 + index * 22,
@@ -235,14 +228,6 @@ function positionTierProps(block: ReportDetailBlock): Array<{
   condition?: string;
 }> {
   return blockObjects(block, "items").map((item, index) => {
-    const legacyTitle = itemString(item, "title");
-    if (legacyTitle) {
-      return {
-        title: legacyTitle,
-        body: itemString(item, "body"),
-        active: itemBoolean(item, "active"),
-      };
-    }
     return {
       title: `第 ${itemNumber(item, "level") || index + 1} 档 · ${triggerTypeLabel(itemString(item, "trigger_type"))} · ${priceText(item.price, block.currency)}`,
       body: `${itemString(item, "condition")} · 计划买入 ${formatPercent(itemNumber(item, "allocation_pct"))}${itemBoolean(item, "active") ? " · 当前执行" : ""}`,
@@ -260,14 +245,6 @@ function returnStackProps(block: ReportDetailBlock): Array<{
   valuePct?: number;
 }> {
   const items = blockObjects(block, "items");
-  const legacy = items.some((item) => numberValue(item.width) !== null);
-  if (legacy) {
-    return items.map((item) => ({
-      label: itemString(item, "label"),
-      width: itemNumber(item, "width"),
-      color: itemString(item, "color") || "#80c7ff",
-    }));
-  }
   const absoluteTotal = items.reduce(
     (sum, item) => sum + Math.abs(numberValue(item.value_pct) ?? 0),
     0,

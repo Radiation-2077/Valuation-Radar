@@ -94,15 +94,6 @@
       ]
     },
     {
-      "key": "required_return",
-      "value": 9.0,
-      "unit": "%",
-      "reason": "按长期无风险利率和权益风险溢价确定",
-      "evidence_refs": [
-        "fact:roe"
-      ]
-    },
-    {
       "key": "required_return_a",
       "value": 11.5,
       "unit": "%",

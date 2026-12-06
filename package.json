@@ -26,8 +26,7 @@
     "lint": "pnpm lint:api && pnpm lint:web",
     "lint:api": "node scripts/python.mjs -m ruff check apps/api",
     "lint:web": "pnpm --dir apps/web lint",
-    "db:migrate": "node scripts/python.mjs -m alembic -c apps/api/alembic.ini upgrade head",
-    "import:legacy": "node scripts/python.mjs -m app.cli import-legacy --data-dir ../data"
+    "db:migrate": "node scripts/python.mjs -m alembic -c apps/api/alembic.ini upgrade head"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

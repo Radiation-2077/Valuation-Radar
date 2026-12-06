@@ -10,19 +10,7 @@ from app.models import AiRun, Instrument, JobRun
 from app.services.job_events import append_job_event
 
 RESUMABLE_VALUATION_STATUSES = frozenset(
-    {"failed", "blocked", "cancelled", "interrupted", "paused"}
-)
-TERMINAL_EXECUTION_PHASES = frozenset(
-    {
-        "awaiting_review",
-        "cancelled",
-        "completed",
-        "failed",
-        "interrupted",
-        "paused",
-        "review_approved",
-        "review_rejected",
-    }
+    {"failed", "blocked", "cancelled", "interrupted"}
 )
 
 
@@ -32,37 +20,13 @@ def accumulate_execution_seconds(job: JobRun, ended_at: datetime | None = None) 
     total = (
         float(previous)
         if isinstance(previous, (int, float))
-        else _legacy_execution_seconds(details)
+        else 0.0
     )
     if job.started_at is not None:
         end = ended_at or datetime.now(UTC).replace(tzinfo=None)
         total += max((end - job.started_at).total_seconds(), 0)
     details["execution_seconds"] = round(total, 3)
     job.details = details
-    return total
-
-
-def _legacy_execution_seconds(details: dict[str, object]) -> float:
-    events = details.get("debug_events")
-    if not isinstance(events, list):
-        return 0.0
-    started_at: datetime | None = None
-    total = 0.0
-    for event in events:
-        if not isinstance(event, dict):
-            continue
-        phase = event.get("phase")
-        timestamp = event.get("at")
-        if not isinstance(phase, str) or not isinstance(timestamp, str):
-            continue
-        at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-        if at.tzinfo is not None:
-            at = at.astimezone(UTC).replace(tzinfo=None)
-        if event.get("message") == "任务开始执行":
-            started_at = at
-        elif started_at is not None and phase in TERMINAL_EXECUTION_PHASES:
-            total += max((at - started_at).total_seconds(), 0)
-            started_at = None
     return total
 
 
@@ -181,7 +145,6 @@ def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
         "error_json",
         "failed_phase",
         "interrupted_at",
-        "paused_from_phase",
         "report_id",
         "review_required",
         "review_status",
@@ -198,28 +161,6 @@ def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
     job.error_json = None
     job.details = details
     append_job_event(job, "queued", "任务已恢复，等待 worker 重新执行")
-    session.commit()
-    session.refresh(job)
-    return job
-
-
-def pause_valuation_job(session: Session, job: JobRun) -> JobRun:
-    if job.job_type != "valuation_refresh":
-        raise ValueError("只有 Codex 估值任务支持暂停")
-    if job.status not in {"queued", "running"}:
-        raise ValueError("当前任务状态不能暂停")
-
-    previous_phase = job.phase
-    now = datetime.now(UTC).replace(tzinfo=None)
-    accumulate_execution_seconds(job, now)
-    job.status = "paused"
-    job.phase = "paused"
-    job.finished_at = now
-    job.details = {
-        **(job.details or {}),
-        "paused_from_phase": previous_phase,
-    }
-    append_job_event(job, "paused", "已请求暂停，Codex 子进程正在停止")
     session.commit()
     session.refresh(job)
     return job

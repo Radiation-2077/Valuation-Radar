@@ -24,7 +24,7 @@ test("adds an instrument and queues a valuation job", async ({ page }) => {
   await page.getByRole("button", { name: "添加标的" }).click();
   await page.getByPlaceholder("例如：招商银行").fill("测试银行");
   await page
-    .getByPlaceholder("不记得可留空：600036.SH、sh600036、00700.HK")
+    .getByPlaceholder("600036.SH 或 600036.SH,03968.HK")
     .fill("600036.SH");
   await page.getByRole("button", { name: "添加并开始估值" }).click();
 
@@ -33,10 +33,10 @@ test("adds an instrument and queues a valuation job", async ({ page }) => {
     code: "600036.SH",
     asset_type: "stock",
   });
-  await expect(page.getByText("Codex 任务 #42 已排队", { exact: false })).toBeVisible();
+  await expect(page.getByText("估值任务 #42 已排队", { exact: false })).toBeVisible();
 });
 
-test("allows submitting only a name so Codex can discover the listing market", async ({
+test("resolves listings from a unique name before creating a valuation job", async ({
   page,
 }) => {
   let submitted: Record<string, unknown> | null = null;
@@ -48,10 +48,10 @@ test("allows submitting only a name so Codex can discover the listing market", a
       body: JSON.stringify({
         instrument_id: 8,
         job_id: 43,
-        name: "仅名称标的",
-        market: null,
-        code: null,
-        currency: null,
+        name: "招商银行",
+        market: "A",
+        code: "600036.SH",
+        currency: "CNY",
         asset_type: "stock",
         status: "queued",
       }),
@@ -60,12 +60,12 @@ test("allows submitting only a name so Codex can discover the listing market", a
 
   await page.goto("/");
   await page.getByRole("button", { name: "添加标的" }).click();
-  await page.getByPlaceholder("例如：招商银行").fill("仅名称标的");
+  await page.getByPlaceholder("例如：招商银行").fill("招商银行");
   await page.getByRole("button", { name: "添加并开始估值" }).click();
 
   expect(submitted).toEqual({
-    name: "仅名称标的",
+    name: "招商银行",
     asset_type: "stock",
   });
-  await expect(page.getByText("Codex 任务 #43 已排队", { exact: false })).toBeVisible();
+  await expect(page.getByText("估值任务 #43 已排队", { exact: false })).toBeVisible();
 });

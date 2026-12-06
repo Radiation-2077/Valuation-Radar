@@ -4,7 +4,6 @@ import json
 from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -42,13 +41,10 @@ from app.models import (
     QuoteObservation,
     RankingEntry,
     SourceSnapshot,
-    ValuationReport,
     ValuationRun,
 )
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
-from app.services.pipeline import run_new_valuation, run_valuation_with_shadow
-from app.services.revaluation import ValuationBlocked
-from app.valuation.replay import replay_publication
+from app.services.pipeline import run_valuation
 
 EASTMONEY_FIXTURES = Path(__file__).parent / "fixtures" / "eastmoney"
 REPORT_FILES = {
@@ -338,6 +334,9 @@ def test_path_requirements_are_explicit() -> None:
         requirement.metric_code for requirement in requirements_for("financial")
     }
     assert {"revenue", "net_profit_parent", "roe_weighted"} <= financial_codes
+    for path in ("financial", "stable", "cyclical", "etf"):
+        codes = [item.metric_code for item in requirements_for(path)]
+        assert len(codes) == len(set(codes))
 
 
 def test_common_metrics() -> None:
@@ -398,8 +397,9 @@ def test_prepare_valuation_cli_writes_artifacts(
     monkeypatch.setattr(
         "sys.argv",
         [
+            "valuation-api",
             "valuation",
-            "prepare-valuation",
+            "prepare",
             "--instrument-id",
             str(instrument.id),
             "--as-of",
@@ -532,47 +532,8 @@ def test_backtest_uses_historical_universe_and_never_future_facts(
     assert position["net_return_pct"] < position["gross_return_pct"]
 
 
-def test_shadow_pipeline_writes_audit_without_candidate_or_ranking(
-    tmp_path: Path,
-) -> None:
-    session, instrument = create_dataset(tmp_path)
-    job = JobRun(
-        job_type="valuation_refresh",
-        trigger="manual",
-        scope=f"instrument:{instrument.id}",
-        status="running",
-        phase="valuing",
-        idempotency_key="shadow-audit",
-    )
-    session.add(job)
-    session.commit()
-    report = SimpleNamespace(id=999)
-    result = run_valuation_with_shadow(
-        session,
-        job,
-        Settings(
-            storage_root=tmp_path,
-            valuation_pipeline_mode="shadow",
-        ),
-        legacy_runner=lambda _session, _job, _settings: report,
-    )
-    assert result is report
-    session.refresh(job)
-    shadow = job.details["shadow_pipeline"]
-    assert job.details["pipeline_mode"] == "shadow"
-    assert shadow["status"] == "awaiting_judgment"
-    assert shadow["judgment_status"] == "awaiting_judgment"
-    assert shadow["model_status"] == "not_run"
-    assert shadow["candidate_created"] is False
-    assert shadow["ranking_modified"] is False
-    assert shadow["supplemental_refresh"]["enabled"] is False
-    assert shadow["primary_report_id"] == 999
-    assert (Path(shadow["artifact_dir"]) / "shadow_result.json").is_file()
-    assert (Path(shadow["artifact_dir"]) / "valuation_packet.json").is_file()
-    assert session.query(ValuationReport).count() == 0
 
-
-class FakeShadowJudgmentExecutor:
+class FakeJudgmentExecutor:
     def run(
         self,
         *,
@@ -628,228 +589,7 @@ class FakeShadowJudgmentExecutor:
         )
 
 
-def test_shadow_pipeline_runs_judgment_and_selected_models_without_candidate(
-    tmp_path: Path,
-) -> None:
-    session, instrument = create_dataset(tmp_path)
-    job = JobRun(
-        job_type="valuation_refresh",
-        trigger="manual",
-        scope=f"instrument:{instrument.id}",
-        status="running",
-        phase="valuing",
-        idempotency_key="shadow-model-audit",
-    )
-    session.add(job)
-    session.commit()
-    report = SimpleNamespace(id=1000)
-    result = run_valuation_with_shadow(
-        session,
-        job,
-        Settings(
-            storage_root=tmp_path,
-            valuation_pipeline_mode="shadow",
-            shadow_llm_enabled=True,
-        ),
-        legacy_runner=lambda _session, _job, _settings: report,
-        judgment_executor=FakeShadowJudgmentExecutor(),
-    )
-    assert result is report
-    session.refresh(job)
-    shadow = job.details["shadow_pipeline"]
-    assert shadow["status"] == "card_blocked"
-    assert shadow["judgment_status"] == "completed"
-    assert shadow["model_status"] == "completed"
-    assert "pb_roe" in shadow["model_ids"]
-    assert shadow["card_status"] == "blocked"
-    indexed = session.scalar(
-        select(ValuationRun).where(
-            ValuationRun.run_id == shadow["valuation_run_id"]
-        )
-    )
-    assert indexed is not None
-    assert indexed.status == "shadow_card_blocked"
-    assert job.related_valuation_run_id == indexed.id
-    assert shadow["llm_calls"] == 1
-    assert shadow["candidate_created"] is False
-    assert (Path(shadow["artifact_dir"]) / "llm_judgment.json").is_file()
-    assert (Path(shadow["artifact_dir"]) / "model_results.json").is_file()
-    assert (Path(shadow["artifact_dir"]) / "calculation_trace.json").is_file()
-    assert (Path(shadow["artifact_dir"]) / "shadow_card_errors.json").is_file()
-    assert session.query(ValuationReport).count() == 0
-
-
-def test_shadow_pipeline_assembles_complete_card_without_publishing(
-    tmp_path: Path,
-) -> None:
-    session, instrument = create_dataset(tmp_path)
-    listing = session.scalar(
-        select(Listing).where(Listing.instrument_id == instrument.id)
-    )
-    h_listing = Listing(
-        instrument_id=instrument.id,
-        market="H",
-        code="03968.HK",
-        currency="HKD",
-    )
-    session.add(h_listing)
-    session.flush()
-    quote = session.scalar(
-        select(QuoteObservation).where(QuoteObservation.listing_id == listing.id)
-    )
-    assert quote is not None
-    for index, (metric_code, unit, value, period_type) in enumerate(
-        (
-            ("valuation.pe_ttm", "x", 7.02, "point_in_time"),
-            ("dividend.yield_after_tax", "%", 4.2, "point_in_time"),
-            ("dividend.cash_per_share_pretax", "CNY/share", 1.2, "point_in_time"),
-            ("eps_basic", "CNY/share", 5.8, "ytd"),
-            ("valuation.pb_percentile", "%", 30.0, "point_in_time"),
-        ),
-        start=1,
-    ):
-        session.add(
-            FactObservation(
-                fact_key=f"shadow-card-{index}",
-                instrument_id=instrument.id,
-                provider="test",
-                adapter_id="shadow.card",
-                metric_code=metric_code,
-                period_start=None,
-                period_end=AS_OF,
-                period_type=period_type,
-                frequency="daily",
-                basis="reported",
-                currency="CNY",
-                unit=unit,
-                numeric_value=value,
-                observed_at=AS_OF,
-                available_at=AS_OF,
-                available_at_basis="fetched_at",
-                backtest_eligible=True,
-                source_snapshot_id=quote.source_snapshot_id,
-                source_attempt_id=quote.source_attempt_id,
-                source_locator=f"shadow.{metric_code}",
-                parser_version="shadow.card.1.0.0",
-                quality_status="verified",
-            )
-        )
-    for key, value, unit in (
-        ("rf_cny", 1.65, "%"),
-        ("rf_usd", 4.2, "%"),
-        ("usd_cny", 7.1, "CNY/USD"),
-        ("hkd_cny", 0.91, "CNY/HKD"),
-    ):
-        session.add(
-            MacroObservation(
-                key=key,
-                as_of=AS_OF,
-                observed_at=datetime.combine(AS_OF, datetime.min.time()),
-                value=value,
-                unit=unit,
-                source="test.macro",
-                raw={},
-            )
-        )
-    session.add(
-        QuoteObservation(
-            listing_id=h_listing.id,
-            observed_at=datetime.combine(AS_OF, datetime.min.time()),
-            quote_date=AS_OF,
-            price=48.0,
-            previous_close=47.5,
-            change_pct=1.05,
-            pe=6.5,
-            pb=0.82,
-            source="tencent",
-            source_name="招商银行H",
-            source_snapshot_id=quote.source_snapshot_id,
-            source_attempt_id=quote.source_attempt_id,
-            raw={},
-        )
-    )
-    session.add(
-        FactObservation(
-            fact_key="shadow-card-h-percentile",
-            instrument_id=instrument.id,
-            provider="test",
-            adapter_id="shadow.card",
-            metric_code="valuation.h.pb_percentile",
-            period_start=None,
-            period_end=AS_OF,
-            period_type="point_in_time",
-            frequency="daily",
-            basis="reported",
-            currency="HKD",
-            unit="%",
-            numeric_value=40.0,
-            observed_at=AS_OF,
-            available_at=AS_OF,
-            available_at_basis="fetched_at",
-            backtest_eligible=True,
-            source_snapshot_id=quote.source_snapshot_id,
-            source_attempt_id=quote.source_attempt_id,
-            source_locator="shadow.h.pb_percentile",
-            parser_version="shadow.card.1.0.0",
-            quality_status="verified",
-        )
-    )
-    job = JobRun(
-        job_type="valuation_refresh",
-        trigger="manual",
-        scope=f"instrument:{instrument.id}",
-        status="running",
-        phase="valuing",
-        idempotency_key="shadow-card-complete",
-    )
-    session.add(job)
-    session.commit()
-    report = SimpleNamespace(id=1001)
-    run_valuation_with_shadow(
-        session,
-        job,
-        Settings(
-            storage_root=tmp_path,
-            valuation_pipeline_mode="shadow",
-            shadow_llm_enabled=True,
-        ),
-        legacy_runner=lambda _session, _job, _settings: report,
-        judgment_executor=FakeShadowJudgmentExecutor(),
-    )
-    session.refresh(job)
-    shadow = job.details["shadow_pipeline"]
-    assert shadow["status"] == "card_completed"
-    assert shadow["card_status"] == "completed"
-    artifact_dir = Path(shadow["artifact_dir"])
-    assert (artifact_dir / "card_assembly_input.json").is_file()
-    assert (artifact_dir / "card.json").is_file()
-    assert (artifact_dir / "validation_report.json").is_file()
-    bundle = shadow["bundle"]
-    assert bundle["status"] == "completed"
-    replay = replay_publication(
-        tmp_path / bundle["path"],
-        output_dir=tmp_path / "shadow-replay",
-    )
-    assert replay.report["status"] == "passed"
-    assert replay.card == json.loads(
-        (artifact_dir / "card.json").read_text(encoding="utf-8")
-    )
-    assert shadow["replayable"] is True
-    indexed = session.scalar(
-        select(ValuationRun).where(
-            ValuationRun.run_id == shadow["valuation_run_id"]
-        )
-    )
-    assert indexed is not None
-    assert indexed.status == "shadow_completed"
-    assert indexed.bundle_sha256 == bundle["sha256"]
-    assert job.related_valuation_run_id == indexed.id
-    assert shadow["candidate_created"] is False
-    assert shadow["ranking_modified"] is False
-    assert session.query(ValuationReport).count() == 0
-
-
-def test_new_mode_publishes_candidate_without_ranking_until_review(
+def test_valuation_publishes_candidate_without_ranking_until_review(
     tmp_path: Path,
 ) -> None:
     session, instrument = create_dataset(tmp_path)
@@ -923,19 +663,18 @@ def test_new_mode_publishes_candidate_without_ranking_until_review(
     session.add(job)
     session.commit()
 
-    report = run_new_valuation(
+    report = run_valuation(
         session,
         job,
         Settings(
             storage_root=tmp_path,
-            valuation_pipeline_mode="new",
-            shadow_llm_enabled=True,
+            valuation_llm_enabled=True,
         ),
-        judgment_executor=FakeShadowJudgmentExecutor(),
+        judgment_executor=FakeJudgmentExecutor(),
     )
     session.refresh(job)
     assert report.status == "needs_review"
-    assert report.source == "new"
+    assert report.source == "valuation"
     assert job.details["data_policy"] == "stored_snapshot"
     run = session.get(ValuationRun, report.valuation_run_id)
     assert run is not None
@@ -955,45 +694,6 @@ def test_new_mode_publishes_candidate_without_ranking_until_review(
     assert a_metrics["outputs"]["dividend_yield_after_tax"] == pytest.approx(
         1.2 / quote.price * 100
     )
-    assert job.details["pipeline_mode"] == "new"
-    assert job.details["new_pipeline"]["candidate_created"] is True
-    assert job.details["new_pipeline"]["ranking_modified"] is False
+    assert job.details["valuation_pipeline"]["candidate_created"] is True
+    assert job.details["valuation_pipeline"]["ranking_modified"] is False
     assert session.query(RankingEntry).count() == 0
-
-
-def test_shadow_audit_preserves_primary_block_without_creating_candidate(
-    tmp_path: Path,
-) -> None:
-    session, instrument = create_dataset(tmp_path)
-    job = JobRun(
-        job_type="valuation_refresh",
-        trigger="manual",
-        scope=f"instrument:{instrument.id}",
-        status="running",
-        phase="valuing",
-        idempotency_key="shadow-blocked",
-    )
-    session.add(job)
-    session.commit()
-
-    def blocked_legacy(_session, _job, _settings):
-        raise ValuationBlocked(
-            "primary legacy blocked",
-            error_code="source_timeout",
-        )
-
-    with pytest.raises(ValuationBlocked, match="primary legacy blocked"):
-        run_valuation_with_shadow(
-            session,
-            job,
-            Settings(
-                storage_root=tmp_path,
-                valuation_pipeline_mode="shadow",
-            ),
-            legacy_runner=blocked_legacy,
-        )
-    session.refresh(job)
-    shadow = job.details["shadow_pipeline"]
-    assert shadow["primary_error"] == "primary legacy blocked"
-    assert shadow["candidate_created"] is False
-    assert session.query(ValuationReport).count() == 0

@@ -97,9 +97,12 @@ def validate_candidate_for_approval(
     *,
     storage_root: Path,
     report: ValuationReport,
-) -> ValuationRun | None:
+) -> ValuationRun:
     if report.valuation_run_id is None:
-        return None
+        raise PublicationError(
+            "valuation_run_missing",
+            "candidate report has no valuation run",
+        )
     run = session.get(ValuationRun, report.valuation_run_id)
     if run is None:
         raise PublicationError(

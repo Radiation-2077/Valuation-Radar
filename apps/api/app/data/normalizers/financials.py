@@ -497,7 +497,7 @@ def ttm_value(
 
 def _fields_for_report(
     report_name: str,
-) -> tuple[tuple[str, str, str], ...]:
+) -> tuple[tuple[str, str, str, float], ...]:
     if report_name == "RPT_F10_FINANCE_MAINFINADATA":
         return INDICATOR_METRICS
     if report_name == "RPT_DMSK_FN_INCOME":

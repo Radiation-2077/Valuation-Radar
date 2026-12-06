@@ -17,15 +17,10 @@ from app.services.job_lifecycle import (
     accumulate_execution_seconds,
     recover_interrupted_jobs,
 )
-from app.services.pipeline import run_new_valuation, run_valuation_with_shadow
+from app.services.pipeline import run_valuation
 from app.services.refresh import RefreshSummary, refresh_market_data
-from app.services.revaluation import (
-    ValuationBlocked,
-    ValuationPaused,
-    ValuationStopped,
-    run_valuation_refresh,
-)
 from app.services.schedule import scheduler_tick
+from app.services.valuation_errors import ValuationBlocked
 
 
 def process_next_job() -> bool:
@@ -50,7 +45,7 @@ def process_next_job() -> bool:
             nonlocal current_phase
             current_phase = phase
             live = session.get(JobRun, job_id)
-            if live is None or live.status in {"cancelled", "paused"}:
+            if live is None or live.status == "cancelled":
                 return
             if live.phase != phase:
                 append_job_event(live, phase, _phase_message(phase))
@@ -59,15 +54,15 @@ def process_next_job() -> bool:
 
         try:
             if job.job_type == "instrument_data_refresh":
-                summary = refresh_instrument_data(
+                instrument_summary = refresh_instrument_data(
                     session,
                     settings=get_settings(),
                     instrument_id=_instrument_id(job.scope),
                     run_id=f"instrument-data:{job_id}",
                     on_phase=update_phase,
                 )
-                details = summary
-                job.status = summary["status"]
+                details = instrument_summary
+                job.status = instrument_summary["status"]
                 job.details = {**job.details, **details}
                 append_job_event(
                     job,
@@ -79,48 +74,39 @@ def process_next_job() -> bool:
                     ),
                 )
             elif job.job_type == "market_refresh":
-                summary = refresh_market_data(
+                market_summary = refresh_market_data(
                     session,
                     get_settings(),
                     on_phase=update_phase,
                     run_id=f"market-refresh:{job_id}",
                 )
-                details = _market_refresh_details(summary)
-                if summary.quotes_fetched == 0:
+                details = _market_refresh_details(market_summary)
+                if market_summary.quotes_fetched == 0:
                     current_phase = "fetching"
-                    diagnostic = "；".join(summary.quote_errors) or "行情源未返回有效报价"
+                    diagnostic = (
+                        "；".join(market_summary.quote_errors)
+                        or "行情源未返回有效报价"
+                    )
                     raise RuntimeError(f"本轮没有取得任何有效行情：{diagnostic}")
                 update_phase("finalizing")
-                job.status = "partial" if summary.quote_errors else "succeeded"
+                job.status = (
+                    "partial" if market_summary.quote_errors else "succeeded"
+                )
                 job.details = {**job.details, **details}
                 append_job_event(job, "completed", "任务完成")
             elif job.job_type == "valuation_refresh":
                 settings = get_settings()
-                pipeline_mode = str(
-                    (job.details or {}).get("pipeline_mode")
-                    or settings.valuation_pipeline_mode
+                report = run_valuation(
+                    session,
+                    job,
+                    settings,
+                    data_policy=str(
+                        (job.details or {}).get(
+                            "data_policy",
+                            "stored_snapshot",
+                        )
+                    ),
                 )
-                if pipeline_mode == "shadow":
-                    report = run_valuation_with_shadow(
-                        session,
-                        job,
-                        settings,
-                        legacy_runner=run_valuation_refresh,
-                    )
-                elif pipeline_mode == "new":
-                    report = run_new_valuation(
-                        session,
-                        job,
-                        settings,
-                        data_policy=str(
-                            (job.details or {}).get(
-                                "data_policy",
-                                "stored_snapshot",
-                            )
-                        ),
-                    )
-                else:
-                    report = run_valuation_refresh(session, job, settings)
                 job.status = "succeeded"
                 details = {
                     "report_id": report.id,
@@ -135,22 +121,6 @@ def process_next_job() -> bool:
             accumulate_execution_seconds(job, job.finished_at)
             session.commit()
             print(json.dumps({"job_id": job_id, **details}, ensure_ascii=False), flush=True)
-        except ValuationPaused as exc:
-            session.rollback()
-            paused = session.get(JobRun, job_id)
-            if paused is not None:
-                paused.finished_at = datetime.now(UTC).replace(tzinfo=None)
-                session.commit()
-            print(f"job {job_id} paused: {exc}", flush=True)
-        except ValuationStopped as exc:
-            session.rollback()
-            stopped = session.get(JobRun, job_id)
-            if stopped is not None:
-                stopped.status = "cancelled"
-                stopped.phase = "cancelled"
-                stopped.finished_at = datetime.now(UTC).replace(tzinfo=None)
-                session.commit()
-            print(f"job {job_id} stopped: {exc}", flush=True)
         except ValuationBlocked as exc:
             session.rollback()
             blocked = session.get(JobRun, job_id)
@@ -232,7 +202,6 @@ def _phase_message(phase: str) -> str:
         "loading_macro": "更新宏观缓存",
         "rebuilding_ranking": "行情或宏观发生变化，重算排名",
         "finalizing": "整理任务结果",
-        "new": "使用已入库证据重新估值",
     }
     return messages.get(phase, phase)
 

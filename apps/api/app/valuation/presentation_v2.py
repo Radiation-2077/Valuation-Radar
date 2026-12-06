@@ -338,7 +338,7 @@ def _valuation_section(
             ref,
             facts_by_id,
             snapshots,
-            fallback_label=guide.input_labels.get(key, key),
+            fallback_label=str(guide.input_labels.get(key, key)),
             assumptions=assumptions,
         )
         if (

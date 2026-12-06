@@ -5,8 +5,19 @@
   "model_version": "1.0.0",
   "input_hash": "sha256:model-input",
   "parameters": {
-    "long_term_growth": 3.0,
-    "required_return": 9.0
+    "long_term_growth": 3.0
+  },
+  "input_refs": {
+    "roe": "metric:roe-normalized",
+    "growth": "assumption:long_term_growth",
+    "required_return": "assumption:required_return_a",
+    "book_value_per_share": "fact:book-value"
+  },
+  "input_values": {
+    "roe": 12.0,
+    "growth": 3.0,
+    "required_return": 11.5,
+    "book_value_per_share": 25.0
   },
   "outputs": {
     "fair_pb": 1.04,
@@ -20,7 +31,7 @@
       "inputs": {
         "roe": "metric:roe-normalized",
         "g": "assumption:long_term_growth",
-        "r": "assumption:required_return"
+        "r": "assumption:required_return_a"
       },
       "output": 1.04,
       "output_hash": "sha256:node-fair-pb"

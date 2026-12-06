@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.data.listing_resolver import resolve_listing_by_name
 from app.models import AiRun, Instrument, JobRun, Listing, ValuationReport
 from app.services.ranking import RankingService
 from app.services.schedule import queue_job
@@ -76,18 +77,40 @@ def create_instrument_and_queue(
     name: str,
     code: str | None,
     asset_type: str,
-) -> tuple[Instrument, Listing | None, JobRun]:
+) -> tuple[Instrument, Listing, JobRun]:
     normalized_name = name.strip()
     if not normalized_name:
         raise ValueError("标的名称不能为空")
     if asset_type not in {"stock", "etf"}:
         raise ValueError("资产类型必须是 stock 或 etf")
 
-    listing: Listing | None = None
-    listing_spec: tuple[str, str, str] | None = None
-    if code and code.strip():
-        market, normalized_code, currency = normalize_listing(code, asset_type)
-        listing_spec = (market, normalized_code, currency)
+    code_values = [
+        item.strip()
+        for item in (code or "").split(",")
+        if item.strip()
+    ]
+    listing_specs: list[tuple[str, str, str]] = []
+    resolved_industry = ""
+    if code_values:
+        resolved = [
+            normalize_listing(code_value, asset_type)
+            for code_value in code_values
+        ]
+    else:
+        candidates = resolve_listing_by_name(
+            normalized_name,
+            asset_type,
+        )
+        resolved_industry = candidates[0].industry if candidates else ""
+        resolved = [
+            (candidate.market, candidate.code, candidate.currency)
+            for candidate in candidates
+        ]
+    for market, normalized_code, currency in resolved:
+        spec = (market, normalized_code, currency)
+        if spec in listing_specs:
+            continue
+        listing_specs.append(spec)
         existing_listing = session.scalar(
             select(Listing).where(
                 Listing.market == market,
@@ -114,21 +137,22 @@ def create_instrument_and_queue(
         name=normalized_name,
         asset_type=asset_type,
         path="etf" if asset_type == "etf" else "stable",
-        industry="",
+        industry=resolved_industry,
         cycle_stage="待估值",
     )
     session.add(instrument)
     session.flush()
-    if listing_spec is not None:
-        market, normalized_code, currency = listing_spec
-        listing = Listing(
+    listings = [
+        Listing(
             instrument_id=instrument.id,
             market=market,
             code=normalized_code,
             currency=currency,
         )
-        session.add(listing)
-        session.flush()
+        for market, normalized_code, currency in listing_specs
+    ]
+    session.add_all(listings)
+    session.flush()
     job, _ = queue_job(
         session,
         job_type="valuation_refresh",
@@ -137,7 +161,7 @@ def create_instrument_and_queue(
         idempotency_key=f"valuation-refresh:{instrument.id}:{uuid.uuid4()}",
     )
     job.details = {**(job.details or {}), "instrument": instrument.name}
-    return instrument, listing, job
+    return instrument, listings[0], job
 
 
 def archive_instrument(

@@ -590,10 +590,7 @@ class CapturedQuoteProvider:
 def test_refresh_persists_attempts_and_deduplicates_snapshot_content(tmp_path: Path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'refresh-data.db'}")
     Base.metadata.create_all(engine)
-    settings = Settings(
-        storage_root=tmp_path / "storage",
-        legacy_common_dir=tmp_path / "missing-common",
-    )
+    settings = Settings(storage_root=tmp_path / "storage")
     with Session(engine) as session:
         instrument = Instrument(name="测试标的")
         instrument.listings = [Listing(market="A", code="600000.SH", currency="CNY")]
@@ -618,8 +615,8 @@ def test_refresh_persists_attempts_and_deduplicates_snapshot_content(tmp_path: P
 
 
 def test_common_macro_ttl_rejects_stale_and_invalid_cache(tmp_path: Path) -> None:
-    common_dir = tmp_path / "common"
-    common_dir.mkdir()
+    common_dir = tmp_path / "storage" / "common"
+    common_dir.mkdir(parents=True)
     now = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
     fresh = {
         "key": "treasury_10y",
@@ -662,8 +659,8 @@ def test_common_macro_ttl_rejects_stale_and_invalid_cache(tmp_path: Path) -> Non
 def test_refresh_persists_stale_macro_cache_as_invalid_snapshot(tmp_path: Path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'macro-refresh.db'}")
     Base.metadata.create_all(engine)
-    common_dir = tmp_path / "common"
-    common_dir.mkdir()
+    common_dir = tmp_path / "storage" / "common"
+    common_dir.mkdir(parents=True)
     stale = {
         "key": "fx_rates",
         "updated_at": "2026-01-01T00:00:00+08:00",
@@ -673,10 +670,7 @@ def test_refresh_persists_stale_macro_cache_as_invalid_snapshot(tmp_path: Path) 
         "items": {"USDCNY": {"value": 7.0, "as_of": "2026-01-01", "source": "test"}},
     }
     (common_dir / "fx_rates.json").write_text(json.dumps(stale), encoding="utf-8")
-    settings = Settings(
-        storage_root=tmp_path / "storage",
-        legacy_common_dir=common_dir,
-    )
+    settings = Settings(storage_root=tmp_path / "storage")
     with Session(engine) as session:
         instrument = Instrument(name="测试标的")
         instrument.listings = [Listing(market="A", code="600000.SH", currency="CNY")]

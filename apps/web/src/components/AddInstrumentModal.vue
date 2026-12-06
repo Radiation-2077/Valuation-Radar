@@ -35,7 +35,7 @@ const mutation = useMutation({
   mutationFn: (payload: InstrumentCreatePayload) => createInstrument(payload),
   onSuccess: (result) => {
     message.success(
-      `已添加 ${result.name}${result.code ? `（${result.code}）` : ""}，Codex 任务 #${result.job_id} 已排队`,
+      `已添加 ${result.name}（${result.code}），估值任务 #${result.job_id} 已排队`,
     );
     emit("created", result);
     emit("update:show", false);
@@ -95,13 +95,13 @@ function submit() {
       <NFormItem label="证券代码（可选）">
         <NInput
           v-model:value="code"
-          placeholder="不记得可留空：600036.SH、sh600036、00700.HK"
+          placeholder="600036.SH 或 600036.SH,03968.HK"
           :disabled="mutation.isPending.value"
           @keyup.enter="submit"
         />
       </NFormItem>
       <NText depth="3">
-        代码留空时由 Codex 按名称查询；两地上市默认完整调研 A、H 两个市场。
+        留空时按名称自动解析 A/H listing；已知代码时也可直接填写，多个代码用逗号分隔。
       </NText>
       <NFormItem label="资产类型" required>
         <NSelect
