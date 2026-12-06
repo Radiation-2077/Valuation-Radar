@@ -50,7 +50,6 @@ Direct Python dependencies and compatibility ranges are declared in [apps/api/py
 | Exchange Calendars | `>=4.6,<5` | Shanghai and Hong Kong exchange calendars |
 | httpx | `>=0.28,<1` | Market data, macro data, and Codex network prechecks |
 | jsonschema | `>=4.23,<5` | Schema 1.2 valuation-card validation |
-| beautifulsoup4 | `>=4.12,<5` | Compatibility parsing for historical HTML reports |
 
 `apps/api[dev]` also installs mypy, pytest, pytest-cov, respx, ruff, and type packages. `pnpm run bootstrap` installs the development extras directly.
 

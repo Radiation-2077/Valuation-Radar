@@ -91,7 +91,7 @@ storage/staging/job-{id}/{标的名}/codex.stderr.log
 从数据库中已有的行情、事实和来源快照构建 packet：
 
 ```bash
-node scripts/python.mjs -m app.cli prepare-valuation \
+node scripts/python.mjs -m app.cli valuation prepare \
   --instrument-id 1 \
   --as-of 2026-12-01 \
   --run-id run-20261201-001 \

@@ -157,18 +157,10 @@ curl -fsS http://127.0.0.1:8000/api/v1/schedule
 {"status":"ok","environment":"development"}
 ```
 
-如果数据库为空，页面可以正常打开，但没有标的和排名。这是正常状态，可以通过 Web 添加标的，或导入示例数据卡：
+如果数据库为空，页面可以正常打开，但没有标的和排名。这是正常状态，请在 Web 页面添加标的，再运行资料更新和估值任务。不要手工导入旧数据卡：
 
 ```bash
-node scripts/python.mjs -m app.cli import-legacy \
-  --data-dir schemas/value-investing/examples
-```
-
-也可以导入自己的 schema 1.0–1.2 数据卡目录：
-
-```bash
-node scripts/python.mjs -m app.cli import-legacy \
-  --data-dir /absolute/path/to/cards
+node scripts/python.mjs -m app.cli valuation run --instrument-id <id> --supplemental
 ```
 
 ## 7. 开发检查

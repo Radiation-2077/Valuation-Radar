@@ -157,18 +157,10 @@ The health check should return:
 {"status":"ok","environment":"development"}
 ```
 
-An empty database is valid: the web application opens without instruments or rankings. Add an instrument through the web interface or import the example valuation cards:
+An empty database is valid: the web application opens without instruments or rankings. Add an instrument through the web interface, then run data refresh and valuation. Do not import old valuation cards:
 
 ```bash
-node scripts/python.mjs -m app.cli import-legacy \
-  --data-dir schemas/value-investing/examples
-```
-
-You can also import a directory of schema 1.0–1.2 valuation cards:
-
-```bash
-node scripts/python.mjs -m app.cli import-legacy \
-  --data-dir /absolute/path/to/cards
+node scripts/python.mjs -m app.cli valuation run --instrument-id <id> --supplemental
 ```
 
 ## 7. Development checks

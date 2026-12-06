@@ -2,8 +2,8 @@
 
 - 状态：Accepted for WP0
 - 日期：2026-11-28
-- 范围：`valuation-web` 估值链路重构
-- 相关计划：[valuation-pipeline-refactor-plan.md](../valuation-pipeline-refactor-plan.md)
+- 范围：`valuation-web` 唯一估值链路
+- 相关架构：[architecture.md](../architecture.md)
 
 ## 背景
 
@@ -38,7 +38,7 @@ source_fetch_attempt
 
 - packet 固化模型输入。
 - model result 保存确定性结果。
-- card 只负责现有 Web 展示和排名兼容。
+- card 只负责当前 Web 展示和排名输入。
 
 LLM 不能写确定性估值数字。
 
@@ -224,13 +224,13 @@ WP0 冻结契约和样本
 -> WP9 valuation-explain and Ask Codex
 ```
 
-## 兼容性
+## 边界
 
 - 不删除历史 card 字段。
 - 不改变现有 schema 1.0/1.1/1.2 读路径。
 - 新数据库列必须通过 Alembic 添加。
 - 读取层优先使用新 bundle；缺失时继续读 `raw_card`。
-- 失败 run 不触发旧卡伪装成新结果。
+- 失败 run 不会伪装成新结果。
 
 ## 已知限制
 

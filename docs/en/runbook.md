@@ -91,7 +91,7 @@ storage/staging/job-{id}/{instrument-name}/codex.stderr.log
 Build a packet from quotes, facts, and source snapshots already stored in the database:
 
 ```bash
-node scripts/python.mjs -m app.cli prepare-valuation \
+node scripts/python.mjs -m app.cli valuation prepare \
   --instrument-id 1 \
   --as-of 2026-12-01 \
   --run-id run-20261201-001 \

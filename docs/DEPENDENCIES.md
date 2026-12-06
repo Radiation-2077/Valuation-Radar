@@ -50,7 +50,6 @@ Python 直接依赖及兼容范围定义在 [apps/api/pyproject.toml](../apps/ap
 | Exchange Calendars | `>=4.6,<5` | 上交所/港交所交易日历 |
 | httpx | `>=0.28,<1` | 行情、宏观数据与 Codex 网络预检 |
 | jsonschema | `>=4.23,<5` | schema 1.2 数据卡校验 |
-| beautifulsoup4 | `>=4.12,<5` | 兼容历史 HTML 报告解析 |
 
 `apps/api[dev]` 额外安装 mypy、pytest、pytest-cov、respx、ruff 和类型包。`pnpm run bootstrap` 会直接安装开发扩展。
 
