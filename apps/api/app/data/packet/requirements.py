@@ -121,6 +121,50 @@ CARD_METRIC_REQUIREMENTS = (
     )
 )
 
+BANK_METRIC_REQUIREMENTS = tuple(
+    MetricRequirement(
+        metric_code=metric_code,
+        unit=unit,
+        max_age_days=550,
+        period_types=("annual", "ytd"),
+        optional=True,
+    )
+    for metric_code, unit in (
+        ("roa", "%"),
+        ("capital_adequacy_ratio", "%"),
+        ("core_tier_1_capital_ratio", "%"),
+        ("npl_ratio", "%"),
+        ("provision_coverage_ratio", "%"),
+        ("loan_provision_ratio", "%"),
+        ("special_mention_ratio", "%"),
+        ("overdue_loan_ratio", "%"),
+        ("credit_cost", "%"),
+        ("net_interest_margin", "%"),
+        ("net_interest_spread", "%"),
+        ("rorwa", "%"),
+        ("loan_to_deposit_ratio", "%"),
+        ("deposit_cost", "%"),
+        ("demand_deposit_ratio", "%"),
+        ("total_assets", "CNY"),
+        ("total_liabilities", "CNY"),
+        ("total_deposits", "CNY"),
+        ("gross_loans", "CNY"),
+        ("loan_advances", "CNY"),
+        ("non_performing_loans", "CNY"),
+        ("overdue_loans", "CNY"),
+        ("liquidity_coverage_ratio", "%"),
+        ("net_stable_funding_ratio", "%"),
+        ("capital_leverage_ratio", "%"),
+        ("risk_weighted_assets", "CNY"),
+        ("retail_customer_count", "customers"),
+        ("retail_aum", "CNY"),
+        ("msci_esg_rating_level", "rating"),
+        ("cost_income_ratio", "%"),
+        ("fee_commission_income_ratio", "%"),
+        ("non_interest_income_ratio", "%"),
+    )
+)
+
 PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
     "financial": (
         QUOTE_REQUIREMENT,
@@ -144,6 +188,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
             metric_code="book_value_per_share",
             unit="CNY/share",
         ),
+        *BANK_METRIC_REQUIREMENTS,
         *CARD_METRIC_REQUIREMENTS,
     ),
     "stable": (

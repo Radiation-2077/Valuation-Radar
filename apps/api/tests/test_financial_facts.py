@@ -287,6 +287,41 @@ def test_dividend_normalizer_derives_trailing_cash_per_share() -> None:
     assert len(ttm.metadata["components"]) == 2
 
 
+def test_dividend_normalizer_ignores_announced_but_not_ex_dividend_plans() -> None:
+    rows = list(load_report("RPT_SHAREBONUS_DET")["result"]["data"])
+    rows.insert(
+        0,
+        {
+            "REPORT_DATE": "2026-06-30 00:00:00",
+            "NOTICE_DATE": "2026-12-05 00:00:00",
+            "EX_DIVIDEND_DATE": None,
+            "ASSIGN_PROGRESS": "董事会决议通过",
+            "PRETAX_BONUS_RMB": 10.43,
+            "DIVIDENT_RATIO": 0.024727358938,
+            "IMPL_PLAN_PROFILE": "10派10.43元(含税)",
+        },
+    )
+    drafts = normalize_dividend_rows(
+        rows,
+        instrument_id=1,
+        source_snapshot_id=1,
+        source_attempt_id=1,
+        fallback_available_at=date(2026, 12, 6),
+        fallback_available_at_basis="fetched_at",
+    )
+    ttm = next(
+        draft
+        for draft in drafts
+        if draft.metric_code == "dividend.cash_per_share_ttm"
+    )
+
+    assert ttm.numeric_value == pytest.approx(1.003 + 1.013)
+    assert all(
+        component["ex_dividend_date"] != "2026-12-05"
+        for component in ttm.metadata["components"]
+    )
+
+
 def test_source_conflict_blocks_and_never_chooses_a_value(tmp_path: Path) -> None:
     session, instrument = session_for(tmp_path)
     income = load_report("RPT_DMSK_FN_INCOME")

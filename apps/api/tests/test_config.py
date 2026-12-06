@@ -37,6 +37,8 @@ def test_snapshot_and_retry_policy_settings_are_typed() -> None:
         snapshot_max_decompressed_bytes=256,
         financial_max_response_bytes=2048,
         financial_max_decompressed_bytes=4096,
+        bank_disclosure_max_response_bytes=8192,
+        bank_disclosure_max_decompressed_bytes=16384,
         snapshot_max_total_run_bytes=1024,
         snapshot_snippet_bytes=32,
         snapshot_retention_days=30,
@@ -49,6 +51,8 @@ def test_snapshot_and_retry_policy_settings_are_typed() -> None:
     assert settings.snapshot_limits.max_total_run_snapshot_bytes == 1024
     assert settings.financial_snapshot_limits.max_response_bytes == 2048
     assert settings.financial_snapshot_limits.max_decompressed_bytes == 4096
+    assert settings.bank_disclosure_snapshot_limits.max_response_bytes == 8192
+    assert settings.bank_disclosure_snapshot_limits.max_decompressed_bytes == 16384
     assert settings.quote_retry_policy.max_attempts == 3
     assert settings.quote_retry_policy.backoff_seconds == (0.1, 0.2)
     assert settings.judgment_context_max_tokens == 9000

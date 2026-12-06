@@ -5,32 +5,49 @@ from typing import Any
 
 from app.data.facts import FactDraft
 
-FINANCIAL_PARSER_VERSION = "eastmoney.financials.1.0.0"
+FINANCIAL_PARSER_VERSION = "eastmoney.financials.1.1.0"
 
 INDICATOR_METRICS = (
-    ("TOTALOPERATEREVE", "revenue", "CNY"),
-    ("PARENTNETPROFIT", "net_profit_parent", "CNY"),
-    ("KCFJCXSYJLR", "net_profit_deduct_parent", "CNY"),
-    ("NETCASH_OPERATE_PK", "operating_cash_flow", "CNY"),
-    ("TOTAL_EQUITY_PK", "equity_parent", "CNY"),
-    ("TOTAL_ASSETS_PK", "total_assets", "CNY"),
-    ("LIABILITY", "total_liabilities", "CNY"),
-    ("EPSJB", "eps_basic", "CNY/share"),
-    ("EPSKCJB", "eps_deduct_basic", "CNY/share"),
-    ("BPS", "book_value_per_share", "CNY/share"),
-    ("ROEJQ", "roe_weighted", "%"),
+    ("TOTALOPERATEREVE", "revenue", "CNY", 1.0),
+    ("PARENTNETPROFIT", "net_profit_parent", "CNY", 1.0),
+    ("KCFJCXSYJLR", "net_profit_deduct_parent", "CNY", 1.0),
+    ("NETCASH_OPERATE_PK", "operating_cash_flow", "CNY", 1.0),
+    ("TOTAL_EQUITY_PK", "equity_parent", "CNY", 1.0),
+    ("TOTAL_ASSETS_PK", "total_assets", "CNY", 1.0),
+    ("LIABILITY", "total_liabilities", "CNY", 1.0),
+    ("EPSJB", "eps_basic", "CNY/share", 1.0),
+    ("EPSKCJB", "eps_deduct_basic", "CNY/share", 1.0),
+    ("BPS", "book_value_per_share", "CNY/share", 1.0),
+    ("ROEJQ", "roe_weighted", "%", 1.0),
+    ("ZZCJLL", "roa", "%", 1.0),
+    ("NEWCAPITALADER", "capital_adequacy_ratio", "%", 1.0),
+    ("HXYJBCZL", "core_tier_1_capital_ratio", "%", 1.0),
+    ("NONPERLOAN", "npl_ratio", "%", 1.0),
+    ("BLDKBBL", "provision_coverage_ratio", "%", 1.0),
+    ("LOAN_PROVISION_RATIO", "loan_provision_ratio", "%", 1.0),
+    ("NET_INTEREST_MARGIN", "net_interest_margin", "%", 1.0),
+    ("NET_INTEREST_SPREAD", "net_interest_spread", "%", 1.0),
+    ("LTDRR", "loan_to_deposit_ratio", "%", 100.0),
+    ("TOTALDEPOSITS", "total_deposits", "CNY", 1.0),
+    ("GROSSLOANS", "gross_loans", "CNY", 1.0),
+    ("LOAN_ADVANCES", "loan_advances", "CNY", 1.0),
+    ("NON_PERFORMING_LOAN", "non_performing_loans", "CNY", 1.0),
+    ("OVERDUE_LOANS", "overdue_loans", "CNY", 1.0),
+    ("LIQUIDITY_COVERAGE_RATIO", "liquidity_coverage_ratio", "%", 1.0),
+    ("NET_FUNDING_RATIO", "net_stable_funding_ratio", "%", 1.0),
+    ("CAPITAL_LEVERAGE_RATIO", "capital_leverage_ratio", "%", 1.0),
 )
 
 INCOME_METRICS = (
-    ("TOTAL_OPERATE_INCOME", "revenue", "CNY"),
-    ("PARENT_NETPROFIT", "net_profit_parent", "CNY"),
-    ("DEDUCT_PARENT_NETPROFIT", "net_profit_deduct_parent", "CNY"),
+    ("TOTAL_OPERATE_INCOME", "revenue", "CNY", 1.0),
+    ("PARENT_NETPROFIT", "net_profit_parent", "CNY", 1.0),
+    ("DEDUCT_PARENT_NETPROFIT", "net_profit_deduct_parent", "CNY", 1.0),
 )
 
 BALANCE_METRICS = (
-    ("TOTAL_ASSETS", "total_assets", "CNY"),
-    ("TOTAL_LIABILITIES", "total_liabilities", "CNY"),
-    ("TOTAL_EQUITY", "equity_parent", "CNY"),
+    ("TOTAL_ASSETS", "total_assets", "CNY", 1.0),
+    ("TOTAL_LIABILITIES", "total_liabilities", "CNY", 1.0),
+    ("TOTAL_EQUITY", "equity_parent", "CNY", 1.0),
 )
 
 
@@ -62,10 +79,11 @@ def normalize_financial_rows(
         )
         period_start, period_type, frequency = period_for_report_date(report_date)
         currency = str(row.get("CURRENCY") or "CNY")
-        for field_name, metric_code, unit in fields:
+        for field_name, metric_code, unit, scale in fields:
             value = _number(row.get(field_name))
             if value is None:
                 continue
+            value *= scale
             drafts.append(
                 FactDraft(
                     instrument_id=instrument_id,
@@ -108,7 +126,111 @@ def normalize_financial_rows(
                 fallback_available_at_basis=fallback_available_at_basis,
             )
         )
+    if report_name == "RPT_DMSK_FN_INCOME":
+        drafts.extend(
+            _bank_income_ratio_drafts(
+                rows,
+                instrument_id=instrument_id,
+                adapter_id=adapter_id,
+                source_snapshot_id=source_snapshot_id,
+                source_attempt_id=source_attempt_id,
+                fallback_available_at=fallback_available_at,
+                fallback_available_at_basis=fallback_available_at_basis,
+            )
+        )
     return drafts
+
+
+def _bank_income_ratio_drafts(
+    rows: list[dict[str, Any]],
+    *,
+    instrument_id: int,
+    adapter_id: str,
+    source_snapshot_id: int,
+    source_attempt_id: int | None,
+    fallback_available_at: date,
+    fallback_available_at_basis: str,
+) -> list[FactDraft]:
+    drafts: list[FactDraft] = []
+    for index, row in enumerate(rows):
+        report_date = _date(row.get("REPORT_DATE"))
+        operating_income = _number(row.get("TOTAL_OPERATE_INCOME"))
+        if operating_income is None or operating_income <= 0:
+            continue
+        notice_date = _date_or_none(row.get("NOTICE_DATE"))
+        available_at = notice_date or fallback_available_at
+        available_at_basis = (
+            "notice_date"
+            if notice_date is not None
+            else fallback_available_at_basis
+        )
+        period_start, period_type, frequency = period_for_report_date(report_date)
+        for metric_code, value, field_name in (
+            (
+                "cost_income_ratio",
+                _ratio(
+                    row.get("TOTAL_OPERATE_COST"),
+                    operating_income,
+                ),
+                "TOTAL_OPERATE_COST",
+            ),
+            (
+                "fee_commission_income_ratio",
+                _ratio(
+                    row.get("FEE_COMMISSION_NI"),
+                    operating_income,
+                ),
+                "FEE_COMMISSION_NI",
+            ),
+            (
+                "non_interest_income_ratio",
+                _ratio(
+                    operating_income - (_number(row.get("INTEREST_NI")) or 0.0),
+                    operating_income,
+                ),
+                "INTEREST_NI",
+            ),
+        ):
+            if value is None:
+                continue
+            drafts.append(
+                FactDraft(
+                    instrument_id=instrument_id,
+                    provider="eastmoney",
+                    adapter_id=adapter_id,
+                    metric_code=metric_code,
+                    period_start=period_start,
+                    period_end=report_date,
+                    period_type=period_type,
+                    frequency=frequency,
+                    basis="derived",
+                    currency=str(row.get("CURRENCY") or "CNY"),
+                    unit="%",
+                    numeric_value=value,
+                    text_value=None,
+                    observed_at=report_date,
+                    available_at=available_at,
+                    available_at_basis=available_at_basis,
+                    backtest_eligible=available_at_basis == "notice_date",
+                    source_snapshot_id=source_snapshot_id,
+                    source_attempt_id=source_attempt_id,
+                    source_locator=(
+                        f"derived.result.data[{index}].{field_name}"
+                    ),
+                    parser_version=FINANCIAL_PARSER_VERSION,
+                    quality_status="single_source",
+                    metadata={
+                        "report_name": "RPT_DMSK_FN_INCOME",
+                        "formula": metric_code,
+                    },
+                )
+            )
+    return drafts
+
+
+def _ratio(numerator: object, denominator: float) -> float | None:
+    value = _number(numerator)
+    return value / denominator * 100 if value is not None else None
 
 
 def _ttm_indicator_drafts(

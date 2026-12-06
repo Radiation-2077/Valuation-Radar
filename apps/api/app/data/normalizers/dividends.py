@@ -112,7 +112,7 @@ def _ttm_cash_dividend(
         amount = _number(row.get("PRETAX_BONUS_RMB"))
         report_date = _date_or_none(row.get("REPORT_DATE"))
         notice_date = _date_or_none(row.get("NOTICE_DATE"))
-        event_date = _date_or_none(row.get("EX_DIVIDEND_DATE")) or notice_date
+        event_date = _date_or_none(row.get("EX_DIVIDEND_DATE"))
         if (
             amount is None
             or report_date is None
@@ -173,7 +173,9 @@ def _ttm_cash_dividend(
         parser_version=DIVIDEND_PARSER_VERSION,
         quality_status="single_source",
         metadata={
-            "formula": "sum of implemented cash dividends in trailing 365 days",
+            "formula": (
+                "sum of ex-dividend cash dividends in trailing 365 days"
+            ),
             "components": components,
         },
     )

@@ -212,7 +212,7 @@ def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:
 def _summary_evidence_facts(
     facts: list[dict[str, Any]],
     *,
-    limit: int = 32,
+    limit: int = 48,
 ) -> list[dict[str, Any]]:
     priority_codes = {
         "book_value_per_share": 20,
@@ -232,6 +232,27 @@ def _summary_evidence_facts(
         "valuation.h.pb_percentile": 41,
         "valuation.a.pe_ttm": 42,
         "valuation.a.pb_mrq": 43,
+        "capital_adequacy_ratio": 44,
+        "core_tier_1_capital_ratio": 45,
+        "npl_ratio": 46,
+        "special_mention_ratio": 47,
+        "overdue_loan_ratio": 48,
+        "credit_cost": 49,
+        "provision_coverage_ratio": 50,
+        "loan_provision_ratio": 51,
+        "roa": 52,
+        "rorwa": 53,
+        "net_interest_margin": 54,
+        "cost_income_ratio": 55,
+        "loan_to_deposit_ratio": 56,
+        "deposit_cost": 57,
+        "demand_deposit_ratio": 58,
+        "liquidity_coverage_ratio": 59,
+        "net_stable_funding_ratio": 60,
+        "capital_leverage_ratio": 61,
+        "retail_customer_count": 62,
+        "retail_aum": 63,
+        "msci_esg_rating_level": 64,
     }
 
     def rank(fact: dict[str, Any]) -> tuple[int, int, str, str, str]:
@@ -253,7 +274,17 @@ def _summary_evidence_facts(
             str(fact["fact_id"]),
         )
 
-    return sorted(facts, key=rank)[:limit]
+    selected: list[dict[str, Any]] = []
+    seen_codes: set[str] = set()
+    for fact in sorted(facts, key=rank):
+        code = str(fact["metric_code"])
+        if code in seen_codes:
+            continue
+        selected.append(fact)
+        seen_codes.add(code)
+        if len(selected) >= limit:
+            break
+    return selected
 
 
 def write_packet_result(result: PacketBuildResult, output_dir: Path) -> list[Path]:
@@ -371,7 +402,7 @@ def _packet_facts(quality: QualityReport) -> list[dict[str, Any]]:
     facts: list[dict[str, Any]] = []
     seen: set[str] = set()
     for resolved in quality.resolved.values():
-        for fact in resolved.facts:
+        for fact in _latest_fact_versions(resolved.facts):
             if fact.numeric_value is None:
                 continue
             ref = f"fact:{fact.id}"
@@ -428,6 +459,33 @@ def _packet_facts(quality: QualityReport) -> list[dict[str, Any]]:
         facts,
         key=lambda item: (item["metric_code"], item["period_end"], item["fact_id"]),
     )
+
+
+def _latest_fact_versions(
+    facts: tuple[FactObservation, ...],
+) -> list[FactObservation]:
+    latest: dict[
+        tuple[str, date, str, str, str],
+        FactObservation,
+    ] = {}
+    for fact in facts:
+        key = (
+            fact.metric_code,
+            fact.period_end,
+            fact.period_type,
+            fact.basis,
+            fact.adapter_id,
+        )
+        current = latest.get(key)
+        if current is None or (
+            fact.source_attempt_id or -1,
+            fact.id,
+        ) > (
+            current.source_attempt_id or -1,
+            current.id,
+        ):
+            latest[key] = fact
+    return list(latest.values())
 
 
 def _derived_metrics(

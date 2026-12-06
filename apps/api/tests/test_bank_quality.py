@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from app.data.normalizers.financials import normalize_financial_rows
+from app.domain.bank_quality import score_bank_quality
+
+
+def _fact(code: str, value: float, unit: str) -> dict[str, object]:
+    return {
+        "fact_id": f"fact:{code}",
+        "metric_code": code,
+        "value": value,
+        "unit": unit,
+        "period_end": "2026-09-30",
+        "available_at": "2026-10-31",
+    }
+
+
+def test_bank_quality_scores_all_five_dimensions_from_bank_metrics() -> None:
+    packet = {
+        "facts": [
+            _fact("npl_ratio", 0.94, "%"),
+            _fact("provision_coverage_ratio", 389.39, "%"),
+            _fact("loan_provision_ratio", 3.66, "%"),
+            _fact("special_mention_ratio", 1.59, "%"),
+            _fact("overdue_loan_ratio", 1.32, "%"),
+            _fact("credit_cost", 0.72, "%"),
+            _fact("capital_adequacy_ratio", 18.65, "%"),
+            _fact("core_tier_1_capital_ratio", 14.39, "%"),
+            _fact("roa", 0.8733, "%"),
+            _fact("rorwa", 1.98, "%"),
+            _fact("net_interest_margin", 1.82, "%"),
+            _fact("cost_income_ratio", 48.09, "%"),
+            _fact("roe_ttm", 11.47, "%"),
+            _fact("loan_to_deposit_ratio", 72.65, "%"),
+            _fact("deposit_cost", 0.97, "%"),
+            _fact("demand_deposit_ratio", 48.76, "%"),
+            _fact("liquidity_coverage_ratio", 201.23, "%"),
+            _fact("net_stable_funding_ratio", 141.95, "%"),
+            _fact("total_deposits", 10_258_911_000_000, "CNY"),
+            _fact("total_liabilities", 12_369_990_000_000, "CNY"),
+            _fact("fee_commission_income_ratio", 22.13, "%"),
+            _fact("non_interest_income_ratio", 36.05, "%"),
+            _fact("retail_customer_count", 236_000_000, "customers"),
+            _fact("retail_aum", 18_707_931_000_000, "CNY"),
+            _fact("msci_esg_rating_level", 3, "rating"),
+        ]
+    }
+
+    result = score_bank_quality(packet)
+
+    assert result["profile"] == "bank"
+    assert result["status"] == "rated"
+    assert result["score"] is not None
+    assert result["score"] >= 80
+    assert result["gate_pass"] is True
+    assert [item["key"] for item in result["dimensions"]] == [
+        "asset_quality",
+        "capital_and_provisions",
+        "profitability",
+        "funding_and_liquidity",
+        "franchise",
+    ]
+    assert all(item["score"] is not None for item in result["dimensions"])
+    assert result["missing_inputs"] == []
+    assert all(item["status"] == "rated" for item in result["dimensions"])
+
+
+def test_bank_financial_normalizer_maps_core_bank_metrics() -> None:
+    drafts = normalize_financial_rows(
+        [
+            {
+                "REPORT_DATE": "2026-09-30 00:00:00",
+                "NOTICE_DATE": "2026-10-31 00:00:00",
+                "CURRENCY": "CNY",
+                "NONPERLOAN": 0.94,
+                "BLDKBBL": 389.39,
+                "NEWCAPITALADER": 18.65,
+                "HXYJBCZL": 14.39,
+                "NET_INTEREST_MARGIN": 1.82,
+                "LOAN_PROVISION_RATIO": 3.66,
+                "LTDRR": 0.7265,
+                "TOTALDEPOSITS": 10_000,
+            }
+        ],
+        report_name="RPT_F10_FINANCE_MAINFINADATA",
+        adapter_id="eastmoney.financials.indicators",
+        instrument_id=2,
+        source_snapshot_id=3,
+        source_attempt_id=4,
+        fallback_available_at=date(2026, 10, 31),
+        fallback_available_at_basis="notice_date",
+    )
+
+    values = {draft.metric_code: draft.numeric_value for draft in drafts}
+    assert values["npl_ratio"] == 0.94
+    assert values["provision_coverage_ratio"] == 389.39
+    assert values["capital_adequacy_ratio"] == 18.65
+    assert values["core_tier_1_capital_ratio"] == 14.39
+    assert values["net_interest_margin"] == 1.82
+    assert values["loan_provision_ratio"] == 3.66
+    assert values["loan_to_deposit_ratio"] == pytest.approx(72.65)
