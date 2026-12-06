@@ -23,7 +23,7 @@ TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
 FRANKFURTER_HISTORY_URL = "https://api.frankfurter.dev/v1"
 EASTMONEY_BPS_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 HK_PB_MONTHS = 60
-HK_PB_MIN_SAMPLE_MONTHS = 36
+HK_PB_MIN_SAMPLE_MONTHS = 24
 HK_PRICE_MAX_AGE_DAYS = 7
 HK_FX_MAX_GAP_DAYS = 7
 

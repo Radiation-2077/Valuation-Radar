@@ -412,6 +412,8 @@ export interface AssumptionControl {
   maximum: number;
   step: number;
   group: string;
+  model_id: string;
+  model_label: string;
   reason: string;
 }
 
@@ -423,6 +425,8 @@ export interface AssumptionSimulation {
   market: string;
   currency: string;
   assumptions: AssumptionControl[];
+  model_ids: string[];
+  model_labels: string[];
   baseline: {
     price: number;
     fair_low: number;

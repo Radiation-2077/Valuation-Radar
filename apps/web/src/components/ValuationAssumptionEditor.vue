@@ -51,6 +51,12 @@ const simulation = useMutation({
 const controls = computed<AssumptionControl[]>(
   () => baseQuery.data.value?.assumptions ?? [],
 );
+const modelControls = computed(() =>
+  controls.value.filter((item) => item.group === "model"),
+);
+const commonControls = computed(() =>
+  controls.value.filter((item) => item.group !== "model"),
+);
 const result = computed(
   () => simulation.data.value ?? baseQuery.data.value,
 );
@@ -94,6 +100,13 @@ onBeforeUnmount(() => {
         <NSpace align="center">
           <NH2>估值假设模拟</NH2>
           <NTag size="small" :bordered="false" type="info">不发布</NTag>
+          <NTag
+            v-if="result?.model_labels.length"
+            size="small"
+            :bordered="false"
+          >
+            模型：{{ result.model_labels.join(" / ") }}
+          </NTag>
         </NSpace>
         <NButton
           size="small"
@@ -110,29 +123,66 @@ onBeforeUnmount(() => {
       </NText>
 
       <NSpin :show="baseQuery.isPending.value || simulation.isPending.value">
-        <NGrid responsive="screen" cols="1 s:2 m:3" :x-gap="12" :y-gap="12">
-          <NGridItem v-for="item in controls" :key="item.key">
-            <NCard size="small" class="assumption-control">
-              <NSpace vertical :size="6">
-                <NText depth="3">{{ item.label }}</NText>
-                <NInputNumber
-                  v-model:value="values[item.key]"
-                  size="small"
-                  :min="item.minimum"
-                  :max="item.maximum"
-                  :step="item.step"
-                  :show-button="false"
-                  @update:value="queueSimulation"
-                >
-                  <template #suffix>{{ item.unit }}</template>
-                </NInputNumber>
-                <NText depth="3" class="assumption-reason">
-                  {{ item.reason }}
-                </NText>
-              </NSpace>
-            </NCard>
-          </NGridItem>
-        </NGrid>
+        <NSpace vertical :size="14">
+          <template v-if="modelControls.length">
+            <NText strong>模型参数</NText>
+            <NGrid responsive="screen" cols="1 s:2 m:3" :x-gap="12" :y-gap="12">
+              <NGridItem v-for="item in modelControls" :key="item.key">
+                <NCard size="small" class="assumption-control">
+                  <NSpace vertical :size="6">
+                    <NSpace align="center" justify="space-between">
+                      <NText depth="3">{{ item.label }}</NText>
+                      <NTag v-if="item.model_label" size="tiny" :bordered="false">
+                        {{ item.model_label }}
+                      </NTag>
+                    </NSpace>
+                    <NInputNumber
+                      v-model:value="values[item.key]"
+                      size="small"
+                      :min="item.minimum"
+                      :max="item.maximum"
+                      :step="item.step"
+                      :show-button="false"
+                      @update:value="queueSimulation"
+                    >
+                      <template #suffix>{{ item.unit }}</template>
+                    </NInputNumber>
+                    <NText depth="3" class="assumption-reason">
+                      {{ item.reason }}
+                    </NText>
+                  </NSpace>
+                </NCard>
+              </NGridItem>
+            </NGrid>
+          </template>
+
+          <template v-if="commonControls.length">
+            <NText strong>收益与风险参数</NText>
+            <NGrid responsive="screen" cols="1 s:2 m:3" :x-gap="12" :y-gap="12">
+              <NGridItem v-for="item in commonControls" :key="item.key">
+                <NCard size="small" class="assumption-control">
+                  <NSpace vertical :size="6">
+                    <NText depth="3">{{ item.label }}</NText>
+                    <NInputNumber
+                      v-model:value="values[item.key]"
+                      size="small"
+                      :min="item.minimum"
+                      :max="item.maximum"
+                      :step="item.step"
+                      :show-button="false"
+                      @update:value="queueSimulation"
+                    >
+                      <template #suffix>{{ item.unit }}</template>
+                    </NInputNumber>
+                    <NText depth="3" class="assumption-reason">
+                      {{ item.reason }}
+                    </NText>
+                  </NSpace>
+                </NCard>
+              </NGridItem>
+            </NGrid>
+          </template>
+        </NSpace>
       </NSpin>
 
       <NAlert v-if="error" type="error" title="参数无法推导">

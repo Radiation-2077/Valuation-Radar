@@ -23,8 +23,62 @@ def test_simulation_controls_expose_editable_model_assumptions() -> None:
     by_key = {item["key"]: item for item in controls}
 
     assert by_key["long_term_growth"]["value"] == pytest.approx(3.0)
+    assert by_key["long_term_growth"]["label"] == "可持续增长率"
+    assert by_key["long_term_growth"]["group"] == "model"
+    assert by_key["long_term_growth"]["model_id"] == "pb_roe"
     assert by_key["required_return_a"]["maximum"] == pytest.approx(30.0)
-    assert by_key["pev_mid"]["step"] == pytest.approx(0.05)
+    assert by_key["required_return_a"]["group"] == "model"
+    assert by_key["expected_growth"]["group"] != "model"
+    assert "pev_mid" not in by_key
+    assert "h_share_premium" not in by_key
+    assert "expected_fx" not in by_key
+
+
+def test_h_share_controls_use_h_required_return_and_fx_only() -> None:
+    by_key = {
+        item["key"]: item
+        for item in simulation_controls(_judgment(), market="H")
+    }
+
+    assert by_key["required_return_h"]["label"] == "H 股必要回报率"
+    assert by_key["required_return_h"]["group"] == "model"
+    assert by_key["expected_fx"]["group"] != "model"
+    assert "required_return_a" not in by_key
+    assert "h_share_premium" not in by_key
+
+
+def test_normalized_pe_exposes_only_its_model_inputs() -> None:
+    judgment = copy.deepcopy(_judgment())
+    judgment["model_selection"] = [
+        {"model_id": "normalized_earnings_pe", "reason": "周期利润正常化"}
+    ]
+    for key, value in (
+        ("fair_pe_low", 10.0),
+        ("fair_pe_mid", 13.0),
+        ("fair_pe_high", 16.0),
+    ):
+        judgment["assumptions"].append(
+            {
+                "key": key,
+                "value": value,
+                "unit": "x",
+                "reason": "测试模型参数",
+                "evidence_refs": ["fact:roe"],
+            }
+        )
+
+    by_key = {
+        item["key"]: item
+        for item in simulation_controls(judgment)
+    }
+
+    assert {
+        "fair_pe_low",
+        "fair_pe_mid",
+        "fair_pe_high",
+    }.issubset(by_key)
+    assert "long_term_growth" not in by_key
+    assert "required_return_a" not in by_key
 
 
 def test_override_derives_h_required_return() -> None:

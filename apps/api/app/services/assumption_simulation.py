@@ -30,6 +30,7 @@ EDITABLE_ASSUMPTIONS = {
     "expected_fx": ("预期汇率贡献", "%/年", 0.5, "return"),
     "expected_valuation": ("预期估值贡献", "%/年", 0.5, "return"),
     "required_return_a": ("A 股必要回报率", "%/年", 0.5, "discount"),
+    "required_return_h": ("H 股必要回报率", "%/年", 0.5, "discount"),
     "h_share_premium": ("H 股风险溢价", "%/年", 0.5, "discount"),
     "growth_pct": ("盈利增速", "%/年", 0.5, "model"),
     "fair_pe_low": ("合理 PE 下沿", "x", 0.5, "multiple"),
@@ -40,19 +41,86 @@ EDITABLE_ASSUMPTIONS = {
     "pev_high": ("合理 P/EV 上沿", "x", 0.05, "multiple"),
     "stress_price": ("压力价格", "本币/股", 0.1, "risk"),
 }
+MODEL_ASSUMPTION_KEYS = {
+    "pb_roe": {"long_term_growth"},
+    "gordon_reverse": {
+        "long_term_growth",
+    },
+    "normalized_earnings_pe": {
+        "fair_pe_low",
+        "fair_pe_mid",
+        "fair_pe_high",
+    },
+    "peg": {"growth_pct"},
+    "pev_sensitivity": {"pev_low", "pev_mid", "pev_high"},
+}
+COMMON_ASSUMPTION_KEYS = {
+    "expected_growth",
+    "expected_valuation",
+    "stress_price",
+}
+MODEL_LABELS = {
+    "pb_roe": "PB-ROE",
+    "gordon_reverse": "Gordon",
+    "normalized_earnings_pe": "正常化 PE",
+    "peg": "PEG",
+    "pev_sensitivity": "P/E-V",
+}
+MODEL_CONTROL_LABELS = {
+    ("pb_roe", "long_term_growth"): "可持续增长率",
+    ("pb_roe", "required_return_a"): "股权必要回报率",
+    ("gordon_reverse", "long_term_growth"): "股息永续增长率",
+    ("gordon_reverse", "required_return_a"): "股权必要回报率",
+    ("pb_roe", "required_return_h"): "H 股必要回报率",
+    ("gordon_reverse", "required_return_h"): "H 股必要回报率",
+    ("peg", "growth_pct"): "预测盈利增速",
+}
 
 
 def simulation_controls(
     judgment: dict[str, Any],
+    packet: dict[str, Any] | None = None,
+    market: str = "A",
 ) -> list[dict[str, Any]]:
+    model_ids = [
+        str(item.get("model_id") or "")
+        for item in judgment.get("model_selection", [])
+    ]
+    editable_keys = set(COMMON_ASSUMPTION_KEYS)
+    for model_id in model_ids:
+        editable_keys.update(MODEL_ASSUMPTION_KEYS.get(model_id, set()))
+        if model_id in {"pb_roe", "gordon_reverse"}:
+            editable_keys.add(
+                "required_return_a" if market == "A" else "required_return_h"
+            )
+    if market == "H":
+        editable_keys.add("expected_fx")
     controls: list[dict[str, Any]] = []
     for assumption in judgment.get("assumptions", []):
         key = str(assumption.get("key") or "")
         spec = EDITABLE_ASSUMPTIONS.get(key)
         value = assumption.get("value")
-        if spec is None or not isinstance(value, (int, float)):
+        if (
+            spec is None
+            or key not in editable_keys
+            or not isinstance(value, (int, float))
+        ):
             continue
         label, unit, step, group = spec
+        model_id = next(
+            (
+                candidate
+                for candidate in model_ids
+                if key in MODEL_ASSUMPTION_KEYS.get(candidate, set())
+                or (
+                    key
+                    in {"required_return_a", "required_return_h"}
+                    and candidate in {"pb_roe", "gordon_reverse"}
+                )
+            ),
+            "",
+        )
+        label = MODEL_CONTROL_LABELS.get((model_id, key), label)
         minimum, maximum = DEFAULT_ASSUMPTION_RANGES.get(
             key,
             (0.0, 1_000_000.0),
@@ -66,10 +134,53 @@ def simulation_controls(
                 "minimum": minimum,
                 "maximum": maximum,
                 "step": step,
-                "group": group,
+                "group": "model" if model_id else group,
+                "model_id": model_id,
+                "model_label": MODEL_LABELS.get(model_id, ""),
                 "reason": str(assumption.get("reason") or ""),
             }
         )
+    controls.sort(
+        key=lambda item: (
+            0 if item["group"] == "model" else 1,
+            [
+                "long_term_growth",
+                "required_return_a",
+                "required_return_h",
+                "h_share_premium",
+                "fair_pe_low",
+                "fair_pe_mid",
+                "fair_pe_high",
+                "growth_pct",
+                "pev_low",
+                "pev_mid",
+                "pev_high",
+                "expected_growth",
+                "expected_valuation",
+                "expected_fx",
+                "stress_price",
+            ].index(str(item["key"]))
+            if str(item["key"])
+            in {
+                "long_term_growth",
+                "required_return_a",
+                "required_return_h",
+                "h_share_premium",
+                "fair_pe_low",
+                "fair_pe_mid",
+                "fair_pe_high",
+                "growth_pct",
+                "pev_low",
+                "pev_mid",
+                "pev_high",
+                "expected_growth",
+                "expected_valuation",
+                "expected_fx",
+                "stress_price",
+            }
+            else 99,
+        )
+    )
     return controls
 
 
@@ -127,7 +238,11 @@ def simulate_valuation_assumptions(
         )
     _apply_overrides(judgment, overrides)
     judgment = _normalize_stress_assumptions(judgment, packet)
-    controls = simulation_controls(judgment)
+    controls = simulation_controls(
+        judgment,
+        packet,
+        market=market.listing.market,
+    )
     checked = {item["key"]: item for item in controls}
     for key, value in overrides.items():
         item = checked.get(key)
@@ -201,6 +316,14 @@ def simulate_valuation_assumptions(
         "market": market.listing.market,
         "currency": market.listing.currency,
         "assumptions": controls,
+        "model_ids": [
+            str(item.get("model_id") or "")
+            for item in judgment.get("model_selection", [])
+        ],
+        "model_labels": [
+            MODEL_LABELS.get(str(item.get("model_id") or ""), "")
+            for item in judgment.get("model_selection", [])
+        ],
         "baseline": _market_result(
             card=verification.artifacts["card"],
             market=market.listing.market,
@@ -234,7 +357,12 @@ def _apply_overrides(
     return_a = by_key.get("required_return_a")
     premium = by_key.get("h_share_premium")
     required_h = by_key.get("required_return_h")
-    if return_a is not None and premium is not None and required_h is not None:
+    if (
+        "required_return_h" not in overrides
+        and return_a is not None
+        and premium is not None
+        and required_h is not None
+    ):
         required_h["value"] = float(return_a["value"]) + float(premium["value"])
         required_h["reason"] = "由用户设定的 A 股必要回报率加 H 股风险溢价自动推导。"
     judgment["assumptions"] = assumptions

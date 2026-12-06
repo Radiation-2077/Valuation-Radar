@@ -414,6 +414,8 @@ class AssumptionControlOut(BaseModel):
     maximum: float
     step: float
     group: str
+    model_id: str = ""
+    model_label: str = ""
     reason: str
 
 
@@ -425,6 +427,8 @@ class AssumptionSimulationOut(BaseModel):
     market: str
     currency: str
     assumptions: list[AssumptionControlOut]
+    model_ids: list[str]
+    model_labels: list[str]
     baseline: dict[str, Any]
     simulated: dict[str, Any]
     conclusion: dict[str, Any]
