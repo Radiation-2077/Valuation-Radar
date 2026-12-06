@@ -131,6 +131,8 @@ def run_judgment_task(
             expected_base_sha256=context.manifest["previous_judgment_sha256"] or "",
             expected_packet_sha256=context.packet_summary["packet_sha256"],
         )
+    # Fail on the model's actual shape before normalizers assume list/dict types.
+    validate_contract("llm_judgment_v1", judgment)
     judgment = normalize_required_return_assumptions(
         judgment,
         packet_summary=context.packet_summary,

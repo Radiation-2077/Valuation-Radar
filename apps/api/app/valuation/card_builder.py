@@ -257,7 +257,7 @@ def assemble_card(
         "asset_type": packet["instrument"]["asset_type"],
         "path": path,
         "model_modules": model_modules,
-        "industry": profile["industry"],
+        "industry": _short_industry_label(profile["industry"]),
         "cycle_stage": profile["cycle_stage"],
         "cycle_position": profile["cycle_position"],
         "quality": {
@@ -274,6 +274,10 @@ def assemble_card(
         },
         "conclusion": {
             "verdict": dict(conclusion["verdict"]),
+            "summary": str(
+                conclusion.get("summary")
+                or _summary_from_thesis(str(conclusion.get("thesis") or ""))
+            ),
             "thesis": conclusion["thesis"],
             "confidence": dict(conclusion["confidence"]),
         },
@@ -346,6 +350,18 @@ def assemble_card(
             ]
         ) from exc
     return card
+
+
+def _short_industry_label(value: str) -> str:
+    base = re.split(r"[（(；;]", value, maxsplit=1)[0].strip()
+    return base.rsplit("-", 1)[-1].strip() or value.strip()
+
+
+def _summary_from_thesis(value: str) -> str:
+    cleaned = re.sub(r"\s*事实依据\s*[:：].*$", "", value).strip()
+    first = re.split(r"[。！？]", cleaned, maxsplit=1)[0].strip()
+    summary = first or "当前结论为观察等待"
+    return summary if len(summary) <= 110 else summary[:110].rstrip("，,；; ")
 
 
 def card_section_key(section_or_role: Mapping[str, Any] | str, market: str | None = None) -> str:

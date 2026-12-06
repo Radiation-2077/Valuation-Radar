@@ -5,6 +5,10 @@ from typing import Any
 
 from app.valuation.contracts import ModelDefinition, ModelInputs
 from app.valuation.registry import get_model
+from app.valuation.tax_policy import (
+    INDIVIDUAL_DIVIDEND_TAX_RATE_A,
+    INDIVIDUAL_DIVIDEND_TAX_RATE_H,
+)
 
 
 class ModelPlanningError(ValueError):
@@ -88,9 +92,10 @@ def plan_market_card_models(
 ) -> list[PlannedModel]:
     facts = _latest_facts(packet)
     path = str(packet["path_candidates"][0]["path"])
-    is_bank = path == "financial" and any(
-        code in facts
-        for code in ("npl_ratio", "provision_coverage_ratio", "net_interest_margin")
+    has_pb_roe = any(
+        result.get("model_id") == "pb_roe"
+        and result.get("market") is None
+        for result in analysis_results
     )
     assumptions = {
         str(item["key"]): item
@@ -205,30 +210,12 @@ def plan_market_card_models(
             "dividend.cash_per_share_pretax",
         ),
     )
-    a_tax_item = assumptions.get("dividend_tax_rate_a")
-    a_tax_rate = (
-        float(a_tax_item["value"])
-        if a_tax_item is not None
-        else 0.0
-    )
-    h_tax_item = (
-        assumptions.get("dividend_tax_rate_h")
-        or assumptions.get("dividend_tax_rate")
-    )
-    h_tax_rate = (
-        float(h_tax_item["value"])
-        if h_tax_item is not None
-        else None
-    )
-    if "H" in packet["codes"] and h_tax_rate is None:
-        errors.append(
-            _error(
-                "market_valuation_metrics",
-                "dividend_tax_rate_h",
-                "missing H-share dividend tax assumption",
-            )
-        )
+    a_tax_rate = INDIVIDUAL_DIVIDEND_TAX_RATE_A
+    h_tax_rate = INDIVIDUAL_DIVIDEND_TAX_RATE_H
     roe = _newest_fact(
+        facts,
+        ("normalized_roe_3y",),
+    ) or _newest_fact(
         facts,
         ("roe_ttm",),
     ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
@@ -245,7 +232,7 @@ def plan_market_card_models(
         "A": (range_refs, range_values),
     }
     if (
-        is_bank
+        has_pb_roe
         and
         "H" in packet["codes"]
         and roe is not None
@@ -355,7 +342,7 @@ def plan_market_card_models(
         market_tax_ref = (
             "assumption:dividend_tax_rate_h"
             if market == "H" and "dividend_tax_rate_h" in assumptions
-            else "assumption:dividend_tax_rate"
+            else "assumption:dividend_tax_rate_h"
             if market == "H"
             else "parameter:a_share_dividend_tax_rate"
         )
@@ -403,15 +390,15 @@ def plan_market_card_models(
                     definition=get_model("currency_convert_range"),
                     inputs=ModelInputs(
                         values={
-                            "low": range_values["fair_price_low"],
-                            "mid": range_values["fair_price_mid"],
-                            "high": range_values["fair_price_high"],
+                            "low": market_range_values["fair_price_low"],
+                            "mid": market_range_values["fair_price_mid"],
+                            "high": market_range_values["fair_price_high"],
                             "fx_to_cny": fx_value,
                         },
                         refs={
-                            "low": range_refs["fair_price_low"],
-                            "mid": range_refs["fair_price_mid"],
-                            "high": range_refs["fair_price_high"],
+                            "low": market_range_refs["fair_price_low"],
+                            "mid": market_range_refs["fair_price_mid"],
+                            "high": market_range_refs["fair_price_high"],
                             "fx_to_cny": fx_ref,
                         },
                         market=market,
@@ -424,7 +411,7 @@ def plan_market_card_models(
             }
             market_range_values = {
                 key: value / fx_value
-                for key, value in range_values.items()
+                for key, value in market_range_values.items()
             }
         planned.append(
             PlannedModel(
@@ -649,6 +636,9 @@ def _build_pb_roe(
     del packet, current_price
     errors: list[dict[str, str]] = []
     roe = _newest_fact(
+        facts,
+        ("normalized_roe_3y",),
+    ) or _newest_fact(
         facts,
         ("roe_ttm",),
     ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))

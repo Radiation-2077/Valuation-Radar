@@ -19,12 +19,12 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
     "pb_roe": ModelGuide(
         display_name="PB-ROE",
         approach=(
-            "银行的价值主要来自净资产和持续资本回报，"
+            "金融企业的价值主要来自净资产和持续资本回报，"
             "适合用 ROE 与必要回报率估算合理 PB。"
         ),
         explanation=(
             "PB-ROE 关注每单位净资产能创造多少回报。"
-            "银行用留存利润继续创造净资产，因此不能只看当期利润。"
+            "金融企业依靠留存资本继续创造利润，因此不能只看单期利润。"
             "ROE 越高、投资者要求的回报越低，市场通常愿意给更高 PB；"
             "如果 ROE 低于必要回报率，合理 PB 会被压低。"
         ),
@@ -52,10 +52,9 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
         },
         input_explanations={
             "roe": (
-                "这里用 TTM ROE 作为可持续 ROE 的代理，"
-                "即最近四个季度归母净利润相对于平均净资产的回报率，"
-                "用来衡量银行使用账面净资产持续创造利润的能力。"
-                "它是历史结果，不代表未来 ROE 一定维持在 11.47%。"
+                "这里优先使用最近三年年度 ROE 的均值作为正常化 ROE，"
+                "避免单一年份的投资波动或会计口径改变扭曲估值；"
+                "历史缺失时才退回最近报告期 ROE。"
             ),
             "book_value_per_share": (
                 "每股净资产是归母净资产除以总股本，"
@@ -84,6 +83,11 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "fair_price_mid": "中性价值",
             "fair_price_high": "乐观价值",
         },
+        formula_legend={
+            "V_i": "第 i 档每股合理价值",
+            "EVPS": "每股内含价值",
+            "P/EV_i": "第 i 档市价内含价值倍数",
+        },
     ),
     "normalized_earnings_pe": ModelGuide(
         display_name="正常化 PE",
@@ -105,6 +109,11 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "fair_price_low": "保守价值",
             "fair_price_mid": "中性价值",
             "fair_price_high": "乐观价值",
+        },
+        formula_legend={
+            "P_i": "第 i 档每股合理价格",
+            "EPS_{normalized}": "正常化每股收益",
+            "PE_i": "第 i 档合理市盈率",
         },
     ),
     "ev_ebitda": ModelGuide(
@@ -131,6 +140,14 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "fair_price_mid": "中性价值",
             "fair_price_high": "乐观价值",
         },
+        formula_legend={
+            "V": "每股合理价值",
+            "EBITDA": "息税折旧摊销前利润",
+            "m": "EV/EBITDA 倍数",
+            "Debt": "有息负债",
+            "Cash": "现金及等价物",
+            "Shares": "总股本",
+        },
     ),
     "gordon_reverse": ModelGuide(
         display_name="Gordon 反推",
@@ -151,6 +168,14 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
         result_labels={
             "fair_value": "合理价值",
             "implied_growth": "隐含增长",
+        },
+        formula_legend={
+            "V": "合理价值",
+            "D_1": "下一期每股股息",
+            "r": "必要回报率",
+            "g": "长期增长率",
+            "g_{implied}": "当前价格隐含增长率",
+            "P": "当前股价",
         },
     ),
     "peg": ModelGuide(
@@ -173,6 +198,13 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "fair_pe": "合理 PE",
             "fair_price": "合理股价",
         },
+        formula_legend={
+            "PE_{fair}": "合理市盈率",
+            "PEG_{target}": "目标 PEG",
+            "g": "盈利增速",
+            "V": "合理股价",
+            "EPS": "每股收益",
+        },
     ),
     "constituent_pb_harmonic": ModelGuide(
         display_name="成分 PB",
@@ -187,6 +219,12 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "representative_pb": "代表 PB",
             "coverage_pct": "成分覆盖",
         },
+        formula_legend={
+            "PB_{top10}": "前十大成分代表 PB",
+            "C": "前十大成分权重合计",
+            "w_i": "第 i 个成分权重",
+            "PB_i": "第 i 个成分 PB",
+        },
     ),
     "nav_premium_discount": ModelGuide(
         display_name="NAV 折溢价",
@@ -194,6 +232,11 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
         explanation="折溢价反映交易价格相对基金净值的偏离。",
         input_labels={"price": "ETF 市价", "nav": "份额净值"},
         result_labels={"premium_discount_pct": "折溢价率"},
+        formula_legend={
+            "premium": "折溢价率",
+            "P": "ETF 市价",
+            "NAV": "份额净值",
+        },
     ),
     "index_percentile": ModelGuide(
         display_name="指数历史分位",
@@ -206,6 +249,12 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
         result_labels={
             "percentile": "历史分位",
             "history_median": "历史中位数",
+        },
+        formula_legend={
+            "p": "历史分位",
+            "x_i": "第 i 个历史样本",
+            "x": "当前估值",
+            "N": "历史样本数",
         },
     ),
 }

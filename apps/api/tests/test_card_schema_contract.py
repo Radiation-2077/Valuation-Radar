@@ -29,7 +29,55 @@ EXAMPLE_PATH = (
 
 
 def _card() -> dict:
-    return json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
+    card = json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
+    card["conclusion"].setdefault(
+        "summary",
+        "当前估值处于合理区间，等待价格与证据形成共振。",
+    )
+    sections = card["presentation"]["sections"]
+    if not any(section["role"] == "business" for section in sections):
+        quality_index = next(
+            index
+            for index, section in enumerate(sections)
+            if section["role"] == "quality"
+        )
+        sections.insert(
+            quality_index,
+            {
+                "id": "business",
+                "role": "business",
+                "title": "公司业务与护城河",
+                "market": "common",
+                "blocks": [
+                    {
+                        "type": "paragraph",
+                        "text": "公司通过零售银行、公司金融和财富管理服务客户。",
+                    },
+                    {
+                        "type": "grid",
+                        "columns": [
+                            [
+                                {
+                                    "type": "callout",
+                                    "tone": "info",
+                                    "title": "怎么赚钱",
+                                    "body": "主要赚取净息差和非息收入。",
+                                }
+                            ],
+                            [
+                                {
+                                    "type": "callout",
+                                    "tone": "pos",
+                                    "title": "护城河在哪里",
+                                    "body": "客户基础、低成本存款和渠道网络构成护城河。",
+                                }
+                            ],
+                        ],
+                    },
+                ],
+            },
+        )
+    return card
 
 
 def _validator() -> Draft202012Validator:
@@ -81,3 +129,15 @@ def test_quality_radar_is_required() -> None:
 
     with pytest.raises(CardContractError, match="quality_radar"):
         validate_v1_2_card(copy.deepcopy(card))
+
+
+def test_business_section_is_required() -> None:
+    card = _card()
+    card["presentation"]["sections"] = [
+        section
+        for section in card["presentation"]["sections"]
+        if section["role"] != "business"
+    ]
+
+    with pytest.raises(CardContractError, match="common business"):
+        validate_v1_2_card(card)

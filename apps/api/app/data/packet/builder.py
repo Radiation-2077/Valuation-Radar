@@ -14,6 +14,7 @@ from app.data.packet.contracts import validate_contract
 from app.data.packet.metrics import price_to_book
 from app.data.packet.quality import QualityReport, evaluate_quality
 from app.data.packet.requirements import (
+    AH_PREMIUM_REQUIREMENTS,
     MACRO_MAX_AGE_DAYS,
     MetricRequirement,
     classify_path,
@@ -57,7 +58,10 @@ def build_valuation_packet(
     if not listings:
         raise ValueError("instrument has no listings")
     path = classify_path(instrument)
-    requirements = requirements_for(path)
+    requirement_items = list(requirements_for(path))
+    if {"A", "H"}.issubset({listing.market for listing in listings}):
+        requirement_items.extend(AH_PREMIUM_REQUIREMENTS)
+    requirements = tuple(requirement_items)
     quality = evaluate_quality(
         session,
         instrument=instrument,

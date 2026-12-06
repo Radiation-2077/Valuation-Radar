@@ -103,3 +103,57 @@ def test_bank_financial_normalizer_maps_core_bank_metrics() -> None:
     assert values["net_interest_margin"] == 1.82
     assert values["loan_provision_ratio"] == 3.66
     assert values["loan_to_deposit_ratio"] == pytest.approx(72.65)
+
+
+def test_insurance_financial_normalizer_maps_operating_metrics() -> None:
+    drafts = normalize_financial_rows(
+        [
+            {
+                "REPORT_DATE": "2026-09-30 00:00:00",
+                "NOTICE_DATE": "2026-10-29 00:00:00",
+                "CURRENCY": "CNY",
+                "ROEJQ": 9.4,
+                "SOLVENCY_AR": 198.1,
+                "NET_ROI": 3.33,
+                "NBV_LIFE": 30_987_000_000,
+                "NBV_RATE": 24.0,
+                "EARNED_PREMIUM": 422_944_000_000,
+                "SURRENDER_RATE_LIFE": 0.64,
+            },
+            {
+                "REPORT_DATE": "2025-12-31 00:00:00",
+                "NOTICE_DATE": "2026-03-20 00:00:00",
+                "CURRENCY": "CNY",
+                "ROEJQ": 14.0,
+                "SOLVENCY_AR": 193.3,
+            },
+            {
+                "REPORT_DATE": "2024-12-31 00:00:00",
+                "NOTICE_DATE": "2025-03-20 00:00:00",
+                "CURRENCY": "CNY",
+                "ROEJQ": 13.8,
+            },
+        ],
+        report_name="RPT_F10_FINANCE_MAINFINADATA",
+        adapter_id="eastmoney.financials.indicators",
+        instrument_id=2,
+        source_snapshot_id=3,
+        source_attempt_id=4,
+        fallback_available_at=date(2026, 10, 29),
+        fallback_available_at_basis="notice_date",
+    )
+
+    values = {
+        (draft.metric_code, draft.period_end): draft
+        for draft in drafts
+    }
+    latest = date(2026, 9, 30)
+    assert values[("solvency_adequacy_ratio", latest)].numeric_value == 198.1
+    assert values[("net_investment_yield", latest)].numeric_value == 3.33
+    assert values[("new_business_value", latest)].numeric_value == 30_987_000_000
+    assert values[("new_business_margin", latest)].numeric_value == 24.0
+    normalized = values[("normalized_roe_3y", date(2025, 12, 31))]
+    assert normalized.numeric_value == pytest.approx((14.0 + 13.8) / 2)
+    assert normalized.metadata["formula"] == (
+        "mean of latest three annual ROEJQ values"
+    )

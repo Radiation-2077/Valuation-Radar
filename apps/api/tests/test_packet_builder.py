@@ -591,7 +591,7 @@ class FakeJudgmentExecutor:
         )
 
 
-def test_valuation_publishes_candidate_without_ranking_until_review(
+def test_valuation_publishes_and_rebuilds_ranking_immediately(
     tmp_path: Path,
 ) -> None:
     session, instrument = create_dataset(tmp_path)
@@ -675,12 +675,12 @@ def test_valuation_publishes_candidate_without_ranking_until_review(
         judgment_executor=FakeJudgmentExecutor(),
     )
     session.refresh(job)
-    assert report.status == "needs_review"
+    assert report.status == "published"
     assert report.source == "valuation"
     assert job.details["data_policy"] == "stored_snapshot"
     run = session.get(ValuationRun, report.valuation_run_id)
     assert run is not None
-    assert run.status == "awaiting_review"
+    assert run.status == "published"
     assert run.bundle_path is not None
     assert job.related_valuation_run_id == run.id
     model_results = json.loads(
@@ -696,6 +696,7 @@ def test_valuation_publishes_candidate_without_ranking_until_review(
     assert a_metrics["outputs"]["dividend_yield_after_tax"] == pytest.approx(
         1.2 / quote.price * 100
     )
-    assert job.details["valuation_pipeline"]["candidate_created"] is True
-    assert job.details["valuation_pipeline"]["ranking_modified"] is False
-    assert session.query(RankingEntry).count() == 0
+    assert job.details["valuation_pipeline"]["valuation_published"] is True
+    assert job.details["valuation_pipeline"]["ranking_modified"] is True
+    assert job.phase == "published"
+    assert session.query(RankingEntry).count() > 0

@@ -198,18 +198,17 @@ def write_context_bundle(bundle: ContextBundle, output_dir: Path) -> list[Path]:
         _write_json(output_dir / "allowed_tools.json", {"tools": ALLOWED_TOOLS}),
         _write_json(output_dir / "context_manifest.json", bundle.manifest),
     ]
-    schema_name = "llm_task_result_v1"
     schema_target = output_dir / "llm_judgment.schema.json"
-    shutil.copyfile(
-        PROJECT_ROOT / "schemas" / "valuation" / f"{schema_name}.json",
-        schema_target,
-    )
-    written.append(schema_target)
     payload_schema = (
         "llm_judgment_patch_v1"
         if bundle.previous_judgment is not None
         else "llm_judgment_v1"
     )
+    _write_json(
+        schema_target,
+        _build_task_result_schema(payload_schema=payload_schema),
+    )
+    written.append(schema_target)
     for auxiliary_schema in (payload_schema, "llm_task_blocked_v1"):
         target = output_dir / f"{auxiliary_schema}.schema.json"
         shutil.copyfile(
@@ -225,6 +224,47 @@ def write_context_bundle(bundle: ContextBundle, output_dir: Path) -> list[Path]:
             )
         )
     return written
+
+
+def _build_task_result_schema(*, payload_schema: str) -> dict[str, Any]:
+    envelope = _load_schema("llm_task_result_v1")
+    completed_payload = _load_schema(payload_schema)
+    blocked_payload = _load_schema("llm_task_blocked_v1")
+
+    def branch(status: str, payload: dict[str, Any]) -> dict[str, Any]:
+        nested_payload = {
+            key: value
+            for key, value in payload.items()
+            if key not in {"$schema", "$id", "title"}
+        }
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["schema_version", "status", "payload"],
+            "properties": {
+                "schema_version": {"const": "1.0"},
+                "status": {"const": status},
+                "payload": nested_payload,
+            },
+        }
+
+    envelope.pop("type", None)
+    envelope.pop("additionalProperties", None)
+    envelope.pop("required", None)
+    envelope.pop("properties", None)
+    envelope["anyOf"] = [
+        branch("completed", completed_payload),
+        branch("blocked", blocked_payload),
+    ]
+    return envelope
+
+
+def _load_schema(name: str) -> dict[str, Any]:
+    return json.loads(
+        (PROJECT_ROOT / "schemas" / "valuation" / f"{name}.json").read_text(
+            encoding="utf-8"
+        )
+    )
 
 
 def estimate_tokens(text: str) -> int:
@@ -253,23 +293,42 @@ def _stable_prompt(*, previous: bool) -> str:
         "拨备覆盖率、资本充足率、净息差、RORWA、存款成本、活期存款占比、"
         "LCR、NSFR、零售 AUM 或 MSCI ESG 评级，不得再声称这些指标未进入"
         "本次证据。\n"
+        "若保险证据索引已包含偿付能力充足率、新业务价值、新业务价值率、"
+        "净投资收益率、总投资收益率、退保率或已赚保费，不得再声称这些"
+        "指标缺失；投资资产质量不得用 ROA 或权益占资产冒充。\n"
         "允许并必须为所选分析模型提供显式输入假设，例如 P/E/V 倍数、"
         "合理 PE 区间或 PEG 增长假设；这些是模型输入，不是计算结果。\n"
         "只输出 llm_task_result_v1 envelope："
         '{"schema_version":"1.0","status":"completed|blocked","payload":{}}。\n'
         f"completed payload 必须符合 {output}。所有关键判断必须带 evidence_refs。\n"
+        "conclusion.summary 用一句 15-60 个汉字直接给出估值和操作判断，"
+        "不写推导过程、证据编号或长篇论证；详细论证保留在 thesis。\n"
+        "business_analysis 必须详细写清：business 概述公司业务组合；"
+        "business_lines 分项说明主要业务；profit_logic 和 profit_drivers "
+        "解释收入、成本、现金流与主要利润驱动；moat 和 moat_factors "
+        "解释护城河来源与耐久性；moat_constraints 说明护城河的边界、"
+        "失效条件或证据缺口。business、profit_logic、moat 必须是完整字符串；"
+        "business_lines 每项只含 name、description；profit_drivers 和 "
+        "moat_constraints 是字符串数组；moat_factors 每项只含 name、"
+        "assessment、durability，durability 只能是“强”“中”“弱”“待验证”。"
+        "business_analysis 顶层提供 evidence_refs。\n"
         "quality_judgment.dimensions 必须恰好覆盖且使用以下 key："
         "profit_cash_quality、balance_sheet、roe、moat、survival。\n"
         "首次或完整 judgment 至少包含 long_term_growth、required_return_a、"
         "required_return_h、h_share_premium、"
         "expected_dividend、expected_growth、expected_fx、expected_valuation、"
-        "stress_price、dividend_tax_rate 这些假设；每个假设必须说明单位和证据。\n"
+        "stress_price、dividend_tax_rate_a、dividend_tax_rate_h、"
+        "dividend_tax_rate 这些假设；每个假设必须说明单位和证据。\n"
+        "本产品面向内地个人投资者，股息税固定采用 A 股 0%、H 股 20%，"
+        "不得改用其他投资者类型或 10% H 股税率。\n"
         "required_return_h 必须等于 required_return_a + h_share_premium；"
         "不得输出旧字段 required_return。\n"
         "模型选择必须匹配资产子类型：银行和券商优先 pb_roe；保险有 EV per share "
         "时选择 pev_sensitivity，没有时选择 pb_roe；周期股优先 "
         "normalized_earnings_pe；稳定型有现金分红时优先 gordon_reverse，"
         "否则选择 peg。\n"
+        "保险使用 pb_roe 且证据包含 normalized_roe_3y 时，必须在判断中采用"
+        "该正常化 ROE，不得直接用单期 roe_ttm 推导合理 PB。\n"
         "model_selection 只能选择 allowed_model_registry 中的分析模型；"
         "市场估值、汇率转换、安全边际、仓位和回撤等卡片模型由确定性计划器自动追加。\n"
         + patch_rule
@@ -332,6 +391,7 @@ def _filter_previous_judgment(
     if affected_sections & {"quality", "cycle", "conclusion"}:
         for key in (
             "path_decision",
+            "business_analysis",
             "quality_judgment",
             "instrument_profile",
             "market_assessments",

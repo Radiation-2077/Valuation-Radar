@@ -46,7 +46,13 @@ def _stable_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
     roe = _value(facts, "roe_ttm", "roe_weighted")
     profit = _value(facts, "net_profit_ttm", "net_profit_parent")
     revenue = _value(facts, "revenue")
-    cash = _value(facts, "cash_flow.operating_ttm", "operating_cash_flow")
+    cash_ttm = _value(facts, "cash_flow.operating_ttm")
+    cash = cash_ttm or _value(facts, "operating_cash_flow")
+    cash_profit = (
+        profit
+        if cash_ttm is not None
+        else _value(facts, "net_profit_parent")
+    )
     assets = _value(facts, "total_assets")
     liabilities = _value(facts, "total_liabilities")
     dividend = _value(
@@ -55,9 +61,9 @@ def _stable_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "dividend.cash_per_share_pretax",
     )
     eps = _value(facts, "eps_ttm_deduct_basic", "eps_ttm_basic", "eps_basic")
-    debt_ratio = _ratio(liabilities, assets)
-    net_margin = _ratio(profit, revenue)
-    cash_conversion = _ratio(cash, profit)
+    debt_ratio = _percent_ratio(liabilities, assets)
+    net_margin = _percent_ratio(profit, revenue)
+    cash_conversion = _ratio(cash, cash_profit)
     dimensions = [
         _dimension(
             "earnings_quality",
@@ -76,7 +82,7 @@ def _stable_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "资本回报",
             [
                 _metric("TTM ROE", roe, _higher(roe, 6, 18)),
-                _metric("每股收益为正", eps, _positive(eps)),
+                _metric("EPS", eps, _positive(eps)),
             ],
         ),
         _dimension(
@@ -98,7 +104,7 @@ def _stable_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "operating_resilience",
             "经营韧性",
             [
-                _metric("盈利能力", net_margin, _higher(net_margin, 2, 15)),
+                _metric("净利率", net_margin, _higher(net_margin, 2, 15)),
                 _metric(
                     "分红覆盖",
                     _ratio(dividend, eps),
@@ -122,9 +128,9 @@ def _cyclical_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "dividend.cash_per_share_pretax",
     )
     eps = _value(facts, "eps_ttm_deduct_basic", "eps_ttm_basic", "eps_basic")
-    debt_ratio = _ratio(liabilities, assets)
+    debt_ratio = _percent_ratio(liabilities, assets)
     asset_turnover = _ratio(revenue, assets)
-    net_margin = _ratio(profit, revenue)
+    net_margin = _percent_ratio(profit, revenue)
     dimensions = [
         _dimension(
             "cost_and_resource",
@@ -176,8 +182,8 @@ def _broker_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
     assets = _value(facts, "total_assets")
     liabilities = _value(facts, "total_liabilities")
     fee_ratio = _value(facts, "fee_commission_income_ratio")
-    debt_ratio = _ratio(liabilities, assets)
-    net_margin = _ratio(profit, revenue)
+    debt_ratio = _percent_ratio(liabilities, assets)
+    net_margin = _percent_ratio(profit, revenue)
     dimensions = [
         _dimension(
             "revenue_mix",
@@ -202,7 +208,7 @@ def _broker_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "客户与渠道",
             [
                 _metric("净利率", net_margin, _positive(net_margin)),
-                _metric("盈利能力", profit, _positive(profit)),
+                _metric("净利润", profit, _positive(profit)),
             ],
         ),
         _dimension(
@@ -218,20 +224,31 @@ def _broker_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def _insurance_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    roe = _value(facts, "roe_ttm", "roe_weighted")
-    roa = _value(facts, "roa")
+    roe = _value(
+        facts,
+        "normalized_roe_3y",
+        "roe_weighted",
+        "roe_ttm",
+    )
     revenue = _value(facts, "revenue")
     profit = _value(facts, "net_profit_ttm", "net_profit_parent")
-    assets = _value(facts, "total_assets")
-    liabilities = _value(facts, "total_liabilities")
-    net_margin = _ratio(profit, revenue)
+    solvency = _value(facts, "solvency_adequacy_ratio")
+    total_yield = _value(facts, "total_investment_yield")
+    net_yield = _value(facts, "net_investment_yield")
+    surrender = _value(facts, "surrender_rate_life")
+    nbv = _value(facts, "new_business_value")
+    nbv_margin = _value(facts, "new_business_margin")
+    earned_premium = _value(facts, "earned_premium")
+    cost_income = _value(facts, "cost_income_ratio")
+    net_margin = _percent_ratio(profit, revenue)
+    investment_yield = net_yield if net_yield is not None else total_yield
     dimensions = [
         _dimension(
             "new_business_value",
             "新业务价值",
             [
-                _metric("净利润规模", profit, _positive(profit)),
-                _metric("净利率", net_margin, _positive(net_margin)),
+                _metric("新业务价值", nbv, _positive(nbv)),
+                _metric("新业务价值率", nbv_margin, _higher(nbv_margin, 5, 30)),
             ],
         ),
         _dimension(
@@ -239,39 +256,61 @@ def _insurance_quality(facts: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "偿付能力",
             [
                 _metric(
-                    "权益占资产",
-                    _ratio(_difference(assets, liabilities), assets),
-                    _higher(
-                        _ratio(_difference(assets, liabilities), assets),
-                        5,
-                        20,
-                    ),
+                    "综合偿付能力充足率",
+                    solvency,
+                    _higher(solvency, 100, 250),
                 )
             ],
         ),
         _dimension(
             "investment_asset_quality",
-            "投资资产质量",
-            [_metric("ROA", roa, _higher(roa, 0.2, 2.0))],
+            "投资收益与资产质量",
+            [
+                _metric(
+                    "净投资收益率" if net_yield is not None else "总投资收益率",
+                    investment_yield,
+                    _higher(investment_yield, 2, 5),
+                ),
+                _metric("退保率", surrender, _lower(surrender, 0, 3)),
+            ],
         ),
         _dimension(
             "underwriting_profitability",
             "承保盈利与利差",
             [
+                _metric("新业务价值率", nbv_margin, _higher(nbv_margin, 5, 30)),
+                _metric("正常化 ROE", roe, _higher(roe, 4, 16)),
                 _metric("净利率", net_margin, _higher(net_margin, 1, 12)),
-                _metric("ROE", roe, _higher(roe, 4, 16)),
             ],
         ),
         _dimension(
             "distribution_franchise",
-            "渠道与品牌",
+            "渠道与经营效率",
             [
-                _metric("资本回报", roe, _positive(roe)),
-                _metric("收入规模", revenue, _positive(revenue)),
+                _metric("已赚保费", earned_premium, _positive(earned_premium)),
+                _metric("成本收入比", cost_income, _lower(cost_income, 55, 90)),
             ],
         ),
     ]
-    return _result("insurance", "保险", dimensions)
+    result = _result("insurance", "保险", dimensions)
+    highlights = []
+    if nbv is not None:
+        highlights.append(f"新业务价值 {nbv / 100_000_000:.1f} 亿元")
+    if nbv_margin is not None:
+        highlights.append(f"新业务价值率 {nbv_margin:.1f}%")
+    if solvency is not None:
+        highlights.append(f"综合偿付能力充足率 {solvency:.1f}%")
+    if net_yield is not None:
+        highlights.append(f"净投资收益率 {net_yield:.2f}%")
+    if surrender is not None:
+        highlights.append(f"寿险退保率 {surrender:.2f}%")
+    result["summary"] = (
+        "；".join(highlights)
+        + "。经营效率、投资收益持续性和保险资产信用质量仍需跟踪。"
+        if highlights
+        else "保险关键经营数据不足，暂不形成完整质量判断。"
+    )
+    return result
 
 
 def _dimension(
@@ -293,15 +332,20 @@ def _dimension(
         for item in metrics
         if item["score"] is None
     ]
+    assessment = (
+        f"{label}得分 {score:.1f}/10。"
+        if score is not None
+        else f"{label}所需指标均待补充。"
+    )
+    if missing:
+        assessment += f" 待补：{'、'.join(missing)}。"
     return {
         "key": key,
         "label": label,
         "score": score,
         "status": "rated" if score is not None else "unrated",
-        "assessment": (
-            f"{label}按 {len(available)} 项公开指标评分。"
-            + (f" 待补：{'、'.join(missing)}。" if missing else "")
-        ),
+        "assessment": assessment,
+        "metrics": metrics,
         "missing_inputs": missing,
         "metric_refs": [
             ref
@@ -316,12 +360,78 @@ def _metric(
     value: float | None,
     score: float | None,
 ) -> dict[str, Any]:
+    unit = _metric_unit(label)
     return {
         "label": label,
         "value": value,
+        "unit": unit,
+        "display": _metric_display(label, value, unit),
         "score": score,
         "refs": [],
     }
+
+
+def _metric_unit(label: str) -> str:
+    percentage_labels = {
+        "净利率",
+        "TTM ROE",
+        "可持续 ROE",
+        "资产负债率",
+        "资产负债率约束",
+        "ROE",
+        "ROE 稳定性代理",
+        "ROA",
+        "综合偿付能力充足率",
+        "总投资收益率",
+        "净投资收益率",
+        "退保率",
+        "新业务价值率",
+        "正常化 ROE",
+        "成本收入比",
+        "RORWA",
+        "净息差",
+        "权益占资产",
+        "手续费收入占比",
+        "非息收入占比",
+        "经营盈利能力",
+        "资本回报",
+    }
+    ratio_labels = {
+        "经营现金流/净利润",
+        "现金利润转化",
+        "资产周转率",
+        "分红覆盖",
+        "分红能力",
+        "资产效率",
+    }
+    if label in percentage_labels:
+        return "%"
+    if label in ratio_labels:
+        return "x"
+    if label == "EPS":
+        return "CNY/股"
+    if label in {"净利润", "净利润规模", "收入规模", "新业务价值", "已赚保费"}:
+        return "CNY"
+    return ""
+
+
+def _metric_display(label: str, value: float | None, unit: str) -> str:
+    if value is None:
+        return f"{label}待补"
+    if unit == "%":
+        return f"{label} {value:.2f}%"
+    if unit == "x":
+        return f"{label} {value:.2f}x"
+    if unit == "CNY/股":
+        return f"{label} {value:.2f} 元/股"
+    if unit == "CNY":
+        absolute = abs(value)
+        if absolute >= 100_000_000:
+            return f"{label} {value / 100_000_000:.2f} 亿元"
+        if absolute >= 10_000:
+            return f"{label} {value / 10_000:.2f} 万元"
+        return f"{label} {value:.2f} 元"
+    return f"{label} {value:.2f}"
 
 
 def _result(
@@ -385,6 +495,14 @@ def _ratio(numerator: float | None, denominator: float | None) -> float | None:
     if numerator is None or denominator is None or denominator == 0:
         return None
     return numerator / denominator
+
+
+def _percent_ratio(
+    numerator: float | None,
+    denominator: float | None,
+) -> float | None:
+    ratio = _ratio(numerator, denominator)
+    return ratio * 100 if ratio is not None else None
 
 
 def _difference(left: float | None, right: float | None) -> float | None:

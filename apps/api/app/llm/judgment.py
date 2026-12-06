@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from app.data.packet.contracts import validate_contract
 from app.valuation.analysis_models import ANALYSIS_MODEL_ASSUMPTIONS
 from app.valuation.engine import sha256_json
+from app.valuation.tax_policy import (
+    INDIVIDUAL_DIVIDEND_TAX_RATE_A,
+    INDIVIDUAL_DIVIDEND_TAX_RATE_H,
+)
 
 ALLOWED_TOP_LEVEL = {
     "path_decision",
+    "business_analysis",
     "quality_judgment",
     "instrument_profile",
     "market_assessments",
@@ -49,6 +55,8 @@ DEFAULT_ASSUMPTION_RANGES = {
     "expected_growth": (-20.0, 30.0),
     "expected_fx": (-30.0, 30.0),
     "expected_valuation": (-80.0, 80.0),
+    "dividend_tax_rate_a": (0.0, 50.0),
+    "dividend_tax_rate_h": (0.0, 50.0),
     "dividend_tax_rate": (0.0, 50.0),
 }
 
@@ -116,6 +124,11 @@ def validate_judgment(
         judgment["path_decision"]["evidence_refs"],
         allowed_refs,
         "path_decision",
+    )
+    _validate_refs(
+        judgment["business_analysis"]["evidence_refs"],
+        allowed_refs,
+        "business_analysis",
     )
     for dimension in judgment["quality_judgment"]["dimensions"]:
         _validate_refs(
@@ -324,6 +337,38 @@ def normalize_required_return_assumptions(
                 str(required_h.get("reason") or "")
                 + "；已按 A 股必要回报率加 H 股市场溢价重算"
             ).strip("；")
+    for key, value, reason in (
+        (
+            "dividend_tax_rate_a",
+            INDIVIDUAL_DIVIDEND_TAX_RATE_A,
+            "产品面向内地个人投资者，A 股长期持有股息税按 0% 计算。",
+        ),
+        (
+            "dividend_tax_rate_h",
+            INDIVIDUAL_DIVIDEND_TAX_RATE_H,
+            "产品面向内地个人投资者，H 股股息税按 20% 统一计算。",
+        ),
+        (
+            "dividend_tax_rate",
+            INDIVIDUAL_DIVIDEND_TAX_RATE_H,
+            "历史字段仅保留 H 股个人投资者 20% 股息税口径。",
+        ),
+    ):
+        item = by_key.get(key)
+        if item is None:
+            assumptions.append(
+                _baseline_assumption(
+                    key,
+                    value,
+                    "%",
+                    reason,
+                    evidence_refs,
+                )
+            )
+            continue
+        item["value"] = value
+        item["unit"] = "%"
+        item["reason"] = reason
     for assumption in assumptions:
         refs = [
             str(ref)
@@ -352,6 +397,7 @@ def normalize_evidence_refs(
     fallback = allowed[0]
     items = [
         updated.get("path_decision"),
+        updated.get("business_analysis"),
         *updated.get("quality_judgment", {}).get("dimensions", []),
     ]
     for item in items:
@@ -370,6 +416,27 @@ def normalize_evidence_refs(
         ]
         assumption["evidence_refs"] = refs or [fallback]
     return updated
+
+
+def _ensure_conclusion_summary(judgment: dict[str, Any]) -> None:
+    conclusion = judgment.get("conclusion")
+    if not isinstance(conclusion, dict) or conclusion.get("summary"):
+        return
+    thesis = str(conclusion.get("thesis") or "").strip()
+    thesis = re.sub(r"\s*事实依据\s*[:：].*$", "", thesis)
+    thesis = re.sub(
+        r"\b(?:fact|macro|quote|attempt|snap|model|assumption|parameter):"
+        r"[A-Za-z0-9_.@:/-]+",
+        "",
+        thesis,
+    )
+    first = re.split(r"[。！？]", thesis, maxsplit=1)[0].strip()
+    summary = first or "当前结论为观察等待。"
+    if len(summary) > 110:
+        summary = summary[:110].rstrip("，,；; ") + "。"
+    elif not summary.endswith(("。", "！", "？")):
+        summary += "。"
+    conclusion["summary"] = summary
 
 
 def _baseline_assumption(
@@ -411,6 +478,7 @@ def carry_forward_judgment(
         )
     updated = copy.deepcopy(judgment)
     updated["packet_sha256"] = new_packet_sha256
+    _ensure_conclusion_summary(updated)
     validate_contract("llm_judgment_v1", updated)
     return updated
 
@@ -457,6 +525,7 @@ def apply_judgment_patch(
                 raise InvalidPatch("packet binding must match the current packet")
             continue
         _apply_operation(updated, operation)
+    _ensure_conclusion_summary(updated)
     validate_contract("llm_judgment_v1", updated)
     return updated, sha256_json(updated)
 

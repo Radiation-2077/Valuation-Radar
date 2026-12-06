@@ -110,6 +110,12 @@ class AttemptRecorder:
             )
         )
         if existing is not None:
+            if capture.validation_passed and capture.error_code is None:
+                existing.validation_passed = True
+                existing.validation_errors_json = []
+                existing.parser_version = str(
+                    capture.metadata.get("parser_version") or ""
+                )
             return existing
         used_bytes = self._run_snapshot_bytes(run_id)
         remaining = self.limits.max_total_run_snapshot_bytes - used_bytes

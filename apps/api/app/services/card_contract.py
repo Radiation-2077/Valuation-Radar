@@ -44,17 +44,18 @@ DASHBOARD_GAUGE_KINDS = {
 }
 ROLE_ORDER = {
     "dashboard": 0,
-    "quality": 1,
-    "cycle": 2,
-    "model_analysis": 3,
-    "cross_market": 4,
-    "valuation": 5,
-    "position": 6,
-    "expected_return": 7,
-    "risks": 8,
-    "conclusion": 9,
-    "sources": 10,
-    "disclaimer": 11,
+    "business": 1,
+    "quality": 2,
+    "cycle": 3,
+    "model_analysis": 4,
+    "cross_market": 5,
+    "valuation": 6,
+    "position": 7,
+    "expected_return": 8,
+    "risks": 9,
+    "conclusion": 10,
+    "sources": 11,
+    "disclaimer": 12,
 }
 PER_MARKET_ROLES = {
     "dashboard",
@@ -64,7 +65,7 @@ PER_MARKET_ROLES = {
     "risks",
     "conclusion",
 }
-COMMON_ROLES = {"quality", "cycle", "sources", "disclaimer"}
+COMMON_ROLES = {"business", "quality", "cycle", "sources", "disclaimer"}
 FORMULA_REQUIRED_ROLES = {
     "model_analysis",
     "valuation",
@@ -122,6 +123,8 @@ def _validate_v2_card(card: dict[str, Any]) -> None:
 
     if roles_by_market.get(("quality", "common"), []) == []:
         issues.append("v2 卡片必须包含 common quality")
+    if len(roles_by_market.get(("business", "common"), [])) != 1:
+        issues.append("v2 卡片必须恰好包含一个 common business")
     if roles_by_market.get(("cycle", "common"), []) == []:
         issues.append("v2 卡片必须包含 common cycle")
     if roles_by_market.get(("sources", "common"), []):

@@ -8,6 +8,45 @@
       "fact:roe"
     ]
   },
+  "business_analysis": {
+    "business": "示例银行通过吸收存款并向企业和个人客户发放贷款、提供支付结算和财富管理服务。",
+    "profit_logic": "主要赚取存款与贷款之间的净息差，并通过手续费和财富管理业务补充非息收入。",
+    "moat": "客户基础、低成本存款、网点渠道和监管牌照共同构成护城河。",
+    "business_lines": [
+      {
+        "name": "零售银行",
+        "description": "向个人客户提供存款、贷款、支付结算和财富管理服务。"
+      },
+      {
+        "name": "公司金融",
+        "description": "向企业客户提供存贷款、结算、贸易融资和现金管理服务。"
+      }
+    ],
+    "profit_drivers": [
+      "生息资产规模与净息差决定净利息收入。",
+      "财富管理和支付结算带来非息收入。",
+      "信用成本与运营效率决定最终利润。"
+    ],
+    "moat_factors": [
+      {
+        "name": "客户基础",
+        "assessment": "长期服务积累带来存款和交叉销售优势。",
+        "durability": "强"
+      },
+      {
+        "name": "低成本负债",
+        "assessment": "活期存款与结算账户降低综合负债成本。",
+        "durability": "中"
+      }
+    ],
+    "moat_constraints": [
+      "利率下行和同业竞争可能压缩净息差。",
+      "当前报告未充分验证客户粘性的长期稳定性。"
+    ],
+    "evidence_refs": [
+      "fact:roe"
+    ]
+  },
   "quality_judgment": {
     "rating": 3,
     "score": 86,
@@ -69,6 +108,7 @@
     }
   ],
   "conclusion": {
+    "summary": "估值合理，等待更好价格再分批买入。",
     "verdict": {
       "code": "accumulate",
       "label": "分批买入"

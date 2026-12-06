@@ -36,6 +36,13 @@ INDICATOR_METRICS = (
     ("LIQUIDITY_COVERAGE_RATIO", "liquidity_coverage_ratio", "%", 1.0),
     ("NET_FUNDING_RATIO", "net_stable_funding_ratio", "%", 1.0),
     ("CAPITAL_LEVERAGE_RATIO", "capital_leverage_ratio", "%", 1.0),
+    ("TOTAL_ROI", "total_investment_yield", "%", 1.0),
+    ("NET_ROI", "net_investment_yield", "%", 1.0),
+    ("SOLVENCY_AR", "solvency_adequacy_ratio", "%", 1.0),
+    ("EARNED_PREMIUM", "earned_premium", "CNY", 1.0),
+    ("SURRENDER_RATE_LIFE", "surrender_rate_life", "%", 1.0),
+    ("NBV_LIFE", "new_business_value", "CNY", 1.0),
+    ("NBV_RATE", "new_business_margin", "%", 1.0),
 )
 
 INCOME_METRICS = (
@@ -126,6 +133,17 @@ def normalize_financial_rows(
                 fallback_available_at_basis=fallback_available_at_basis,
             )
         )
+        drafts.extend(
+            _normalized_roe_drafts(
+                rows_by_date,
+                instrument_id=instrument_id,
+                adapter_id=adapter_id,
+                source_snapshot_id=source_snapshot_id,
+                source_attempt_id=source_attempt_id,
+                fallback_available_at=fallback_available_at,
+                fallback_available_at_basis=fallback_available_at_basis,
+            )
+        )
     if report_name == "RPT_DMSK_FN_INCOME":
         drafts.extend(
             _bank_income_ratio_drafts(
@@ -139,6 +157,71 @@ def normalize_financial_rows(
             )
         )
     return drafts
+
+
+def _normalized_roe_drafts(
+    rows_by_date: dict[date, dict[str, Any]],
+    *,
+    instrument_id: int,
+    adapter_id: str,
+    source_snapshot_id: int,
+    source_attempt_id: int | None,
+    fallback_available_at: date,
+    fallback_available_at_basis: str,
+) -> list[FactDraft]:
+    annual_rows = sorted(
+        (
+            (report_date, row, value)
+            for report_date, row in rows_by_date.items()
+            if report_date.month == 12
+            and (value := _number(row.get("ROEJQ"))) is not None
+        ),
+        reverse=True,
+    )[:3]
+    if len(annual_rows) < 2:
+        return []
+    latest_date, latest_row, _ = annual_rows[0]
+    notice_date = _date_or_none(latest_row.get("NOTICE_DATE"))
+    values = [value for _, _, value in annual_rows]
+    return [
+        FactDraft(
+            instrument_id=instrument_id,
+            provider="eastmoney",
+            adapter_id=adapter_id,
+            metric_code="normalized_roe_3y",
+            period_start=date(min(item[0].year for item in annual_rows), 1, 1),
+            period_end=latest_date,
+            period_type="annual",
+            frequency="annual",
+            basis="derived",
+            currency=str(latest_row.get("CURRENCY") or "CNY"),
+            unit="%",
+            numeric_value=sum(values) / len(values),
+            text_value=None,
+            observed_at=latest_date,
+            available_at=notice_date or fallback_available_at,
+            available_at_basis=(
+                "notice_date"
+                if notice_date is not None
+                else fallback_available_at_basis
+            ),
+            backtest_eligible=notice_date is not None,
+            source_snapshot_id=source_snapshot_id,
+            source_attempt_id=source_attempt_id,
+            source_locator="derived.normalized_roe_3y",
+            parser_version=FINANCIAL_PARSER_VERSION,
+            quality_status="single_source",
+            metadata={
+                "formula": "mean of latest three annual ROEJQ values",
+                "report_name": "RPT_F10_FINANCE_MAINFINADATA",
+                "raw_field": "ROEJQ",
+                "components": [
+                    {"period_end": report_date.isoformat(), "value": value}
+                    for report_date, _, value in annual_rows
+                ],
+            },
+        )
+    ]
 
 
 def _bank_income_ratio_drafts(

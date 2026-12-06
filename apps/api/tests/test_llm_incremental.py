@@ -241,6 +241,28 @@ def test_market_required_return_assumptions_must_be_consistent() -> None:
         )
 
 
+def test_individual_investor_dividend_tax_policy_is_normalized() -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summary,
+    )
+    tax_rates = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+        if item["key"].startswith("dividend_tax_rate")
+    }
+
+    assert tax_rates == {
+        "dividend_tax_rate": 20.0,
+        "dividend_tax_rate_a": 0.0,
+        "dividend_tax_rate_h": 20.0,
+    }
+
+
 def test_judgment_context_excludes_deterministic_card_models() -> None:
     packet = load_fixture("financial_packet")
     evidence_by_ref = {
@@ -338,6 +360,38 @@ def test_context_is_filtered_deterministic_and_budgeted(tmp_path: Path) -> None:
         "context_manifest.json",
         "llm_judgment.schema.json",
     }
+    output_schema = json.loads(
+        (output_dir / "llm_judgment.schema.json").read_text(encoding="utf-8")
+    )
+    assert [
+        branch["properties"]["status"]["const"]
+        for branch in output_schema["anyOf"]
+    ] == ["completed", "blocked"]
+    completed_payload = output_schema["anyOf"][0]["properties"]["payload"]
+    assert "operations" in completed_payload["properties"]
+
+    fresh_context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=detect_packet_changes(None, packet),
+    )
+    fresh_dir = tmp_path / "llm-context-fresh"
+    write_context_bundle(fresh_context, fresh_dir)
+    fresh_schema = json.loads(
+        (fresh_dir / "llm_judgment.schema.json").read_text(encoding="utf-8")
+    )
+    fresh_payload = fresh_schema["anyOf"][0]["properties"]["payload"]
+    assert {
+        "path_decision",
+        "business_analysis",
+        "quality_judgment",
+        "instrument_profile",
+        "market_assessments",
+        "conclusion",
+        "risks",
+        "assumptions",
+        "model_selection",
+        "warnings",
+    }.issubset(fresh_payload["required"])
     assert not (output_dir / "valuation_packet.json").exists()
 
     with pytest.raises(ContextBudgetExceeded):
@@ -661,6 +715,32 @@ def test_invalid_llm_output_does_not_create_judgment(tmp_path: Path) -> None:
             executor=FakeJudgmentExecutor(invalid),
         )
     assert not (tmp_path / "invalid" / "llm_judgment.json").exists()
+
+
+def test_structurally_invalid_llm_output_fails_before_normalization(
+    tmp_path: Path,
+) -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    change_set = detect_packet_changes(None, packet)
+    context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=change_set,
+    )
+    invalid = load_fixture("llm_judgment")
+    invalid["business_analysis"]["business"] = {
+        "summary": "业务概述写成了错误的对象结构。"
+    }
+    with pytest.raises(Exception, match=r"business_analysis\.business"):
+        run_judgment_task(
+            context=context,
+            base_judgment=None,
+            output_dir=tmp_path / "invalid-shape",
+            executor=FakeJudgmentExecutor(invalid),
+        )
+    assert not (
+        tmp_path / "invalid-shape" / "llm_judgment.json"
+    ).exists()
 
 
 def test_judgment_service_rejects_nonaccepted_packet_summary(tmp_path: Path) -> None:

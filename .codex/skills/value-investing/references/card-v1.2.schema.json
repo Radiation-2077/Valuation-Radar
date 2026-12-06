@@ -375,6 +375,7 @@
       "additionalProperties": false,
       "required": [
         "verdict",
+        "summary",
         "thesis",
         "confidence"
       ],
@@ -385,6 +386,11 @@
         "thesis": {
           "type": "string",
           "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
         },
         "confidence": {
           "$ref": "#/$defs/confidence"
@@ -765,6 +771,7 @@
     "sectionRole": {
       "enum": [
         "dashboard",
+        "business",
         "quality",
         "cycle",
         "model_analysis",

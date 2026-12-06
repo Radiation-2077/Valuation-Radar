@@ -11,6 +11,10 @@ from app.valuation.engine import (
     registry_fingerprint,
     run_model,
 )
+from app.valuation.model_planner import (
+    plan_market_card_models,
+    plan_selected_models,
+)
 from app.valuation.registry import MODEL_REGISTRY, REGISTRY_VERSION, get_model, models_for_path
 
 
@@ -73,6 +77,117 @@ def test_bank_pb_roe_matches_manual_calculation() -> None:
     )
     assert result["outputs"]["fair_pb"] == pytest.approx(1.5)
     assert result["outputs"]["fair_price"] == pytest.approx(70.305)
+
+
+def test_financial_pb_roe_uses_normalized_roe_and_market_return() -> None:
+    packet = {
+        "codes": {"A": "601318.SH", "H": "02318.HK"},
+        "path_candidates": [{"path": "financial"}],
+        "facts": [
+            {
+                "fact_id": "fact:normalized-roe",
+                "metric_code": "normalized_roe_3y",
+                "value": 12.5,
+                "period_end": "2025-12-31",
+                "available_at": "2026-03-27",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 57.674,
+                "period_end": "2026-09-30",
+                "available_at": "2026-10-29",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": 5.67,
+                "period_end": "2026-09-30",
+                "available_at": "2026-10-29",
+            },
+            {
+                "fact_id": "fact:dividend",
+                "metric_code": "dividend.cash_per_share_ttm",
+                "value": 2.73,
+                "period_end": "2026-12-06",
+                "available_at": "2026-12-06",
+            },
+            {
+                "fact_id": "quote:a",
+                "metric_code": "quote.price_a",
+                "value": 55.13,
+                "period_end": "2026-12-04",
+                "available_at": "2026-12-04",
+            },
+            {
+                "fact_id": "quote:h",
+                "metric_code": "quote.price_h",
+                "value": 51.45,
+                "period_end": "2026-12-04",
+                "available_at": "2026-12-04",
+            },
+            {
+                "fact_id": "macro:fx",
+                "metric_code": "macro.hkd_cny",
+                "value": 0.8515,
+                "period_end": "2026-12-06",
+                "available_at": "2026-12-06",
+            },
+            {
+                "fact_id": "macro:cn",
+                "metric_code": "macro.rf_cny",
+                "value": 1.558,
+                "period_end": "2026-12-06",
+                "available_at": "2026-12-06",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 11.5},
+            {"key": "required_return_h", "value": 15.0},
+            {"key": "h_share_premium", "value": 3.5},
+            {"key": "dividend_tax_rate_a", "value": 0.0},
+            {"key": "dividend_tax_rate_h", "value": 20.0},
+            {"key": "dividend_tax_rate", "value": 20.0},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+        ],
+        "model_selection": [{"model_id": "pb_roe"}],
+    }
+
+    primary = plan_selected_models(packet, judgment)
+    assert primary[0].inputs.values["roe"] == pytest.approx(12.5)
+    assert primary[0].inputs.refs["roe"] == "fact:normalized-roe"
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "pb_roe",
+                "market": None,
+                "outputs": {"fair_price": 64.459},
+            }
+        ],
+    )
+    h_model = next(
+        item
+        for item in planned
+        if item.definition.model_id == "pb_roe" and item.inputs.market == "H"
+    )
+    assert h_model.inputs.values["roe"] == pytest.approx(12.5)
+    assert h_model.inputs.values["required_return"] == pytest.approx(15.0)
+    assert h_model.inputs.refs["required_return"] == "assumption:required_return_h"
+    market_h = next(
+        item
+        for item in planned
+        if item.definition.model_id == "market_valuation_metrics"
+        and item.inputs.market == "H"
+    )
+    assert market_h.inputs.values["tax_rate"] == pytest.approx(0.2)
 
 
 def test_dividend_attractiveness_uses_payout_and_funding_quality() -> None:

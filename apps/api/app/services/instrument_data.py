@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.data.ah_premium_history import ingest_ah_premium_history
 from app.data.bank_disclosure_ingest import ingest_eastmoney_bank_disclosures
 from app.data.financial_ingest import ingest_eastmoney_financials
 from app.data.hk_pb_history import ingest_hk_pb_history
@@ -191,6 +192,47 @@ def refresh_instrument_evidence(
             ),
         }
     )
+    h_listing = next(
+        (listing for listing in listings if listing.market == "H"),
+        None,
+    )
+    if h_listing is not None:
+        try:
+            result = ingest_ah_premium_history(
+                session,
+                storage_root=settings.storage_root,
+                instrument_id=instrument_id,
+                a_security_code=a_listing.code.split(".", 1)[0],
+                h_security_code=h_listing.code.split(".", 1)[0],
+                run_id=run_id,
+                limits=settings.snapshot_limits,
+                retry_policy=settings.quote_retry_policy,
+                as_of=as_of,
+            )
+            sources.append(
+                {
+                    "source": "ah_premium_history:A/H",
+                    "status": result.status,
+                    "fact_count": len(result.facts),
+                    "attempt_ids": [
+                        f"attempt:{item}"
+                        for item in result.attempt_ids
+                    ],
+                    "error_code": result.error_code,
+                    "message": result.message,
+                }
+            )
+        except Exception as exc:
+            sources.append(
+                {
+                    "source": "ah_premium_history:A/H",
+                    "status": "failed",
+                    "fact_count": 0,
+                    "attempt_ids": [],
+                    "error_code": "ah_premium_history_error",
+                    "message": str(exc),
+                }
+            )
     session.flush()
     return {
         "status": (

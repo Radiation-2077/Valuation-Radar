@@ -14,18 +14,19 @@ metadata:
 1. **只输出结构化数据卡。** 文件固定为 `data/{标的名}_{YYYY-MM-DD}.json`，不生成单标的 HTML、Markdown 或图片。默认直接保存，完成后告知文件路径。
 2. **数据卡同时服务排名和 Web 详情。** 排名所需数字放在顶层与 `markets[]`；详情页内容放在 `presentation.sections[].blocks[]`。两处必须同源同值。
 3. **使用 schema 1.2。** 完整字段、section role 与模块注册表按 [references/数据卡规范.md](references/数据卡规范.md)，可用控件块按 [references/报告区块规范.md](references/报告区块规范.md)，机器契约以 [references/card-v1.2.schema.json](references/card-v1.2.schema.json) 为准。不要自造 HTML class、CSS、内联样式或前端组件名。
-4. **质量章必须复用两栏 `grid`。** 左栏放五个 number 类型的 `scores`（利润现金含量、资产负债表、ROE 水平、护城河强度、生存能力），右栏只放“结果 / 评价”两列语义表格并固定五行一一对应；左侧评分已标出维度，右侧不得重复维度列。质量分数不再写字符串或 `width`。
-5. **产业周期章用两张独立图表达。** `cycle` 章节的第一个 block 必须是 `industry_lifecycle`，`stage` 只能是 `导入/爆发期`、`平台增长期`、`成熟期`、`衰退期`，并与顶层 `cycle_stage` 一致。`path: "cyclical"` 时第二个 block 必须是 `industry_cycle`，`position` 为 0–100 并与顶层 `cycle_position` 一致，同时写明 `phase` 和 `direction`：0–25 为 `recovery/up`（低谷回暖）、25–50 为 `upswing/up`（景气上行）、50–75 为 `pullback/down`（高位回落）、75–100 为 `downswing/down`（下行探底）。非周期行业可以省略第二张景气曲线。不得把两个周期混成一个控件，也不得只用公式或段落代替图形。
-6. **结论使用稳定 code。** `conclusion.verdict` 与 `markets[].verdict` 写成 `{"code":"accumulate","label":"分批买入"}`，`confidence` 写成 `{"code":"medium","label":"中"}`。`dashboard` section 只放一个 `gauges` block，固定四格：安全边际、估值历史分位、股息率吸引力、确定性；不得混入标题、KPI 卡片、说明或本章小结。
-7. **只解释重要估值计算。** `model_analysis` 与 `valuation` 至少各有一个 `formula`；公式只允许出现在 `model_analysis`、`cross_market`、`valuation`。质量平均分、仓位比例合计、周期原值换算、收益分项加总等简单算术不得写入公式卡。`latex` 写含符号的通用公式，`substitution` 写数字代入与结果，`explanation` 用一段自然语言说明“其中某符号指什么、数值来自哪里”，不要使用符号表和“符号含义/取值依据”式小标题。自然语言展示字段中的数学符号必须用显式定界符包裹：JSON 源文件写成 `\\(r_A\\)`、`\\(PE_n\\)`，禁止写裸 `r_A`、`PE_n`；该要求覆盖 `explanation`、`caption`、段落、提示框和表格等可用富文本渲染的字段，`latex` 与 `substitution` 字段本身不加定界符。
-8. **给区间，不给假精确。** 合理 PE、安全边际和结构性溢价使用区间字段；单个数字用于后续打分时必须写清口径。
-9. **免责声明必须存在。** 放在 `presentation.sections` 最后一个 `disclaimer` 章节，正文使用 `paragraph` 或 `callout` 块。
-10. **A+H 必须严格分市场。** 用户未提供证券代码时按标的名检索；确认同时在 A/H 上市时，默认完整调研两个市场，不得只做其中一个。先算名义溢价，再拆股息税、贴现率、市场分割/筹码；只有残余计入相对贵贱。A/H 估值、仓位、预期收益、风险和结论分别写入 `market: "A"` / `"H"` 的独立 section；`cross_market` 只放溢价比较与成因，禁止混入单市场估值、仓位或收益。方法见 [references/AH与跨市场估值.md](references/AH与跨市场估值.md)。
-11. **标题只写章节功能。** section 标题统一使用「仪表盘」「估值」「仓位管理」「预期收益」「风险提示」「关键结论」「溢价分析」等，不写 A 股、H 股、A/H 或 AH；市场只由 `market` 字段和页面顶部标签表达。除 `dashboard`、`sources`、`disclaimer` 外，每个业务章节末尾放一个 `callout` 并设置 `"summary": true`。
-12. **通用数据先查本地缓存。** 10 年期国债收益率、汇率、恒生 AH 溢价指数等先查 `common/` 24 小时缓存，缺失或过期再联网并回写。过期缓存只能用于诊断，不能继续生成估值。标的自身行情与财务数据不写入 `common/`。[references/本地数据缓存.md](references/本地数据缓存.md)
-13. **交稿前必须通过校验。** 运行 `python3 scripts/scorecard.py validate <文件>`。出现 schema、比例合计、区间顺序或演示块错误时修到通过，不要用前端补丁掩盖数据问题。
-14. **先补取，补不到才终止，禁止降级出卡。** `evidence.json` 与 `common/` 只是本地基线：字段缺失、缓存未命中或缓存过期时，必须先从公开来源联网补取并回写缓存。只有联网后仍无法取得、来源不可访问、来源冲突或无法交叉核验时才停止，并在写数据卡前抛错/退出非零。不得把“本地没有”直接当成“数据不存在”，也不得用 `null`、`0`、“未获取”、过期缓存、历史值、被拒绝的上一版数值或主观估算绕过校验。
-15. **ETF 前十大代表 PB 必须按归一化市值权重调和平均。** 在 `markets[].etf_metrics` 写入前十大成分权重与覆盖率、个股 PB、权重与 PB 日期及来源；代表 PB 用 `C / Σ(wᵢ / PBᵢ)` 计算（`C` 为前十大权重合计），禁止对成分股 PB 做算术平均。结果必须与 `valuation.pb` 同值，并同时记录基金净值 `nav` 和 `premium_discount_pct`。ETF 折价不等于底层 PB 小于 1。细则见 [references/ETF估值.md](references/ETF估值.md)。
+4. **质量章使用当前 new 链路的 `quality_radar`。** 必须包含五个确定性维度，每个维度给出分数、状态、指标名、指标值、单位和缺口；不得只写“按 N 项公开指标评分”。
+5. **公司业务与护城河单独成章。** 每个标的在仪表盘之后、质量章之前必须有一个 `role: "business"`、`market: "common"` 的章节，简要说明公司具体业务、怎么赚钱、护城河在哪里；内容必须来自本轮证据或公司公开业务事实。
+6. **产业周期章用两张独立图表达。** `cycle` 章节的第一个 block 必须是 `industry_lifecycle`，`stage` 只能是 `导入/爆发期`、`平台增长期`、`成熟期`、`衰退期`，并与顶层 `cycle_stage` 一致。`path: "cyclical"` 时第二个 block 必须是 `industry_cycle`，`position` 为 0–100 并与顶层 `cycle_position` 一致，同时写明 `phase` 和 `direction`：0–25 为 `recovery/up`（低谷回暖）、25–50 为 `upswing/up`（景气上行）、50–75 为 `pullback/down`（高位回落）、75–100 为 `downswing/down`（下行探底）。非周期行业可以省略第二张景气曲线。不得把两个周期混成一个控件，也不得只用公式或段落代替图形。
+7. **结论使用稳定 code。** `conclusion.verdict` 与 `markets[].verdict` 写成 `{"code":"accumulate","label":"分批买入"}`，`confidence` 写成 `{"code":"medium","label":"中"}`。`conclusion.summary` 必须是 15–60 个汉字的一句判断，只回答“怎么看、怎么做”，不得写推导、证据编号或长篇论证；详细依据放入 `thesis` 和正文章节。`dashboard` section 只放一个 `gauges` block，固定四格：安全边际、估值历史分位、股息率吸引力、确定性；不得混入标题、KPI 卡片、说明或本章小结。
+8. **只解释重要估值计算。** 当前 new 链路用 `valuation_walkthrough` 承载主模型公式、输入、计算步骤和自然语言说明，不再生成独立 `model_analysis` section。质量平均分、仓位比例合计、周期原值换算、收益分项加总等简单算术不得写成公式。`latex` 写含符号的通用公式，`substitution` 写数字代入与结果，自然语言中的数学符号必须使用显式定界符。
+9. **给区间，不给假精确。** 合理 PE、安全边际和结构性溢价使用区间字段；单个数字用于后续打分时必须写清口径。所有估值方法按对应路径参考文档的公式和阈值执行，不得用“大概、通常、经验上”替代本 Skill 已定义的确定性方法。
+10. **来源和免责声明不进入 presentation。** 当前 new 链路把事实、快照、模型 trace 和 bundle 放在独立审计视图，免责声明由页面固定说明和 `risks` 章节承担。
+11. **A+H 必须严格分市场。** 用户未提供证券代码时按标的名检索；确认同时在 A/H 上市时，默认完整调研两个市场，不得只做其中一个。本产品面向内地个人投资者，股息税固定为 A 股 0%、H 股 20%，不得展示或回退到短期个人、香港券商直接持有或企业税率。先算名义溢价，再拆股息税、贴现率、市场分割/筹码；只有残余计入相对贵贱。A/H 估值、仓位、预期收益、风险和结论分别写入 `market: "A"` / `"H"` 的独立 section；`cross_market` 只放溢价比较与成因，禁止混入单市场估值、仓位或收益。方法见 [references/AH与跨市场估值.md](references/AH与跨市场估值.md)。
+12. **标题只写章节功能。** section 标题统一使用「仪表盘」「公司业务与护城河」「标的质地」「产业周期与市场结构」「跨市场与溢价」「估值逻辑」「仓位管理」「预期收益」「风险提示」「当前评价」等，不写 A 股、H 股、A/H 或 AH；市场只由 `market` 字段和页面顶部标签表达。
+13. **通用数据先查本地缓存。** 10 年期国债收益率、汇率、恒生 AH 溢价指数等先查 `common/` 24 小时缓存，缺失或过期再联网并回写。过期缓存只能用于诊断，不能继续生成估值。标的自身行情与财务数据不写入 `common/`。[references/本地数据缓存.md](references/本地数据缓存.md)
+14. **交稿前必须通过校验。** 运行当前 new 链路的 Python/API 契约校验。出现 schema、比例合计、区间顺序或展示块错误时修到通过，不要用前端补丁掩盖数据问题。
+15. **先补取，补不到才终止，禁止降级出卡。** `evidence.json` 与 `common/` 只是本地基线：字段缺失、缓存未命中或缓存过期时，必须先从公开来源联网补取并回写缓存。只有联网后仍无法取得、来源不可访问、来源冲突或无法交叉核验时才停止，并在写数据卡前抛错/退出非零。不得把“本地没有”直接当成“数据不存在”，也不得用 `null`、`0`、“未获取”、过期缓存、历史值、被拒绝的上一版数值或主观估算绕过校验。
+16. **ETF 前十大代表 PB 必须按归一化市值权重调和平均。** 在 `markets[].etf_metrics` 写入前十大成分权重与覆盖率、个股 PB、权重与 PB 日期及来源；代表 PB 用 `C / Σ(wᵢ / PBᵢ)` 计算（`C` 为前十大权重合计），禁止对成分股 PB 做算术平均。结果必须与 `valuation.pb` 同值，并同时记录基金净值 `nav` 和 `premium_discount_pct`。ETF 折价不等于底层 PB 小于 1。细则见 [references/ETF估值.md](references/ETF估值.md)。
 
 > JSON 是唯一交付物；页面布局、颜色、圆角、表格省略、图表尺寸由 Web 前端决定，数据卡只表达语义和数值。
 
@@ -89,7 +90,7 @@ metadata:
 
 按分类读取对应参考文档，照其中的公式与阈值执行：
 
-**跨市场校正（A+H 两地上市标的先做这一步）：** 名义 A/H 溢价 ≠ 便宜/贵的幅度。先算比价 = A 价 ÷ (H 价 × HKD/CNY)，再逐项扣除股息税差（税负等价比价 = (1−t_A)/(1−t_H)）、贴现率差（美元 vs 人民币无风险利率）、市场分割与筹码稀缺，得到「结构性合理溢价」；只有残余部分才是真实的相对贵贱。要给分投资者类型（个人长期 / 个人短期 / 机构 / 企业）的结论，因为税负不同、结论可能相反。A 股与 H 股的估值必须分市场各成一章、各给合理区间与本章小结，不要在同一张表里混排两地数据（跨市场对比只在溢价分解章出现）。方法见 [references/AH与跨市场估值.md](references/AH与跨市场估值.md)。
+**跨市场校正（A+H 两地上市标的先做这一步）：** 名义 A/H 溢价 ≠ 便宜/贵的幅度。先算比价 = A 价 ÷ (H 价 × HKD/CNY)，再逐项扣除股息税差（本产品固定 `t_A=0%`、`t_H=20%`，税负等价比价 = 1.25）、贴现率差（美元 vs 人民币无风险利率）、市场分割与筹码稀缺，得到「结构性合理溢价」；只有残余部分才是真实的相对贵贱。A 股与 H 股的估值必须分市场各成一章、各给合理区间与本章小结，不要在同一张表里混排两地数据（跨市场对比只在溢价分解章出现）。方法见 [references/AH与跨市场估值.md](references/AH与跨市场估值.md)。
 
 - 稳定增长型 → [references/稳定型估值.md](references/稳定型估值.md)
 - 周期型 → [references/周期型估值.md](references/周期型估值.md)
@@ -116,21 +117,21 @@ metadata:
 
 按 [references/报告区块规范.md](references/报告区块规范.md) 生成 `presentation.sections[]`。section 使用固定 `role` 表达布局，block 是稳定的语义控件；渲染器决定具体样式。
 
-单市场固定 role 顺序：`dashboard`、`quality`、`cycle`、`model_analysis`、`valuation`、`position`、`expected_return`、`risks`、`conclusion`、`sources`、`disclaimer`。`model_analysis` 可有多个，并必须从对应 `path` 的注册模块中选择。
+单市场固定 role 顺序：`dashboard`、`business`、`quality`、`cycle`、`valuation`、`position`、`expected_return`、`risks`、`conclusion`。主模型公式和计算步骤放在 `valuation_walkthrough` 中，不再生成独立 `model_analysis`。
 
 A+H 标的使用固定 section 契约：
 
 1. `dashboard-a` / `dashboard-h`：各自四个仪表盘，`role: "dashboard"`，`market` 分别为 `A` / `H`。
-2. `quality` / `cycle`：公司与行业共用章节，`market: "common"`；结论需注明「A/H 共用」。
+2. `business` / `quality` / `cycle`：公司业务、质地与行业共用章节，`market: "common"`；结论需注明「A/H 共用」。
 3. `cross_market`：`market: "common"`，只允许溢价计算、税负比较、`premium_donut`、成因表和残余结论。
 4. `valuation-a` / `valuation-h`：`role: "valuation"`，各自估值表、情景和合理区间。
 5. `position-a` / `position-h`：`role: "position"`，各自仓位计算与 `position_tiers`。
 6. `expected-return-a` / `expected-return-h`：`role: "expected_return"`，各自 `return_stack` 与收益明细。
 7. `risks-a` / `risks-h`：`role: "risks"`，各自 `risk_cards` 与最大回撤；共同风险可在两章重复，不得用 common 混排。
 8. `conclusion-a` / `conclusion-h`：`role: "conclusion"`，各自操作结论。
-9. `sources` / `disclaimer`：`market: "common"`。
+9. 当前 new 链路不生成 `sources` / `disclaimer` / 自动 summary callout。
 
-除 `quality`、`cycle`、`cross_market`、`sources`、`disclaimer` 外，A+H 数据卡不得创建其他 `market: "common"` 业务 section。
+除 `business`、`quality`、`cycle`、`cross_market` 外，A+H 数据卡不得创建其他 `market: "common"` 业务 section。
 
 约束：
 
@@ -138,7 +139,7 @@ A+H 标的使用固定 section 契约：
 - 百分比必须写清基准：`allocation_pct` 是计划买入内部比例，不是占总资产比例；`contribution_pct` 是收益年化贡献。
 - 情景价格、区间上下限、现价、仓位档位使用独立数值字段，不依赖自然语言解析。
 - 表格正文可以是字符串，但禁止 `rowspan`、颜色、tooltip、图表尺寸等表现层 HTML。
-- 除 `dashboard`、`sources`、`disclaimer` 外，每个业务 section 的最后一项都是 `{"type":"callout","summary":true,...}`。
+- 当前 new 链路禁止自动 `summary: true` callout；章节结论使用普通段落、表格或非 summary callout 表达。
 - `cross_market` 禁止出现 `valuation_scenarios`、`range_position`、`position_tiers`、`return_stack`。
 - 不输出 CSS、SVG、HTML 或组件名；颜色由 Web 主题决定，只有 `premium_donut` 的系列颜色可显式提供。
 

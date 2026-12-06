@@ -46,6 +46,7 @@ class EastmoneyFinancialAdapter:
             sort_column="REPORT_DATE",
             adapter_id="eastmoney.financials.indicators",
             required_fields=("REPORT_DATE", "NOTICE_DATE"),
+            page_size=20,
         )
         income = self.collector.fetch_report(
             report_name=INCOME_REPORT,
@@ -53,6 +54,7 @@ class EastmoneyFinancialAdapter:
             sort_column="REPORT_DATE",
             adapter_id="eastmoney.financials.income",
             required_fields=("REPORT_DATE", "NOTICE_DATE"),
+            page_size=20,
         )
         balance = self.collector.fetch_report(
             report_name=BALANCE_REPORT,
@@ -60,6 +62,7 @@ class EastmoneyFinancialAdapter:
             sort_column="REPORT_DATE",
             adapter_id="eastmoney.financials.balance",
             required_fields=("REPORT_DATE", "NOTICE_DATE"),
+            page_size=20,
         )
         return FinancialReportSet(
             indicators=indicators,

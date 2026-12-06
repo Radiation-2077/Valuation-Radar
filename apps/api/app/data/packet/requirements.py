@@ -121,6 +121,65 @@ CARD_METRIC_REQUIREMENTS = (
     )
 )
 
+AH_PREMIUM_REQUIREMENTS = (
+    MetricRequirement(
+        metric_code="ah.premium_current_pct",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+    ),
+    MetricRequirement(
+        metric_code="ah.premium_median_pct",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+    ),
+    MetricRequirement(
+        metric_code="ah.premium_p25_pct",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+    ),
+    MetricRequirement(
+        metric_code="ah.premium_p75_pct",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+    ),
+    MetricRequirement(
+        metric_code="ah.premium_percentile",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+    ),
+    MetricRequirement(
+        metric_code="ah.premium_sample_size",
+        unit="count",
+        max_age_days=31,
+        period_types=("point_in_time",),
+    ),
+    MetricRequirement(
+        metric_code="ah.premium_index",
+        unit="index",
+        max_age_days=31,
+        period_types=("point_in_time",),
+    ),
+    MetricRequirement(
+        metric_code="ah.free_float_ratio_a",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+    MetricRequirement(
+        metric_code="ah.h_share_ratio",
+        unit="%",
+        max_age_days=31,
+        period_types=("point_in_time",),
+        optional=True,
+    ),
+)
+
 BANK_METRIC_REQUIREMENTS = tuple(
     MetricRequirement(
         metric_code=metric_code,
@@ -165,6 +224,26 @@ BANK_METRIC_REQUIREMENTS = tuple(
     )
 )
 
+INSURANCE_METRIC_REQUIREMENTS = tuple(
+    MetricRequirement(
+        metric_code=metric_code,
+        unit=unit,
+        max_age_days=550,
+        period_types=("annual", "ytd"),
+        optional=True,
+    )
+    for metric_code, unit in (
+        ("solvency_adequacy_ratio", "%"),
+        ("total_investment_yield", "%"),
+        ("net_investment_yield", "%"),
+        ("earned_premium", "CNY"),
+        ("surrender_rate_life", "%"),
+        ("new_business_value", "CNY"),
+        ("new_business_margin", "%"),
+        ("normalized_roe_3y", "%"),
+    )
+)
+
 PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
     "financial": (
         QUOTE_REQUIREMENT,
@@ -189,6 +268,7 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
             unit="CNY/share",
         ),
         *BANK_METRIC_REQUIREMENTS,
+        *INSURANCE_METRIC_REQUIREMENTS,
         *CARD_METRIC_REQUIREMENTS,
     ),
     "stable": (
@@ -201,6 +281,8 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
             allow_single_source=False,
         ),
         MetricRequirement("operating_cash_flow", "CNY"),
+        MetricRequirement("total_assets", "CNY"),
+        MetricRequirement("total_liabilities", "CNY"),
         MetricRequirement("roe_weighted", "%"),
         MetricRequirement("eps_basic", "CNY/share"),
         MetricRequirement("book_value_per_share", "CNY/share"),

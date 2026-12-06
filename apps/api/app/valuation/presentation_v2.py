@@ -7,6 +7,10 @@ from typing import Any
 from app.domain.quality_profiles import score_quality_profile
 from app.valuation.presentation_guides import MODEL_GUIDES
 from app.valuation.registry import MODEL_REGISTRY
+from app.valuation.tax_policy import (
+    INDIVIDUAL_DIVIDEND_TAX_RATE_A,
+    INDIVIDUAL_DIVIDEND_TAX_RATE_H,
+)
 
 PROVIDER_LABELS = {
     "eastmoney": "东方财富",
@@ -50,8 +54,13 @@ def build_presentation_v2(
                 model_results=model_results,
             )
         )
+    sections.append(_business_section(judgment))
     sections.append(_quality_section(card, judgment, packet))
-    sections.append(_cycle_section(card, judgment))
+    sections.append(_cycle_section(card, judgment, model_results))
+    if {"A", "H"}.issubset({str(item["market"]) for item in markets}):
+        sections.append(
+            _cross_market_section(card, judgment, model_results, packet)
+        )
     for market in markets:
         sections.append(
             _valuation_section(
@@ -64,8 +73,6 @@ def build_presentation_v2(
                 snapshots=snapshots,
             )
         )
-    if {"A", "H"}.issubset({str(item["market"]) for item in markets}):
-        sections.append(_cross_market_section(card))
     for market in markets:
         sections.append(_position_section(market))
     for market in markets:
@@ -169,6 +176,134 @@ def _dashboard_section(
     }
 
 
+def _business_section(judgment: dict[str, Any]) -> dict[str, Any]:
+    analysis = judgment.get("business_analysis") or {}
+    business = _clean_narrative(
+        str(
+            analysis.get("business")
+            or judgment.get("conclusion", {}).get("thesis")
+            or "公司业务概况待补充。"
+        )
+    )
+    profit_logic = _clean_narrative(
+        str(
+            analysis.get("profit_logic")
+            or judgment.get("path_decision", {}).get("reason")
+            or "主要利润来源待补充。"
+        )
+    )
+    moat = _clean_narrative(
+        str(
+            analysis.get("moat")
+            or judgment.get("quality_judgment", {}).get("moat")
+            or "护城河判断待补充。"
+        )
+    )
+    business_lines = [
+        {
+            "name": _clean_narrative(str(item.get("name") or "")),
+            "description": _clean_narrative(
+                str(item.get("description") or "")
+            ),
+        }
+        for item in analysis.get("business_lines", [])
+        if isinstance(item, dict)
+    ] or [{"name": "核心业务", "description": business}]
+    profit_drivers = [
+        _clean_narrative(str(item))
+        for item in analysis.get("profit_drivers", [])
+        if str(item).strip()
+    ] or [profit_logic]
+    moat_factors = [
+        {
+            "name": _clean_narrative(str(item.get("name") or "")),
+            "assessment": _clean_narrative(
+                str(item.get("assessment") or "")
+            ),
+            "durability": str(item.get("durability") or "待验证"),
+        }
+        for item in analysis.get("moat_factors", [])
+        if isinstance(item, dict)
+    ] or [
+        {
+            "name": "护城河",
+            "assessment": moat,
+            "durability": "待验证",
+        }
+    ]
+    moat_constraints = [
+        _clean_narrative(str(item))
+        for item in analysis.get("moat_constraints", [])
+        if str(item).strip()
+    ] or ["护城河强度仍需后续经营证据验证。"]
+    return {
+        "id": "business",
+        "role": "business",
+        "title": "公司业务与护城河",
+        "market": "common",
+        "blocks": [
+            {"type": "paragraph", "text": business},
+            {"type": "heading", "level": 3, "text": "主要业务"},
+            {
+                "type": "table",
+                "variant": "comparison",
+                "columns": [
+                    {"key": "name", "label": "业务", "role": "label"},
+                    {
+                        "key": "description",
+                        "label": "业务内容",
+                        "role": "note",
+                    },
+                ],
+                "rows": business_lines,
+            },
+            {"type": "heading", "level": 3, "text": "怎么赚钱"},
+            {
+                "type": "callout",
+                "tone": "info",
+                "title": "利润逻辑",
+                "body": profit_logic,
+            },
+            {"type": "bullets", "items": profit_drivers},
+            {"type": "heading", "level": 3, "text": "护城河在哪里"},
+            {
+                "type": "callout",
+                "tone": "pos",
+                "title": "护城河概述",
+                "body": moat,
+            },
+            {
+                "type": "table",
+                "variant": "comparison",
+                "columns": [
+                    {
+                        "key": "name",
+                        "label": "来源",
+                        "role": "label",
+                    },
+                    {
+                        "key": "assessment",
+                        "label": "判断",
+                        "role": "assessment",
+                    },
+                    {
+                        "key": "durability",
+                        "label": "耐久性",
+                        "role": "status",
+                    },
+                ],
+                "rows": moat_factors,
+            },
+            {
+                "type": "callout",
+                "tone": "warn",
+                "title": "护城河边界与风险",
+                "body": "\n".join(f"• {item}" for item in moat_constraints),
+            },
+        ],
+    }
+
+
 def _quality_section(
     card: dict[str, Any],
     judgment: dict[str, Any],
@@ -191,7 +326,7 @@ def _quality_section(
                 "profile": scored["profile_label"],
                 "status": scored["status"],
                 "score": scored["score"],
-                "summary": scored["gate_reason"],
+                "summary": scored.get("summary") or scored["gate_reason"],
                 "dimensions": scored["dimensions"],
                 "rating": scored["rating"],
                 "label": scored["label"],
@@ -207,13 +342,15 @@ def _quality_section(
 def _cycle_section(
     card: dict[str, Any],
     judgment: dict[str, Any],
+    model_results: list[dict[str, Any]],
 ) -> dict[str, Any]:
     industry = str(card.get("industry") or "")
     stage = str(card.get("cycle_stage") or "")
     path = str(card.get("path") or "")
+    position = _number_or_none(card.get("cycle_position"))
     path_text, valuation_boundary = {
         "financial": (
-            "银行已经进入成熟期，收入增长更多来自存量客户经营、净息差、"
+            "金融行业已经进入成熟期，增长更多来自存量客户经营、资本效率、"
             "资产质量和负债成本，而不是行业总量扩张。",
             "这个阶段不适合套用高增长模型。净资产和持续 ROE 更能稳定反映价值创造，"
             "因此本次使用 PB-ROE，并重点检查 ROE 假设、必要回报率和账面净资产。",
@@ -241,28 +378,79 @@ def _cycle_section(
         ),
     )
     reason = (
-        str(judgment.get("path_decision", {}).get("reason") or "")
-        .replace("packet", "本次数据")
-        .replace("financial", "金融")
+        _clean_narrative(str(judgment.get("path_decision", {}).get("reason") or ""))
     )
-    return {
-        "id": "cycle",
-        "role": "cycle",
-        "title": "产业周期与市场结构",
-        "market": "common",
-        "blocks": [
-            {"type": "industry_lifecycle", "stage": stage},
-            {
-                "type": "paragraph",
-                "text": (
-                    f"{industry}处于{stage}。"
-                    f"{_stage_description(stage)}"
-                ),
-            },
-            {
-                "type": "paragraph",
-                "text": path_text,
-            },
+    primary_model_id = _fallback_model_id(model_results, "A")
+    primary_model = MODEL_GUIDES.get(primary_model_id)
+    primary_model_label = (
+        primary_model.display_name
+        if primary_model is not None
+        else primary_model_id.replace("_", " ").title()
+    )
+    blocks: list[dict[str, Any]] = [
+        {"type": "industry_lifecycle", "stage": stage},
+        {
+            "type": "paragraph",
+            "text": (
+                f"{industry}处于{stage}。"
+                f"{_stage_description(stage)}"
+            ),
+        },
+    ]
+    if path == "cyclical" and position is not None:
+        phase, direction, phase_label = _cycle_phase(position)
+        blocks.extend(
+            [
+                {
+                    "type": "metric_cards",
+                    "items": [
+                        {
+                            "label": "行业生命周期",
+                            "value": stage,
+                            "detail": "用于约束长期增长和估值路径。",
+                        },
+                        {
+                            "label": "景气周期位置",
+                            "value": f"{position:.0f}/100",
+                            "detail": "0→25 上行，25→75 回落，50 为高位回落半程。",
+                        },
+                        {
+                            "label": "当前阶段",
+                            "value": phase_label,
+                            "detail": f"周期方向为{'上行' if direction == 'up' else '下行'}。",
+                        },
+                        {
+                            "label": "估值路径",
+                            "value": primary_model_label,
+                            "detail": "周期利润不直接按高点年化外推。",
+                        },
+                    ],
+                },
+                {
+                    "type": "industry_cycle",
+                    "position": position,
+                    "phase": phase,
+                    "direction": direction,
+                },
+                {
+                    "type": "bullets",
+                    "items": [
+                        (
+                            f"景气位置 {position:.0f}/100 是分析判断输入，"
+                            f"映射为{phase_label}、方向{'上行' if direction == 'up' else '下行'}；"
+                            "不是行情走势或库存数据的事后拟合。"
+                        ),
+                        (
+                            "周期分析先看利润是否偏离常态，再看资产负债安全垫；"
+                            f"本次估值路径为 {primary_model_label}。"
+                        ),
+                    ],
+                },
+            ]
+        )
+    blocks.extend(
+        [
+            {"type": "paragraph", "text": path_text},
             {
                 "type": "paragraph",
                 "text": (
@@ -270,7 +458,14 @@ def _cycle_section(
                     + (f" 本次选择该路径的判断依据是：{reason}" if reason else "")
                 ),
             },
-        ],
+        ]
+    )
+    return {
+        "id": "cycle",
+        "role": "cycle",
+        "title": "产业周期与市场结构",
+        "market": "common",
+        "blocks": blocks,
     }
 
 
@@ -413,39 +608,140 @@ def _valuation_section(
     }
 
 
-def _cross_market_section(card: dict[str, Any]) -> dict[str, Any]:
+def _cross_market_section(
+    card: dict[str, Any],
+    judgment: dict[str, Any],
+    model_results: list[dict[str, Any]],
+    packet: dict[str, Any],
+) -> dict[str, Any]:
+    del judgment, model_results
     market_a = next(item for item in card["markets"] if item["market"] == "A")
     market_h = next(item for item in card["markets"] if item["market"] == "H")
-    fx = card.get("macro", {}).get("hkd_cny")
-    if not isinstance(fx, (int, float)):
-        return {
-            "id": "cross-market",
-            "role": "cross_market",
-            "title": "跨市场",
-            "market": "common",
-            "blocks": [
-                {
-                    "type": "cross_market_summary",
-                    "status": "unavailable",
-                    "market_pair": ["A", "H"],
-                    "summary": (
-                        "当前缺少同一时点的港元兑人民币汇率，"
-                        "暂时无法计算 A/H 溢价。A、H 两地的估值仍分别展示。"
-                    ),
-                }
-            ],
-        }
+    facts = {
+        str(item["metric_code"]): item
+        for item in packet.get("facts", [])
+    }
+    fx = _fact_value(facts, "macro.hkd_cny")
+    required_facts = {
+        "A/H 历史溢价中位数": _fact_value(
+            facts,
+            "ah.premium_median_pct",
+        ),
+        "A/H 历史溢价下四分位": _fact_value(
+            facts,
+            "ah.premium_p25_pct",
+        ),
+        "A/H 历史溢价上四分位": _fact_value(
+            facts,
+            "ah.premium_p75_pct",
+        ),
+        "A/H 历史分位": _fact_value(facts, "ah.premium_percentile"),
+        "恒生 AH 溢价指数": _fact_value(facts, "ah.premium_index"),
+        "中国 10 年期利率": _fact_value(facts, "macro.rf_cny"),
+        "美国 10 年期利率": _fact_value(facts, "macro.rf_usd"),
+        "HKD/CNY": fx,
+    }
+    missing = [label for label, value in required_facts.items() if value is None]
+    if missing:
+        return _cross_market_unavailable(
+            "缺少 A/H 结构性溢价数据："
+            + "、".join(missing)
+            + "。当前只保留名义比价，不计算结构性合理溢价。"
+        )
+
+    tax_a = INDIVIDUAL_DIVIDEND_TAX_RATE_A
+    tax_h = INDIVIDUAL_DIVIDEND_TAX_RATE_H
+
     price_a = float(market_a["price"])
     price_h = float(market_h["price"])
-    h_in_cny = price_h * float(fx)
-    premium = (price_a / h_in_cny - 1) * 100
-    direction = "溢价" if premium >= 0 else "折价"
+    assert fx is not None
+    h_in_cny = price_h * fx
+    nominal_premium = (price_a / h_in_cny - 1) * 100
+    direction = "溢价" if nominal_premium >= 0 else "折价"
+    tax_effect = (
+        (1 - tax_a / 100) / (1 - tax_h / 100) - 1
+    ) * 100
+    rf_cny = _fact_value(facts, "macro.rf_cny")
+    rf_usd = _fact_value(facts, "macro.rf_usd")
+    assert rf_cny is not None and rf_usd is not None
+    rate_spread = rf_usd - rf_cny
+    discount_low = rate_spread * 5
+    discount_mid = rate_spread * 7.5
+    discount_high = rate_spread * 10
+    structural_premium = _fact_value(
+        facts,
+        "ah.premium_median_pct",
+    )
+    structural_low = _fact_value(facts, "ah.premium_p25_pct")
+    structural_high = _fact_value(facts, "ah.premium_p75_pct")
+    assert (
+        structural_premium is not None
+        and structural_low is not None
+        and structural_high is not None
+    )
+    market_structure = structural_premium - tax_effect - discount_mid
+    residual = nominal_premium - structural_premium
+    contributions = [
+        round(tax_effect, 2),
+        round(discount_mid, 2),
+        round(market_structure, 2),
+        round(residual, 2),
+    ]
+    contributions[-1] = round(
+        nominal_premium - sum(contributions[:-1]),
+        2,
+    )
+    shares = _premium_shares(*contributions)
+    percentile = _fact_value(facts, "ah.premium_percentile")
+    index_value = _fact_value(facts, "ah.premium_index")
+    sample_size = _fact_value(facts, "ah.premium_sample_size")
+    free_float_a = _fact_value(facts, "ah.free_float_ratio_a")
+    h_share_ratio = _fact_value(facts, "ah.h_share_ratio")
+    assert percentile is not None and index_value is not None
+
     return {
         "id": "cross-market",
         "role": "cross_market",
-        "title": "跨市场",
+        "title": "跨市场与溢价",
         "market": "common",
         "blocks": [
+            {
+                "type": "metric_cards",
+                "items": [
+                    {
+                        "label": "A/H 名义溢价",
+                        "value": f"{nominal_premium:+.1f}%",
+                        "detail": f"A 股相对 H 股{direction}。",
+                    },
+                    {
+                        "label": "历史结构性区间",
+                        "value": (
+                            f"{structural_low:+.1f}% ~ "
+                            f"{structural_high:+.1f}%"
+                        ),
+                        "detail": (
+                            f"中位 {structural_premium:+.1f}%；"
+                            + (
+                                f"{sample_size:.0f} 个月样本"
+                                if sample_size is not None
+                                else "历史样本"
+                            )
+                            if sample_size is not None
+                            else f"中位 {structural_premium:+.1f}%。"
+                        ),
+                    },
+                    {
+                        "label": "当前历史分位",
+                        "value": f"{percentile:.1f}%",
+                        "detail": "当前名义溢价在历史样本中的位置。",
+                    },
+                    {
+                        "label": "恒生 AH 指数",
+                        "value": f"{index_value:.2f}",
+                        "detail": "市场整体溢价环境，不是个股残余。",
+                    },
+                ],
+            },
             {
                 "type": "cross_market_summary",
                 "market_pair": ["A", "H"],
@@ -453,18 +749,235 @@ def _cross_market_section(card: dict[str, Any]) -> dict[str, Any]:
                 "price_h": price_h,
                 "currency_a": market_a["currency"],
                 "currency_h": market_h["currency"],
-                "fx_hkd_cny": float(fx),
+                "fx_hkd_cny": fx,
                 "h_in_cny": h_in_cny,
-                "premium_pct": premium,
+                "premium_pct": nominal_premium,
                 "status": "available",
                 "summary": (
                     f"A 股 {price_a:.2f} 元，H 股 {price_h:.2f} 港元，"
-                    f"折算人民币约 {h_in_cny:.2f} 元；"
-                    f"A 股相对 H 股名义{direction} {abs(premium):.1f}%。"
+                    f"全部转换为人民币后，A/H 名义{direction} "
+                    f"{abs(nominal_premium):.1f}%。历史结构性溢价区间为 "
+                    f"{structural_low:+.1f}% 至 {structural_high:+.1f}%，"
+                    f"对应残余相对贵贱区间 "
+                    f"{nominal_premium - structural_high:+.1f}% 至 "
+                    f"{nominal_premium - structural_low:+.1f}%。"
                 ),
+            },
+            {
+                "type": "table",
+                "variant": "comparison",
+                "columns": [
+                    {"key": "market", "label": "市场", "role": "label"},
+                    {"key": "price", "label": "现价", "role": "value"},
+                    {"key": "fair", "label": "合理中枢", "role": "value"},
+                    {"key": "pb", "label": "PB", "role": "metric"},
+                    {"key": "dividend", "label": "税后股息率", "role": "metric"},
+                    {"key": "percentile", "label": "历史分位", "role": "metric"},
+                ],
+                "rows": [
+                    _cross_market_market_row(market_a, "A 股"),
+                    _cross_market_market_row(market_h, "H 股"),
+                ],
+            },
+            {
+                "type": "table",
+                "variant": "comparison",
+                "columns": [
+                    {"key": "investor", "label": "投资者类型", "role": "label"},
+                    {"key": "tax", "label": "A/H 税率", "role": "metric"},
+                    {"key": "premium", "label": "税负等价比价", "role": "value"},
+                ],
+                "rows": [
+                    {
+                        "investor": "个人长期持有（本产品口径）",
+                        "tax": f"{tax_a:.0f}% / {tax_h:.0f}%",
+                        "premium": "+25.00%",
+                    },
+                ],
+            },
+            {
+                "type": "table",
+                "variant": "comparison",
+                "columns": [
+                    {"key": "metric", "label": "结构指标", "role": "metric"},
+                    {"key": "value", "label": "当前取值", "role": "value"},
+                    {"key": "basis", "label": "口径", "role": "note"},
+                ],
+                "rows": [
+                    {
+                        "metric": "股息税率",
+                        "value": f"A {tax_a:.0f}% / H {tax_h:.0f}%",
+                        "basis": (
+                            "产品面向内地个人投资者：A 股长期持有 0%，"
+                            "H 股按 20% 统一计算。"
+                        ),
+                    },
+                    {
+                        "metric": "中美 10 年期利差",
+                        "value": f"{rate_spread:+.2f} 个百分点",
+                        "basis": (
+                            f"美国 {rf_usd:.2f}%，中国 {rf_cny:.2f}%。"
+                        ),
+                    },
+                    {
+                        "metric": "历史溢价样本",
+                        "value": (
+                            f"{sample_size:.0f} 个月"
+                            if sample_size is not None
+                            else "待补"
+                        ),
+                        "basis": "A/H 月收盘价按对应月份 HKD/CNY 换算后计算。",
+                    },
+                    {
+                        "metric": "H 股价格折人民币",
+                        "value": f"CNY {h_in_cny:.2f}",
+                        "basis": f"HKD/CNY {fx:.4f}。",
+                    },
+                    *(
+                        [
+                            {
+                                "metric": "A 股自由流通比例",
+                                "value": f"{free_float_a:.2f}%",
+                                "basis": "A 股可交易筹码占比。",
+                            }
+                        ]
+                        if free_float_a is not None
+                        else []
+                    ),
+                    *(
+                        [
+                            {
+                                "metric": "H 股占总股本",
+                                "value": f"{h_share_ratio:.2f}%",
+                                "basis": "H 股可交易股份占比。",
+                            }
+                        ]
+                        if h_share_ratio is not None
+                        else []
+                    ),
+                ],
+            },
+            {
+                "type": "table",
+                "variant": "comparison",
+                "columns": [
+                    {"key": "factor", "label": "溢价因子", "role": "label"},
+                    {"key": "share", "label": "占溢价 %", "role": "metric"},
+                    {"key": "contribution", "label": "对应百分点", "role": "value"},
+                    {"key": "basis", "label": "计算口径", "role": "note"},
+                ],
+                "rows": [
+                    {
+                        "factor": "股息税差",
+                        "share": f"{shares[0]:.2f}%",
+                        "contribution": f"{contributions[0]:+.2f}",
+                        "basis": "(1 - A 股税率) / (1 - H 股税率) - 1。",
+                    },
+                    {
+                        "factor": "贴现率差",
+                        "share": f"{shares[1]:.2f}%",
+                        "contribution": f"{contributions[1]:+.2f}",
+                        "basis": (
+                            f"中美 10 年期利差 × 7.5 年久期；"
+                            f"5–10 年久期对应 {discount_low:+.1f}% 至 "
+                            f"{discount_high:+.1f}%。"
+                        ),
+                    },
+                    {
+                        "factor": "市场分割与筹码",
+                        "share": f"{shares[2]:.2f}%",
+                        "contribution": f"{contributions[2]:+.2f}",
+                        "basis": (
+                            "历史结构性溢价中位扣除股息税差和贴现率差后的部分。"
+                        ),
+                    },
+                    {
+                        "factor": "残余（真实相对贵贱，区间）",
+                        "share": f"{shares[3]:.2f}%",
+                        "contribution": f"{contributions[3]:+.2f}",
+                        "basis": (
+                            "名义溢价减历史结构性区间："
+                            f"{nominal_premium - structural_high:+.1f}% ~ "
+                            f"{nominal_premium - structural_low:+.1f}%。"
+                        ),
+                    },
+                ],
+            },
+            {
+                "type": "premium_donut",
+                "market_pair": ["A", "H"],
+                "total_premium_pct": round(nominal_premium, 2),
+                "items": [
+                    {
+                        "label": "股息税差",
+                        "contribution_pct": contributions[0],
+                        "share_pct": shares[0],
+                        "tone": "blue",
+                    },
+                    {
+                        "label": "贴现率差",
+                        "contribution_pct": contributions[1],
+                        "share_pct": shares[1],
+                        "tone": "green",
+                    },
+                    {
+                        "label": "市场分割与筹码",
+                        "contribution_pct": contributions[2],
+                        "share_pct": shares[2],
+                        "tone": "gold",
+                    },
+                    {
+                        "label": "残余（真实相对贵贱）",
+                        "contribution_pct": contributions[3],
+                        "share_pct": shares[3],
+                        "tone": "red",
+                    },
+                ],
+            },
+            {
+                "type": "callout",
+                "tone": "info",
+                "title": "跨市场校正结论",
+                "body": (
+                    f"结构性合理溢价采用历史中位 {structural_premium:+.1f}%，"
+                    f"区间 {structural_low:+.1f}% 至 {structural_high:+.1f}%；"
+                    f"其中股息税差 {contributions[0]:+.1f}、贴现率差 "
+                    f"{contributions[1]:+.1f}、市场分割与筹码 "
+                    f"{contributions[2]:+.1f}。只有残余 "
+                    f"{nominal_premium - structural_high:+.1f}% 至 "
+                    f"{nominal_premium - structural_low:+.1f}% 计入 "
+                    "A 股相对贵或 H 股相对便宜，"
+                    "不能把结构性折价重复计成安全边际。"
+                ),
+            },
+        ],
+    }
+
+
+def _cross_market_unavailable(message: str) -> dict[str, Any]:
+    return {
+        "id": "cross-market",
+        "role": "cross_market",
+        "title": "跨市场与溢价",
+        "market": "common",
+        "blocks": [
+            {
+                "type": "cross_market_summary",
+                "market_pair": ["A", "H"],
+                "status": "unavailable",
+                "summary": message,
             }
         ],
     }
+
+
+def _fact_value(
+    facts: dict[str, dict[str, Any]],
+    metric_code: str,
+) -> float | None:
+    fact = facts.get(metric_code)
+    value = fact.get("value") if fact is not None else None
+    return float(value) if isinstance(value, (int, float)) else None
 
 
 def _position_section(market: dict[str, Any]) -> dict[str, Any]:
@@ -636,11 +1149,36 @@ def _quality_status(card: dict[str, Any], packet: dict[str, Any]) -> str:
 
 
 def _clean_narrative(value: str) -> str:
-    return re.sub(
-        r"[（(]\s*证据[:：][^）)]*[）)]",
+    cleaned = re.sub(
+        r"[（(][^（）()]*(?:公开业务事实|业务事实|公司公开)[^）)]*[）)]",
         "",
         value.replace("packet", "本次数据").replace("financial", "金融"),
-    ).strip()
+    )
+    cleaned = re.sub(
+        r"[。；]?\s*(?:证据|依据)\s*[:：]\s*"
+        r"(?:(?:fact|macro|quote|attempt|snap|model|assumption|parameter):"
+        r"[A-Za-z0-9_.@:/-]+(?:\s*[、,，]\s*)?)+[。；]?",
+        "。",
+        cleaned,
+    )
+    cleaned = re.sub(r"。{2,}", "。", cleaned)
+    cleaned = re.sub(
+        r"[（(]\s*证据[:：][^）)]*[）)]",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"\s*evidence_refs\s*[:：]\s*[^。\n]+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = (
+        cleaned.replace("内联证据显示", "现有数据显示")
+        .replace("证据显示", "数据显示")
+        .replace("现有证据", "现有数据")
+    )
+    return cleaned.strip()
 
 
 def _model_result(
@@ -813,6 +1351,57 @@ def _price_zone(current: float, low: float, high: float) -> str:
     if current > high:
         return "高于合理区间"
     return "处于合理区间"
+
+
+def _cycle_phase(position: float) -> tuple[str, str, str]:
+    if position < 25:
+        return "recovery", "up", "低谷回暖"
+    if position < 50:
+        return "upswing", "up", "景气上行"
+    if position < 75:
+        return "pullback", "down", "高位回落"
+    return "downswing", "down", "下行探底"
+
+
+def _premium_shares(*contributions: float) -> list[float]:
+    weights = [abs(value) for value in contributions]
+    total = sum(weights)
+    if total <= 1e-9:
+        equal = round(100.0 / len(weights), 2)
+        return [equal] * (len(weights) - 1) + [
+            round(100.0 - equal * (len(weights) - 1), 2)
+        ]
+    shares = [round(weight / total * 100, 2) for weight in weights]
+    shares[-1] = round(100.0 - sum(shares[:-1]), 2)
+    return shares
+
+
+def _optional_percent(value: float | None) -> str:
+    return f"{value:.2f}%" if value is not None else "待补"
+
+
+def _cross_market_market_row(
+    market: dict[str, Any],
+    label: str,
+) -> dict[str, str]:
+    valuation = market.get("valuation", {})
+    currency = str(market.get("currency") or "")
+    percentile = _number_or_none(valuation.get("percentile"))
+    return {
+        "market": label,
+        "price": f"{currency} {float(market['price']):.2f}",
+        "fair": f"{currency} {float(market['fair_mid']):.2f}",
+        "pb": _optional_multiple(valuation.get("pb")),
+        "dividend": _optional_percent(
+            _number_or_none(valuation.get("dividend_yield_after_tax"))
+        ),
+        "percentile": _optional_percent(percentile) if percentile is not None else "待补",
+    }
+
+
+def _optional_multiple(value: Any) -> str:
+    number = _number_or_none(value)
+    return f"{number:.2f}x" if number is not None else "待补"
 
 
 def _stage_description(stage: str) -> str:
