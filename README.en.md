@@ -6,7 +6,7 @@
 
 # Valuation Radar
 
-Valuation Radar is a local-first value-investing research workspace centered on AI-assisted valuation, with a complete web interface. Codex-driven valuation workflows research and value individual stocks and ETFs systematically, then combine market data, risk preferences, and expected returns into multiple rankings. Valuation reasoning, supporting data, candidate results, and historical versions can all be inspected, reviewed, and traced in the web application.
+Valuation Radar is a local-first value-investing research workspace centered on AI-assisted valuation, with a complete web interface. Codex-driven valuation workflows research and value individual stocks and ETFs systematically, then combine market data, risk preferences, and expected returns into multiple rankings. Valuation reasoning, supporting data, published results, and historical versions can all be inspected and traced in the web application.
 
 The project turns valuation cards, three risk-preference rankings, and valuation reports into a queryable, auditable web application that can be refreshed on trading days.
 
@@ -32,10 +32,6 @@ Valuation Radar is built around long-term value investing: buy good companies at
 
 ![Data updates and runtime status](docs/screenshots/updates.png)
 
-### Candidate valuation preview
-
-![Candidate valuation preview](docs/screenshots/review-preview.png)
-
 ## Features
 
 - Vue 3 ranking dashboard with conservative, balanced, and aggressive rankings, top-three picks, a scatter chart, filters, and the full ranking table.
@@ -51,11 +47,10 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Run audit views: valuation details and jobs open evidence/calculation drawers with facts, metrics, snapshots, assumptions, formula versions, model nodes, and artifact hashes.
 - Investment-backtest boundary: explicit historical universes and point-in-time packets prevent future facts from entering decisions; later prices are used only for fixed-horizon returns and costs.
 - Ask Codex: the isolated `valuation-explain` skill explains published-run facts, formulas, assumptions, and risks, with per-instrument conversation history, citations, context hashes, and version relationships.
-- Shadow pipeline rollout: `VALUATION_PIPELINE_MODE=shadow` validates new packets, change detection, optional judgment, model execution, card assembly, and replayable bundles, indexing audit runs without creating candidates or changing rankings.
-- Single-run shadow pilot: `python -m app.cli valuation shadow --instrument-id <id> --llm --supplemental` executes and diagnoses the new pipeline for one instrument; `--force-judgment` explicitly bypasses incremental reuse to refresh judgment.
-- New-chain candidate: `python -m app.cli valuation new --instrument-id <id> --supplemental [--llm] [--approve]` creates a formal `needs_review` candidate; rankings remain unchanged unless the local-only `--approve` flag is explicitly used.
+- Single valuation chain: `python -m app.cli valuation run --instrument-id <id> [--supplemental]` creates the packet, judgment, models, card, and replayable bundle, then publishes the verified result and rebuilds rankings.
+- Automatic atomic publication: report, run, instrument metadata, and rankings update in one transaction after schema, lineage, trace, and bundle verification; any failure rolls back and marks the bundle orphaned.
 - Market-scoped A/H models: the same model can compute A and H separately from local price, FX, EPS, BPS, DPS, and tax assumptions without cross-market value reuse.
-- Market-specific required returns: use a conservative A-share baseline of `11.5%`, and `12.5%` for H shares with a `1.0%` H-share premium; legacy judgments are migrated to this basis.
+- Market-specific required returns: use a conservative A-share baseline of `11.5%`, and `12.5%` for H shares with a `1.0%` H-share premium; judgments must use this basis.
 - H-share history percentile: derive PB from unadjusted monthly closes, historical HKD/CNY, and BPS values visible after their announcement dates; require at least 36 months and retain all three source snapshots plus every formula input.
 - TTM financial basis: derive EPS, parent net profit, ROE, and trailing cash dividends per share from published statements and dividend events in the prior 365 days; models prefer TTM values over quarterly YTD or single-event dividends.
 - Macro sources: collect China 10Y, US10Y, USD/CNY, and HKD/CNY; successes, retry failures, and parse failures retain attempts and response snapshots, while only complete values within the 10-day policy window may be reused and are marked with `reused_keys`.
@@ -64,8 +59,7 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Judgment admission checks: paths must be packet candidates, models must belong to the current path registry, assumptions must stay in configured ranges, and every evidence reference must resolve.
 - Persistent Codex sessions: the first run stores a `thread_id`; paused, interrupted, or restarted jobs continue through `codex exec resume` with the original session and working directory, avoiding repeated research and calculations.
 - Job lifecycle management: valuation jobs can be paused, resumed, deleted individually, and tracked by cumulative runtime. Deleting a running job terminates its Codex process group before cleaning up records and staging data.
-- End-to-end Codex valuation workflow: an isolated staging directory invokes the `value-investing` skill, Python validates the output, and the result enters a manual review queue. Multiple runs of the same job appear as one logical session in Debug while preserving per-run audit details.
-- Candidate review: pending cards open in a full valuation preview with approval and rejection controls pinned to the bottom. Rejected candidates can be previewed, re-valued, or permanently deleted.
+- End-to-end Codex valuation workflow: an isolated staging directory invokes the `value-investing` skill, Python validates the output, and a verified result is published directly. Multiple runs of the same job appear as one logical session in Debug while preserving per-run audit details.
 - ETF data constraints: validation covers top-ten constituent weights, representative PB harmonic mean, synchronized NAV and price dates, premium/discount rate, and report-section structure to reduce unauditable ETF valuations.
 - Manual instrument entry: create a valuation job from the dashboard by name, with an optional security code. Codex discovers the listing market when no code is supplied, and A/H dual-listed companies are researched in both markets by default.
 - Instrument lifecycle: the instrument library supports removing an instrument from rankings, restoring it, and permanent deletion after name confirmation. Archiving retains full valuation history, while permanent deletion also removes related jobs and staging directories.
@@ -126,7 +120,6 @@ pnpm lint            # Ruff + ESLint
 pnpm typecheck       # mypy + vue-tsc
 pnpm build           # Production frontend build
 pnpm db:migrate      # Run Alembic migrations
-pnpm import:legacy   # Re-imports are idempotent
 ```
 
 ## Data flow
@@ -143,12 +136,10 @@ after market close → scheduler → job_runs → worker
                                              ├─ Codex persistent session ─┬─ pause / resume
                                              │                            ├─ resume after interruption
                                              │                            └─ terminate and delete
-                                             └─ candidate validation → preview and review
-                                                                          ├─ approve → publish and rebuild rankings
-                                                                          └─ reject → retain or delete
+                                             └─ publication validation → atomic publish and ranking rebuild
 ```
 
-Latest quotes only update the current margin of safety and rankings; they never rewrite historical fair-value anchors. Codex results do not enter current rankings before approval. Pausing, interrupting, and resuming do not reset cumulative runtime; a new Codex session is used only when the working directory or persistent session is unavailable.
+Latest quotes only update the current margin of safety and rankings; they never rewrite historical fair-value anchors. Codex results enter rankings only after every integrity check passes and publication commits atomically. Pausing, interrupting, and resuming do not reset cumulative runtime; a new Codex session is used only when the working directory or persistent session is unavailable.
 
 ## Data and security
 
@@ -156,7 +147,7 @@ Latest quotes only update the current margin of safety and rankings; they never 
 - Databases, logs, archives, raw response snapshots, and staging directories are excluded from Git.
 - Model runs execute in the isolated `storage/staging/` directory with the `workspace-write` sandbox.
 - Codex sessions are persisted by the local Codex CLI. Deleting a job terminates its process group and removes the job's staging directory.
-- A new valuation stops immediately when required data is missing; no candidate card is generated or published. Historical cards receive read-only compatibility handling.
+- A new valuation stops immediately when required data or integrity checks fail; no card is published and rankings remain unchanged.
 - Collection records every request, retry, fallback, and failure. Responses above the configured byte limit are rejected before parsing.
 - The application has no built-in authentication and should be used only in a local development environment. Do not expose it to the public internet.
 - Quotes, macro data, and model output depend on external service availability, account permissions, and terms of service.

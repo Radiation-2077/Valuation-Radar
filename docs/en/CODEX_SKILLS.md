@@ -103,7 +103,7 @@ pnpm test:web
 pnpm typecheck
 ```
 
-Candidate cards enter the review queue only after passing Python validation, but passing validation does not prove that a valuation conclusion is correct. Publishing still requires manual review.
+Candidate cards are published directly after Python validation, lineage verification, and publication-bundle verification. These deterministic checks establish integrity and auditability; they do not replace investment judgment.
 
 ## 6. Troubleshooting
 

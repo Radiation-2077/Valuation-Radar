@@ -40,7 +40,7 @@ pnpm dev:scheduler
 curl -s http://127.0.0.1:8000/health
 curl -s http://127.0.0.1:8000/api/v1/schedule
 curl -s http://127.0.0.1:8000/api/v1/jobs
-curl -s http://127.0.0.1:8000/api/v1/reviews
+curl -s http://127.0.0.1:8000/api/v1/rankings?profile=balanced
 ```
 
 The web development address is <http://127.0.0.1:5173>, and the API documentation is at <http://127.0.0.1:8000/docs>.
@@ -68,7 +68,7 @@ If Tencent is unavailable, the worker tries the approved Sina price fallback onl
 
 ## Re-value with Codex
 
-Select **Request Codex re-valuation** in the valuation details. When the job completes, the candidate version appears under **Update Center → Codex valuations awaiting review**.
+Select **Request Codex re-valuation** in the valuation details. When data, models, the card, and the publication bundle all pass validation, the valuation is published directly and rankings are rebuilt; failures leave the previous ranking intact.
 
 Check the CLI, login state, and Skills:
 
@@ -162,5 +162,5 @@ pnpm test:e2e
 | Codex reports that a Skill cannot be found | Check global links using [Codex Skill setup](CODEX_SKILLS.md) |
 | The API is unreachable | Check `127.0.0.1:8000/health` and the `pnpm dev:api` logs |
 | The page is unreachable | Check `127.0.0.1:5173` and the `pnpm dev:web` logs |
-| A candidate is missing from rankings | Check whether it is still awaiting review or has been approved |
+| A valuation is missing from rankings | Inspect the job's `blocked`/`failed` reason, the run status, and publication-bundle verification |
 | Nothing runs on a market holiday | Check the trading calendar and timezone in the schedule settings |

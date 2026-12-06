@@ -6,7 +6,7 @@
 
 | Process | Responsibility |
 |---|---|
-| `web` | Vue 3 ranking, valuation detail, jobs, and review UI |
+| `web` | Vue 3 ranking, valuation detail, jobs, and publication status |
 | `api` | FastAPI queries, job submission, and Ask Codex conversations |
 | `scheduler` | Creates idempotent update jobs from the trading calendar |
 | `worker` | Runs quote refreshes, evidence refreshes, and valuations |
@@ -21,7 +21,7 @@ storage/valuation_work/       temporary valuation artifacts
 storage/explanations/          Ask Codex context and output
 ```
 
-A candidate report and `awaiting_review` run are created only after packet, judgment, model, trace, card, and source snapshots pass publication verification.
+A `published` report and run are created only after packet, judgment, model, trace, card, and source snapshots pass publication verification; instrument metadata and rankings update in the same transaction.
 
 ## Update and valuation tasks
 
@@ -34,9 +34,8 @@ A candidate report and `awaiting_review` run are created only after packet, judg
 3. Run no-network judgment when required.
 4. Run analysis and deterministic market models.
 5. Assemble schema 1.2 and presentation 2.0.
-6. Verify and publish the bundle.
-7. Create a `needs_review` candidate.
-8. Rebuild rankings only after approval.
+6. Write and verify the bundle.
+7. Publish the report and run, update instrument metadata, and rebuild rankings atomically.
 
 ## Required return
 

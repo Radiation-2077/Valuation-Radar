@@ -6,7 +6,7 @@
 
 | 进程 | 职责 |
 |---|---|
-| `web` | Vue 3 单页应用，展示排名、估值详情、任务和复核状态 |
+| `web` | Vue 3 单页应用，展示排名、估值详情、任务和发布状态 |
 | `api` | FastAPI，负责查询、任务投递和问 Codex 对话 |
 | `scheduler` | 按交易日历创建幂等更新任务 |
 | `worker` | 执行行情刷新、资料更新和估值任务 |
@@ -26,7 +26,7 @@
   storage/explanations/       问 Codex 上下文和输出
 ```
 
-数据库是查询事实源。估值结果只有在完整 publication bundle 校验通过后，才会创建 `needs_review` 报告和 `awaiting_review` run。
+数据库是查询事实源。估值结果只有在完整 publication bundle 校验通过后，才会原子创建 `published` 报告和 run，并同步更新标的资料与排名。
 
 ## 数据更新
 
@@ -48,10 +48,10 @@
 4. 运行分析模型和确定性市场模型。
 5. 组装 schema 1.2、presentation 2.0 卡片。
 6. 校验 packet、judgment、模型、trace、卡片和来源快照。
-7. 写入 publication bundle 并创建待复核候选。
-8. 人工批准后才发布并重算排名。
+7. 写入并复核 publication bundle。
+8. 在同一事务中发布报告与 run、更新标的资料并重算排名。
 
-数据阻塞、模型阻塞或卡片阻塞只保留本次运行诊断，不创建候选，也不修改排名。
+数据阻塞、模型阻塞、卡片阻塞或发布包校验失败只保留本次运行诊断，不修改排名。
 
 ## 模型与卡片
 

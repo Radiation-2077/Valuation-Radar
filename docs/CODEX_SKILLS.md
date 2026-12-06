@@ -103,7 +103,7 @@ pnpm test:web
 pnpm typecheck
 ```
 
-候选卡通过 Python 校验后才会进入复核队列，但校验通过不等于估值结论正确。正式发布仍需要人工复核。
+候选卡通过 Python 校验、来源谱系和 publication bundle 复核后直接发布。系统的确定性校验负责完整性与可追溯性，不替代投资判断。
 
 ## 6. 常见问题
 

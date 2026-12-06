@@ -198,9 +198,7 @@ initialized
               -> awaiting_llm? -> running_models
               -> running_models
                   -> failed
-                  -> awaiting_review
-                      -> cancelled
-                      -> published
+                  -> published
 ```
 
 - `blocked`：外部证据不足、过期、冲突或解析不符合契约。

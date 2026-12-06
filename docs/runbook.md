@@ -40,7 +40,7 @@ pnpm dev:scheduler
 curl -s http://127.0.0.1:8000/health
 curl -s http://127.0.0.1:8000/api/v1/schedule
 curl -s http://127.0.0.1:8000/api/v1/jobs
-curl -s http://127.0.0.1:8000/api/v1/reviews
+curl -s http://127.0.0.1:8000/api/v1/rankings?profile=balanced
 ```
 
 Web 开发地址是 <http://127.0.0.1:5173>，API 文档是 <http://127.0.0.1:8000/docs>。
@@ -68,7 +68,7 @@ storage/source_snapshots/
 
 ## Codex 重新估值
 
-在估值详情点击“请求 Codex 重新估值”。任务完成后候选版本出现在“更新中心 → 待复核 Codex 估值”。
+在估值详情点击“请求 Codex 重新估值”。任务完成后，如果数据、模型、卡片和发布包全部通过校验，估值会直接发布并重建排名；失败时保留上一版排名。
 
 检查 CLI、登录态和 Skill：
 
@@ -162,5 +162,5 @@ pnpm test:e2e
 | Codex 提示找不到 Skill | 按 [Codex Skill 安装](CODEX_SKILLS.md) 检查全局链接 |
 | API 不可达 | 检查 `127.0.0.1:8000/health` 和 `pnpm dev:api` 日志 |
 | 页面不可达 | 检查 `127.0.0.1:5173` 和 `pnpm dev:web` 日志 |
-| 候选未进入排名 | 是否仍在待复核队列，是否已批准 |
+| 估值未进入排名 | 查看任务的 `blocked`/`failed` 原因、run 状态和 publication bundle 校验结果 |
 | 休市日未运行 | 调度配置中的交易日历与时区 |
