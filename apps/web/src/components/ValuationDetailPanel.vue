@@ -336,10 +336,6 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
         </NGridItem>
       </NGrid>
 
-      <ValuationAssumptionEditor
-        :valuation-market-id="query.data.value.valuation_market_id"
-      />
-
       <ReportDetailSections
         v-if="reportSections.length"
         :sections="reportSections"
@@ -357,6 +353,10 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
           </NList>
         </NSpace>
       </NCard>
+
+      <ValuationAssumptionEditor
+        :valuation-market-id="query.data.value.valuation_market_id"
+      />
     </NSpace>
     <AskCodexFloating
       v-if="query.data.value"

@@ -68,6 +68,24 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await expect(page.getByText("估值假设模拟", { exact: true })).toBeVisible();
   await expect(page.locator(".assumption-control")).toHaveCount(2);
   await expect(page.getByText("中性目标", { exact: true }).last()).toBeVisible();
+  const assumptionHeading = page.locator(".assumption-heading h2");
+  const reportHeading = page.locator(".report-section-body h2").first();
+  expect(
+    await assumptionHeading.evaluate(
+      (heading) => getComputedStyle(heading).fontSize,
+    ),
+  ).toBe(
+    await reportHeading.evaluate(
+      (heading) => getComputedStyle(heading).fontSize,
+    ),
+  );
+  const assumptionBox = await page.locator(".assumption-editor").boundingBox();
+  const reportStackBox = await page.locator(".report-section-stack").boundingBox();
+  expect(assumptionBox).not.toBeNull();
+  expect(reportStackBox).not.toBeNull();
+  expect(assumptionBox!.y).toBeGreaterThanOrEqual(
+    reportStackBox!.y + reportStackBox!.height,
+  );
   const detailHeroBox = await page.locator(".detail-panel .detail-hero").boundingBox();
   const firstMetricCardBox = await page
     .locator(".detail-panel .n-statistic")

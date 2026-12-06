@@ -6,6 +6,7 @@ import {
   NCard,
   NGrid,
   NGridItem,
+  NH2,
   NInputNumber,
   NSpace,
   NSpin,
@@ -89,9 +90,9 @@ onBeforeUnmount(() => {
 <template>
   <NCard class="assumption-editor" :bordered="false">
     <NSpace vertical :size="14">
-      <NSpace align="center" justify="space-between">
+      <NSpace class="assumption-heading" align="center" justify="space-between">
         <NSpace align="center">
-          <NText strong>估值假设模拟</NText>
+          <NH2>估值假设模拟</NH2>
           <NTag size="small" :bordered="false" type="info">不发布</NTag>
         </NSpace>
         <NButton
@@ -167,6 +168,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.assumption-heading .n-h2 {
+  margin: 0;
+}
+
 .assumption-control {
   height: 100%;
 }
