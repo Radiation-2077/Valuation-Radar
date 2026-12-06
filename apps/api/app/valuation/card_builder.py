@@ -11,6 +11,7 @@ from typing import Any
 from app.data.packet.contracts import PacketContractError, validate_contract
 from app.services.card_contract import CardContractError, validate_v1_2_card
 from app.valuation.engine import sha256_json
+from app.valuation.presentation_v2 import build_presentation_v2
 from app.valuation.registry import MODEL_REGISTRY
 
 QUALITY_LABELS = {
@@ -285,6 +286,40 @@ def assemble_card(
             "sections": sections,
         },
     }
+    card["presentation"] = build_presentation_v2(
+        card=card,
+        packet=packet,
+        judgment=judgment,
+        model_results=model_results,
+    )
+    quality_block = next(
+        (
+            block
+            for section in card["presentation"]["sections"]
+            if section["role"] == "quality"
+            for block in section["blocks"]
+            if block["type"] == "quality_radar"
+        ),
+        None,
+    )
+    if quality_block is not None and quality_block.get("status") == "unrated":
+        card["quality"] = {
+            "rating": 0,
+            "label": "待评级",
+            "score": None,
+            "moat": card["quality"].get("moat", ""),
+            "gate_pass": False,
+            "gate_reason": str(quality_block.get("summary") or "质量数据待补"),
+        }
+    elif quality_block is not None and quality_block.get("status") == "rated":
+        card["quality"] = {
+            "rating": int(quality_block["rating"]),
+            "label": str(quality_block["label"]),
+            "score": float(quality_block["score"]),
+            "moat": card["quality"].get("moat", ""),
+            "gate_pass": bool(quality_block["gate_pass"]),
+            "gate_reason": str(quality_block["gate_reason"]),
+        }
     try:
         validate_v1_2_card(card)
     except CardContractError as exc:
@@ -1254,15 +1289,18 @@ def _cross_market_section(model_results: list[dict[str, Any]]) -> dict[str, Any]
         None,
     )
     if result is None:
-        raise CardAssemblyBlocked(
-            [
-                AssemblyIssue(
-                    "cross_market_model_missing",
-                    "A/H card requires nominal_premium model result",
-                    path="model_results",
-                )
-            ]
-        )
+        return {
+            "id": "cross-market",
+            "role": "cross_market",
+            "title": "跨市场",
+            "market": "common",
+            "blocks": [
+                {
+                    "type": "paragraph",
+                    "text": "当前 A/H 溢价数据不足，跨市场章节暂不计算。",
+                }
+            ],
+        }
     premium_pct = float(result["outputs"]["nominal_premium_pct"]) * 100
     definition = MODEL_REGISTRY["nominal_premium"]
     return {

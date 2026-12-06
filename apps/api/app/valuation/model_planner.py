@@ -468,12 +468,29 @@ def plan_market_card_models(
             "dividend.cash_per_share_pretax",
         ),
     )
-    tax_rate = _assumption(
-        assumptions,
-        "dividend_tax_rate",
-        errors,
-        "market_valuation_metrics",
+    a_tax_item = assumptions.get("dividend_tax_rate_a")
+    a_tax_rate = (
+        float(a_tax_item["value"])
+        if a_tax_item is not None
+        else 0.0
     )
+    h_tax_item = (
+        assumptions.get("dividend_tax_rate_h")
+        or assumptions.get("dividend_tax_rate")
+    )
+    h_tax_rate = (
+        float(h_tax_item["value"])
+        if h_tax_item is not None
+        else None
+    )
+    if "H" in packet["codes"] and h_tax_rate is None:
+        errors.append(
+            _error(
+                "market_valuation_metrics",
+                "dividend_tax_rate_h",
+                "missing H-share dividend tax assumption",
+            )
+        )
     roe = _newest_fact(
         facts,
         ("roe_ttm",),
@@ -589,13 +606,20 @@ def plan_market_card_models(
         else:
             fx_value = 1.0
             fx_ref = "parameter:fx_to_cny"
-        if (
-            bps is None
-            or eps is None
-            or dividend is None
-            or tax_rate is None
-        ):
+        if bps is None or eps is None or dividend is None:
             continue
+        market_tax_rate = (
+            h_tax_rate if market == "H" else a_tax_rate
+        )
+        if market_tax_rate is None:
+            continue
+        market_tax_ref = (
+            "assumption:dividend_tax_rate_h"
+            if market == "H" and "dividend_tax_rate_h" in assumptions
+            else "assumption:dividend_tax_rate"
+            if market == "H"
+            else "parameter:a_share_dividend_tax_rate"
+        )
         planned.append(
             PlannedModel(
                 definition=get_model("market_valuation_metrics"),
@@ -606,7 +630,7 @@ def plan_market_card_models(
                         "eps": float(eps["value"]),
                         "book_value_per_share": float(bps["value"]),
                         "dividend_per_share": float(dividend["value"]),
-                        "tax_rate": tax_rate / 100,
+                        "tax_rate": market_tax_rate / 100,
                     },
                     refs={
                         "price_local": str(price["fact_id"]),
@@ -614,9 +638,16 @@ def plan_market_card_models(
                         "eps": str(eps["fact_id"]),
                         "book_value_per_share": str(bps["fact_id"]),
                         "dividend_per_share": str(dividend["fact_id"]),
-                        "tax_rate": "assumption:dividend_tax_rate",
+                        "tax_rate": market_tax_ref,
                     },
-                    parameters={"fx_to_cny": 1.0} if market != "H" else {},
+                    parameters={
+                        **({"fx_to_cny": 1.0} if market != "H" else {}),
+                        **(
+                            {"a_share_dividend_tax_rate": a_tax_rate}
+                            if market != "H"
+                            else {}
+                        ),
+                    },
                     market=market,
                 ),
             )
@@ -674,10 +705,71 @@ def plan_market_card_models(
         )
         market_dividend_yield = (
             float(dividend["value"])
-            * (1 - tax_rate / 100)
+            * (1 - market_tax_rate / 100)
             / (float(price["value"]) * fx_value)
             * 100
         )
+        risk_free = _first_fact(facts, ("macro.rf_cny",))
+        if risk_free is None:
+            errors.append(
+                _error(
+                    "dividend_attractiveness",
+                    "risk_free_rate",
+                    "missing CNY risk-free rate",
+                )
+            )
+        payout_ratio = float(dividend["value"]) / float(eps["value"]) * 100
+        operating_cash = _first_fact(
+            facts,
+            (
+                "cash_flow.operating_ttm",
+                "cash_flow.operating_cash_flow_ttm",
+            ),
+        )
+        cash_dividends = _first_fact(
+            facts,
+            ("dividend.cash_total_ttm", "dividend.total_cash_paid_ttm"),
+        )
+        if payout_ratio > 100:
+            funding_score = 0.0
+        elif operating_cash is not None and cash_dividends is not None:
+            coverage = float(operating_cash["value"]) / max(
+                float(cash_dividends["value"]),
+                1e-9,
+            )
+            funding_score = min(max(coverage / 1.5 * 100, 0.0), 100.0)
+        elif packet["path_candidates"][0]["path"] == "financial":
+            funding_score = 70.0
+        else:
+            funding_score = 50.0
+        if risk_free is not None:
+            planned.append(
+                PlannedModel(
+                    definition=get_model("dividend_attractiveness"),
+                    inputs=ModelInputs(
+                        values={
+                            "dividend_yield": market_dividend_yield,
+                            "risk_free_rate": float(risk_free["value"]),
+                            "payout_ratio": payout_ratio,
+                            "funding_score": funding_score,
+                        },
+                        refs={
+                            "dividend_yield": (
+                                f"model:market_valuation_metrics@{market}"
+                                ".outputs.dividend_yield_after_tax"
+                            ),
+                            "risk_free_rate": str(risk_free["fact_id"]),
+                            "payout_ratio": (
+                                f"model:market_valuation_metrics@{market}"
+                                ".outputs.payout_ratio"
+                            ),
+                            "funding_score": "parameter:funding_score",
+                        },
+                        parameters={"funding_score": funding_score},
+                        market=market,
+                    ),
+                )
+            )
         expected_values = {
             "dividend": market_dividend_yield,
             "growth": _assumption_or_fact(
@@ -1049,9 +1141,26 @@ def _latest_facts(packet: dict[str, Any]) -> dict[str, dict[str, Any]]:
     for fact in packet.get("facts", []):
         code = str(fact["metric_code"])
         current = latest.get(code)
-        if current is None or str(fact["period_end"]) > str(current["period_end"]):
+        if current is None or _fact_freshness(fact) > _fact_freshness(current):
             latest[code] = fact
     return latest
+
+
+def _fact_freshness(fact: dict[str, Any]) -> tuple[str, int, int]:
+    return (
+        str(fact.get("period_end") or ""),
+        _reference_number(fact.get("source_attempt_id")),
+        _reference_number(fact.get("fact_id")),
+    )
+
+
+def _reference_number(value: object) -> int:
+    reference = str(value or "")
+    raw = reference.rsplit(":", 1)[-1]
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
 
 
 def _first_fact(

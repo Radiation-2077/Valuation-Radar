@@ -96,7 +96,7 @@ export interface ValuationDetail {
   quality: {
     rating: number;
     label: string;
-    score: number;
+    score: number | null;
     moat: string;
     gate_pass: boolean;
     gate_reason: string;

@@ -101,7 +101,8 @@ describe("rich report text", () => {
       },
     });
 
-    expect(wrapper.findAll(".math-formula").length).toBe(5);
+    expect(wrapper.findAll(".math-formula").length).toBe(4);
+    expect(wrapper.text()).toContain("PE_{\\mathrm{norm}}=1{,}098.89");
     expect(wrapper.text()).toContain("其中");
     expect(wrapper.text()).toContain("为H股总市值");
   });

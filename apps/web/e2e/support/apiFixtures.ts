@@ -509,6 +509,9 @@ export function installDefaultApiRoutes(page: Page): void {
     if (url.pathname === "/api/v1/reviews" || url.pathname === "/api/v1/reviews/rejected") {
       return route.fulfill({ json: { items: [] } });
     }
+    if (/^\/api\/v1\/instruments\/\d+\/ask-codex\/conversations$/.test(url.pathname)) {
+      return route.fulfill({ json: [] });
+    }
     return route.fulfill({
       status: 404,
       json: { detail: { message: `No E2E fixture for ${url.pathname}` } },

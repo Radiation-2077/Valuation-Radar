@@ -12,8 +12,21 @@ const props = withDefaults(
   },
 );
 
+const normalized = computed(() => {
+  let value = props.latex.trim();
+  if (value.startsWith("$$") && value.endsWith("$$")) {
+    value = value.slice(2, -2);
+  } else if (value.startsWith("$") && value.endsWith("$")) {
+    value = value.slice(1, -1);
+  }
+  if (value.startsWith("\\(") && value.endsWith("\\)")) {
+    value = value.slice(2, -2);
+  }
+  return value.trim();
+});
+
 const rendered = computed(() =>
-  katex.renderToString(props.latex, {
+  katex.renderToString(normalized.value, {
     displayMode: props.displayMode,
     throwOnError: false,
     strict: "ignore",

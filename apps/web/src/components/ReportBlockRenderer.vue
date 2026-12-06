@@ -20,16 +20,21 @@ import {
 
 import type { ReportDetailBlock } from "@/api/types";
 import BulletList from "@/components/BulletList.vue";
+import FinalAssessment from "@/components/FinalAssessment.vue";
 import FormulaBlock from "@/components/FormulaBlock.vue";
 import IndustryCycleChart from "@/components/IndustryCycleChart.vue";
 import IndustryLifecycleChart from "@/components/IndustryLifecycleChart.vue";
 import MetricGauge from "@/components/MetricGauge.vue";
+import PositionPlanTable from "@/components/PositionPlanTable.vue";
 import PositionTierChart from "@/components/PositionTierChart.vue";
 import PremiumDonutChart from "@/components/PremiumDonutChart.vue";
+import QualityRadar from "@/components/QualityRadar.vue";
 import RangePositionChart from "@/components/RangePositionChart.vue";
 import RichText from "@/components/RichText.vue";
+import ReturnBreakdown from "@/components/ReturnBreakdown.vue";
 import ReturnStackChart from "@/components/ReturnStackChart.vue";
 import ScenarioBarChart from "@/components/ScenarioBarChart.vue";
+import ValuationWalkthrough from "@/components/ValuationWalkthrough.vue";
 import {
   blockColumns,
   blockNestedBlocks,
@@ -46,6 +51,10 @@ import {
 } from "@/lib/report-detail";
 import { triggerTypeLabel } from "@/lib/position-tiers";
 import { formatPercent } from "@/lib/format";
+import type {
+  PrimaryWalkthroughModel,
+  WalkthroughRange,
+} from "@/lib/valuation-walkthrough";
 
 defineOptions({ name: "ReportBlockRenderer" });
 defineProps<{
@@ -334,6 +343,27 @@ function riskLabel(risk: Record<string, unknown>): string {
   if (severity === "medium") return "中";
   if (severity === "low") return "低";
   return itemString(risk, "probability");
+}
+
+function qualityStatus(value: unknown): "rated" | "partial" | "unrated" {
+  if (value === "rated" || value === "partial" || value === "unrated") {
+    return value;
+  }
+  return "unrated";
+}
+
+function recordValue(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object"
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function typedObject<T>(value: unknown): T {
+  return recordValue(value) as T;
+}
+
+function arrayValue<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
 }
 </script>
 
@@ -644,6 +674,52 @@ function riskLabel(risk: Record<string, unknown>): string {
         </NSpace>
       </NGridItem>
     </NGrid>
+
+    <QualityRadar
+      v-else-if="block.type === 'quality_radar'"
+      :profile="blockText(block, 'profile')"
+      :status="qualityStatus(block.status)"
+      :score="typeof block.score === 'number' ? block.score : null"
+      :dimensions="arrayValue(block.dimensions)"
+      :summary="blockText(block, 'summary')"
+    />
+
+    <ValuationWalkthrough
+      v-else-if="block.type === 'valuation_walkthrough'"
+      :primary-model="typedObject<PrimaryWalkthroughModel>(block.primary_model)"
+      :range="typedObject<WalkthroughRange>(block.range)"
+    />
+
+    <NAlert
+      v-else-if="block.type === 'cross_market_summary'"
+      type="info"
+      :bordered="false"
+      title="A/H 价差"
+    >
+      {{ blockText(block, "summary") }}
+    </NAlert>
+
+    <PositionPlanTable
+      v-else-if="block.type === 'position_plan'"
+      :currency="blockText(block, 'currency')"
+      :current-price="blockNumber(block, 'current_price')"
+      :weighted-average-price="blockNumber(block, 'weighted_average_price')"
+      :current-action="blockText(block, 'current_action')"
+      :items="arrayValue(block.items)"
+    />
+
+    <ReturnBreakdown
+      v-else-if="block.type === 'return_breakdown'"
+      :items="arrayValue(block.items)"
+      :total-pct="blockNumber(block, 'total_pct')"
+    />
+
+    <FinalAssessment
+      v-else-if="block.type === 'final_assessment'"
+      :verdict="blockText(block, 'verdict')"
+      :reasons="arrayValue<string>(block.reasons)"
+      :next-action="blockText(block, 'next_action')"
+    />
 
     <ReportBlockRenderer v-else-if="block.type === 'group'" :blocks="blockNestedBlocks(block)" />
     </template>

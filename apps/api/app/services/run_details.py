@@ -152,6 +152,17 @@ def get_valuation_run_detail(
         }
         for snapshot in packet.get("source_snapshots", [])
     ]
+    attempt_chain = list(artifacts.get("source_attempts") or [])
+    snapshot_chain = [
+        {
+            "snapshot_id": item.get("snapshot_id"),
+            "provider": item.get("provider"),
+            "available_at": item.get("available_at"),
+            "exists": bool(item.get("manifest")),
+            "path": (item.get("manifest") or {}).get("path"),
+        }
+        for item in source_snapshots
+    ]
     trace = artifacts.get("calculation_trace") or {}
     if model_filter:
         trace = {
@@ -178,8 +189,8 @@ def get_valuation_run_detail(
         "formula_cards": _formula_cards(model_results),
         "card": artifacts["card"],
         "blocking_errors": [],
-        "attempt_chain": [],
-        "snapshot_chain": [],
+        "attempt_chain": attempt_chain,
+        "snapshot_chain": snapshot_chain,
         "artifacts": {
             "bundle_path": str(bundle_path),
             "bundle_sha256": verification.bundle_sha256,

@@ -37,6 +37,7 @@ function render() {
     xAxis: { type: "value", max: 100, show: false },
     yAxis: { type: "category", data: [""], show: false },
     tooltip: {
+      show: false,
       ...segmentTooltip(),
       formatter: (params: { dataIndex?: number }) => {
         const item = segments.value[params.dataIndex ?? 0];

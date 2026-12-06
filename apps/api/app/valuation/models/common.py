@@ -378,6 +378,7 @@ def _market_valuation_metrics(inputs: ModelInputs) -> ModelCalculation:
         "pe": price_cny / eps,
         "pb": price_cny / bps,
         "dividend_yield_after_tax": dps * (1 - tax_rate) / price_cny * 100,
+        "payout_ratio": dps / eps * 100,
     }
     return ModelCalculation(
         outputs=outputs,
@@ -411,9 +412,88 @@ MARKET_VALUATION_METRICS_DEFINITION = ModelDefinition(
         "dividend_per_share",
         "tax_rate",
     ),
-    output_keys=("pe", "pb", "dividend_yield_after_tax"),
+    output_keys=("pe", "pb", "dividend_yield_after_tax", "payout_ratio"),
     formula=MARKET_VALUATION_METRICS_FORMULA,
     calculator=_market_valuation_metrics,
+)
+
+
+DIVIDEND_ATTRACTIVENESS_FORMULA = _formula(
+    "dividend_attractiveness.v1",
+    r"$S=0.35S_y+0.20S_{rf}+0.25S_p+0.20S_f$",
+    "股息吸引力综合股息收益、利率优势、利润分红比例和分红资金来源。",
+)
+
+
+def _dividend_attractiveness(inputs: ModelInputs) -> ModelCalculation:
+    dividend_yield = _number(inputs, "dividend_yield")
+    risk_free_rate = _number(inputs, "risk_free_rate")
+    payout_ratio = _number(inputs, "payout_ratio")
+    funding_score = _number(inputs, "funding_score")
+    yield_score = min(max(dividend_yield / 6.0, 0.0), 1.0) * 100
+    spread_score = (
+        min(max((dividend_yield - risk_free_rate) / 4.0, 0.0), 1.0) * 100
+    )
+    if payout_ratio <= 30:
+        payout_score = 100.0
+    elif payout_ratio <= 50:
+        payout_score = 100.0 - (payout_ratio - 30.0) / 20.0 * 30.0
+    elif payout_ratio <= 70:
+        payout_score = 70.0 - (payout_ratio - 50.0) / 20.0 * 30.0
+    elif payout_ratio <= 100:
+        payout_score = 40.0 - (payout_ratio - 70.0) / 30.0 * 40.0
+    else:
+        payout_score = 0.0
+    funding_capped = min(max(funding_score, 0.0), 100.0)
+    score = (
+        0.35 * yield_score
+        + 0.20 * spread_score
+        + 0.25 * payout_score
+        + 0.20 * funding_capped
+    )
+    return ModelCalculation(
+        outputs={
+            "score": score,
+            "yield_score": yield_score,
+            "spread_score": spread_score,
+            "payout_score": payout_score,
+            "funding_score": funding_capped,
+        },
+        nodes=(
+            make_node(
+                DIVIDEND_ATTRACTIVENESS_DEFINITION,
+                node_id="dividend.attractiveness",
+                inputs={
+                    "dividend_yield": _ref(inputs, "dividend_yield"),
+                    "risk_free_rate": _ref(inputs, "risk_free_rate"),
+                    "payout_ratio": _ref(inputs, "payout_ratio"),
+                    "funding_score": _ref(inputs, "funding_score"),
+                },
+                output=score,
+            ),
+        ),
+    )
+
+
+DIVIDEND_ATTRACTIVENESS_DEFINITION = ModelDefinition(
+    model_id="dividend_attractiveness",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=(
+        "dividend_yield",
+        "risk_free_rate",
+        "payout_ratio",
+        "funding_score",
+    ),
+    output_keys=(
+        "score",
+        "yield_score",
+        "spread_score",
+        "payout_score",
+        "funding_score",
+    ),
+    formula=DIVIDEND_ATTRACTIVENESS_FORMULA,
+    calculator=_dividend_attractiveness,
 )
 
 

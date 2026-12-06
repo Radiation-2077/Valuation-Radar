@@ -90,7 +90,7 @@ class RankingResponse(BaseModel):
 class QualityOut(BaseModel):
     rating: int
     label: str
-    score: float
+    score: float | None
     moat: str
     gate_pass: bool
     gate_reason: str

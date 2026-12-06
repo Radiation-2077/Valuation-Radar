@@ -587,7 +587,11 @@ def _run_shadow_judgment_and_models(
             "model_cache": {"computed": [], "reused": []},
         }
     judgment_affected_sections = list(change_set["affected_sections"])
-    previous_judgment = previous.get("judgment")
+    previous_judgment = (
+        None
+        if settings.shadow_force_judgment
+        else previous.get("judgment")
+    )
     judgment: dict[str, Any] | None = None
     judgment_status = "not_run"
     judgment_error = None

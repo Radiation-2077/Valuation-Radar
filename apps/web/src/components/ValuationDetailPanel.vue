@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { RefreshOutline } from "@vicons/ionicons5";
+import {
+  ChevronBackOutline,
+  CloudDownloadOutline,
+  RefreshOutline,
+} from "@vicons/ionicons5";
 import {
   NAlert,
   NButton,
@@ -20,13 +24,17 @@ import {
   useMessage,
 } from "naive-ui";
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
-import { fetchValuation, requestRevaluation } from "@/api/client";
+import {
+  fetchJobs,
+  fetchValuation,
+  requestInstrumentDataRefresh,
+  requestRevaluation,
+} from "@/api/client";
 import type { ProfileCode } from "@/api/types";
-import AskCodexDrawer from "@/components/AskCodexDrawer.vue";
+import AskCodexFloating from "@/components/AskCodexFloating.vue";
 import ReportDetailSections from "@/components/ReportDetailSections.vue";
-import ValuationRunDrawer from "@/components/ValuationRunDrawer.vue";
 import {
   formatDate,
   formatMoney,
@@ -36,6 +44,7 @@ import {
   marketLabels,
   pathLabels,
 } from "@/lib/format";
+import { cleanReportNarrative } from "@/lib/report-detail";
 import { routeDocumentTitle, valuationDocumentTitle } from "@/lib/page-title";
 
 const props = defineProps<{
@@ -48,10 +57,10 @@ const emit = defineEmits<{
 
 const queryClient = useQueryClient();
 const route = useRoute();
+const router = useRouter();
 const message = useMessage();
 const activeId = ref(props.valuationMarketId);
-const runDrawerOpen = ref(false);
-const askCodexOpen = ref(false);
+const pendingRevaluationJobId = ref<number | null>(null);
 const valuationId = computed(() => activeId.value);
 const profile = computed(() => props.profile);
 
@@ -66,13 +75,36 @@ const query = useQuery({
   queryKey: computed(() => ["valuation", valuationId.value, profile.value]),
   queryFn: () => fetchValuation(valuationId.value, profile.value),
   enabled: computed(() => Number.isFinite(valuationId.value)),
-  refetchInterval: 30_000,
+  refetchInterval: 10_000,
 });
 const revaluationMutation = useMutation({
   mutationFn: (instrumentId: number) => requestRevaluation(instrumentId),
+  onSuccess: async (job) => {
+    pendingRevaluationJobId.value = job.id;
+    await queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    message.success("重新估值任务已加入队列，完成后面板会自动刷新");
+  },
+  onError: (error: Error) => {
+    message.error(error.message || "重新估值任务创建失败");
+  },
+});
+const pendingJobQuery = useQuery({
+  queryKey: ["jobs"],
+  queryFn: fetchJobs,
+  enabled: computed(() => pendingRevaluationJobId.value !== null),
+  refetchInterval: computed(() =>
+    pendingRevaluationJobId.value !== null ? 2_000 : false,
+  ),
+});
+const dataRefreshMutation = useMutation({
+  mutationFn: (instrumentId: number) =>
+    requestInstrumentDataRefresh(instrumentId),
   onSuccess: async () => {
     await queryClient.invalidateQueries({ queryKey: ["jobs"] });
-    message.success("Codex 估值任务已加入队列，完成后进入待复核");
+    message.success("数据更新任务已加入队列，当前估值暂不改变");
+  },
+  onError: (error: Error) => {
+    message.error(error.message || "数据更新任务创建失败");
   },
 });
 
@@ -89,9 +121,51 @@ onBeforeUnmount(() => {
 
 watch(
   () => query.data.value?.latest_valuation_market_id,
-  (latestId) => {
-    if (latestId && latestId !== activeId.value) {
+  async (latestId) => {
+    if (
+      latestId
+      && latestId !== activeId.value
+      && route.name === "valuation"
+    ) {
       activeId.value = latestId;
+      await router.replace({
+        name: "valuation",
+        params: { id: String(latestId) },
+        query: route.query,
+      });
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  () => {
+    const jobId = pendingRevaluationJobId.value;
+    if (jobId === null) return null;
+    return (
+      pendingJobQuery.data.value?.items.find((item) => item.id === jobId)
+      ?? null
+    );
+  },
+  async (job) => {
+    if (
+      !job
+      || !["succeeded", "failed", "blocked", "partial", "cancelled"].includes(
+        job.status,
+      )
+    ) {
+      return;
+    }
+    pendingRevaluationJobId.value = null;
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["valuation"] }),
+      queryClient.invalidateQueries({ queryKey: ["ranking"] }),
+      queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+    ]);
+    if (job.status === "succeeded") {
+      message.success("重新估值已完成，面板已刷新");
+    } else {
+      message.error(job.error || "重新估值未完成，请查看任务详情");
     }
   },
 );
@@ -127,7 +201,12 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
 
 <template>
   <div class="detail-panel">
-    <NButton text class="back-link" @click="emit('close')">← 关闭详情</NButton>
+    <NButton text class="back-link" @click="emit('close')">
+      <span class="back-link-content">
+        <NIcon :component="ChevronBackOutline" :size="22" aria-hidden="true" />
+        <span>返回排名</span>
+      </span>
+    </NButton>
 
     <div v-if="query.isPending.value" class="loading-state">
       <NSpin size="large" />
@@ -158,19 +237,27 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
             <NText depth="3">{{ query.data.value.code }}</NText>
           </div>
           <NEllipsis class="detail-thesis" :line-clamp="3" tooltip>
-            {{ query.data.value.conclusion.thesis }}
+            {{ cleanReportNarrative(query.data.value.conclusion.thesis) }}
           </NEllipsis>
         </div>
         <NCard class="verdict-panel" size="small">
           <NText depth="3">结论</NText>
           <strong>{{ query.data.value.verdict }}</strong>
           <NSpace class="verdict-meta" align="center">
-            <NTag :type="bandType(query.data.value.score.band)" :bordered="false">
+            <NTag
+              v-if="query.data.value.quality.score !== null"
+              :type="bandType(query.data.value.score.band)"
+              :bordered="false"
+            >
               {{ query.data.value.score.band }} 档
             </NTag>
+            <NTag v-else type="warning" :bordered="false">质量待评级</NTag>
             <NText depth="2">
-              综合 {{ formatNumber(query.data.value.score.total, 1) }} · 置信
-              {{ query.data.value.conclusion.confidence }}
+              <template v-if="query.data.value.quality.score !== null">
+                综合 {{ formatNumber(query.data.value.score.total, 1) }} ·
+              </template>
+              <template v-else>不进入排名 ·</template>
+              置信 {{ query.data.value.conclusion.confidence }}
             </NText>
           </NSpace>
           <NText depth="3">
@@ -178,33 +265,42 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
             {{ formatDate(query.data.value.price_date) }} · 较中枢
             {{ formatPercent(query.data.value.effective_safety_margin_pct) }}
           </NText>
-          <NButton
-            class="revalue-button"
-            secondary
-            :loading="revaluationMutation.isPending.value"
-            @click="revaluationMutation.mutate(query.data.value.instrument_id)"
-          >
-            <template #icon>
-              <NIcon :component="RefreshOutline" />
-            </template>
-            请求 Codex 重新估值
-          </NButton>
-          <NButton
-            v-if="valuationRunId"
-            secondary
-            type="info"
-            @click="runDrawerOpen = true"
-          >
-            证据链 / 计算链
-          </NButton>
-          <NButton
-            v-if="valuationRunId"
-            secondary
-            type="primary"
-            @click="askCodexOpen = true"
-          >
-            问 Codex
-          </NButton>
+          <NGrid cols="2" :x-gap="8" class="valuation-actions">
+            <NGridItem>
+              <NButton
+                block
+                secondary
+                :loading="dataRefreshMutation.isPending.value"
+                @click="
+                  dataRefreshMutation.mutate(query.data.value.instrument_id)
+                "
+              >
+                <template #icon>
+                  <NIcon :component="CloudDownloadOutline" />
+                </template>
+                更新数据
+              </NButton>
+            </NGridItem>
+            <NGridItem>
+              <NButton
+                block
+                secondary
+                type="primary"
+                :loading="revaluationMutation.isPending.value"
+                @click="
+                  revaluationMutation.mutate(query.data.value.instrument_id)
+                "
+              >
+                <template #icon>
+                  <NIcon :component="RefreshOutline" />
+                </template>
+                重新估值
+              </NButton>
+            </NGridItem>
+          </NGrid>
+          <NText depth="3" class="valuation-action-hint">
+            更新数据不会改变当前估值；重新估值使用当前已入库数据。
+          </NText>
         </NCard>
       </header>
 
@@ -234,14 +330,19 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
         </NSpace>
       </NCard>
     </NSpace>
-    <ValuationRunDrawer
-      v-model:show="runDrawerOpen"
-      :run-id="valuationRunId"
-    />
-    <AskCodexDrawer
-      v-model:show="askCodexOpen"
-      :instrument-id="query.data.value?.instrument_id ?? 0"
+    <AskCodexFloating
+      v-if="query.data.value"
+      :instrument-id="query.data.value.instrument_id"
       :run-id="valuationRunId"
     />
   </div>
 </template>
+
+<style scoped>
+.back-link-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  line-height: 1;
+}
+</style>

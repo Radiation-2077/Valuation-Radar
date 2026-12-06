@@ -5,8 +5,6 @@ import {
   NButton,
   NCard,
   NDataTable,
-  NDrawer,
-  NDrawerContent,
   NEmpty,
   NFormItem,
   NGrid,
@@ -33,7 +31,6 @@ import InstrumentLibraryDrawer from "@/components/InstrumentLibraryDrawer.vue";
 import ProfileSwitcher from "@/components/ProfileSwitcher.vue";
 import RankingScatter from "@/components/RankingScatter.vue";
 import TopPickCard from "@/components/TopPickCard.vue";
-import ValuationDetailPanel from "@/components/ValuationDetailPanel.vue";
 import {
   formatDate,
   formatMoney,
@@ -59,8 +56,6 @@ const industry = ref<string | null>(null);
 const filtersOpen = ref(false);
 const addInstrumentOpen = ref(false);
 const instrumentLibraryOpen = ref(false);
-const selectedValuationId = ref<number | null>(null);
-const detailOpen = ref(false);
 const slideDirection = ref<"left" | "right">("left");
 const slideTransition = computed(() => `profile-slide-${slideDirection.value}`);
 
@@ -334,8 +329,11 @@ async function handleInstrumentChanged() {
 }
 
 function openValuation(id: number) {
-  selectedValuationId.value = id;
-  detailOpen.value = true;
+  router.push({
+    name: "valuation",
+    params: { id },
+    query: { profile: profile.value },
+  });
 }
 
 function clearFilters() {
@@ -521,7 +519,7 @@ function rowProps(row: RankingItem) {
         <NSpace vertical :size="16">
           <NSpace class="card-heading" align="center" justify="space-between">
             <NH2>完整性价比排名</NH2>
-            <NTag size="small" :bordered="false">点击行在同页展开详情</NTag>
+            <NTag size="small" :bordered="false">点击行打开详情页</NTag>
           </NSpace>
           <div v-if="query.data.value.main_board.length" class="table-shell">
             <NDataTable
@@ -591,28 +589,6 @@ function rowProps(row: RankingItem) {
         </NSpace>
       </Transition>
     </div>
-
-    <NDrawer
-      v-model:show="detailOpen"
-      class="detail-drawer"
-      placement="right"
-      :z-index="1000"
-      :trap-focus="true"
-      @after-leave="selectedValuationId = null"
-    >
-      <NDrawerContent
-        :native-scrollbar="false"
-        :closable="false"
-        :header-style="{ display: 'none' }"
-      >
-        <ValuationDetailPanel
-          v-if="selectedValuationId"
-          :valuation-market-id="selectedValuationId"
-          :profile="profile"
-          @close="detailOpen = false"
-        />
-      </NDrawerContent>
-    </NDrawer>
 
     <AddInstrumentModal
       v-model:show="addInstrumentOpen"

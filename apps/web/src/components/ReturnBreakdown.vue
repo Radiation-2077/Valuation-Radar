@@ -1,41 +1,27 @@
 <script setup lang="ts">
-import { NProgress, NStatistic } from "naive-ui";
-import { computed } from "vue";
+import { NGrid, NGridItem, NText } from "naive-ui";
 
 import { formatPercent } from "@/lib/format";
 
-const props = defineProps<{
-  data: Record<string, number | null>;
+defineProps<{
+  items: Array<{ source: string; label: string; value_pct: number }>;
+  totalPct: number;
 }>();
-
-const items = computed(() =>
-  [
-    ["股息", "dividend"],
-    ["盈利增长", "growth"],
-    ["估值修复", "valuation"],
-    ["汇率", "fx"],
-  ].map(([label, key]) => ({ label, value: props.data[key] ?? 0 })),
-);
-
-const maximum = computed(() =>
-  Math.max(10, ...items.value.map((item) => Math.abs(item.value))),
-);
 </script>
 
 <template>
-  <div class="return-breakdown">
-    <div v-for="item in items" :key="item.label" class="return-row">
-      <span>{{ item.label }}</span>
-      <NProgress
-        type="line"
-        :percentage="(Math.abs(item.value) / maximum) * 100"
-        :height="6"
-        :show-indicator="false"
-        :color="item.value < 0 ? '#ee8c78' : '#80c7ff'"
-        rail-color="rgba(158, 190, 210, 0.10)"
-      />
-      <strong :class="{ negative: item.value < 0 }">{{ formatPercent(item.value) }}</strong>
-    </div>
-    <NStatistic class="return-total" label="合计年化" :value="formatPercent(data.total)" />
-  </div>
+  <NGrid responsive="screen" cols="2 m:5" :x-gap="10" :y-gap="10">
+    <NGridItem v-for="item in items" :key="item.source">
+      <div class="return-breakdown-value">
+        <NText depth="3">{{ item.label }}</NText>
+        <strong>{{ formatPercent(item.value_pct) }}</strong>
+      </div>
+    </NGridItem>
+    <NGridItem>
+      <div class="return-breakdown-value return-breakdown-value--total">
+        <NText>合计</NText>
+        <strong>{{ formatPercent(totalPct) }}</strong>
+      </div>
+    </NGridItem>
+  </NGrid>
 </template>

@@ -212,6 +212,7 @@ def get_valuation_detail(
         and valuation_run.previous_published_run_id is not None
         else None
     )
+    quality_payload = _quality_payload(report, instrument)
     raw_market = _raw_market(report, market)
     context = context_from_card(
         report.raw_card,
@@ -325,14 +326,7 @@ def get_valuation_detail(
         generated_at=report.generated_at,
         price_date=quote.quote_date if quote else market.price_date,
         stale_days=stale_days(report.analysis_date),
-        quality=QualityOut(
-            rating=instrument.quality_rating,
-            label=instrument.quality_label,
-            score=instrument.quality_score,
-            moat=instrument.moat,
-            gate_pass=instrument.gate_pass,
-            gate_reason=instrument.gate_reason,
-        ),
+        quality=QualityOut(**quality_payload),
         cycle=CycleOut(stage=instrument.cycle_stage, position=instrument.cycle_position),
         conclusion={
             "verdict": display_label(conclusion.get("verdict")),
@@ -370,6 +364,40 @@ def get_valuation_detail(
         macro=report.macro,
         report_detail=report.detail_json or {},
     )
+
+
+def _quality_payload(report: ValuationReport, instrument: Instrument) -> dict[str, Any]:
+    for section in (report.detail_json or {}).get("sections", []):
+        for block in section.get("blocks", []):
+            if block.get("type") != "quality_radar":
+                continue
+            status = str(block.get("status") or "")
+            if status == "unrated":
+                return {
+                    "rating": 0,
+                    "label": "待评级",
+                    "score": None,
+                    "moat": instrument.moat,
+                    "gate_pass": False,
+                    "gate_reason": str(block.get("summary") or "质量数据待补"),
+                }
+            score = block.get("score")
+            return {
+                "rating": instrument.quality_rating,
+                "label": instrument.quality_label,
+                "score": float(score) if isinstance(score, (int, float)) else None,
+                "moat": instrument.moat,
+                "gate_pass": instrument.gate_pass,
+                "gate_reason": instrument.gate_reason,
+            }
+    return {
+        "rating": instrument.quality_rating,
+        "label": instrument.quality_label,
+        "score": instrument.quality_score,
+        "moat": instrument.moat,
+        "gate_pass": instrument.gate_pass,
+        "gate_reason": instrument.gate_reason,
+    }
 
 
 def list_instruments(session: Session) -> InstrumentListOut:

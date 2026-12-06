@@ -21,8 +21,11 @@ export function parseConicGradient(background: string): ConicGradientSegment[] {
 
 export function cleanReportNarrative(text: string): string {
   return text
+    .replace(/[（(]\s*证据[:：][^）)]*[）)]/g, "")
     .replace(/^只放\s*[AH]\s*股数据[，,。]\s*/, "")
     .replace(/^lv-h\s*高\s*\/\s*lv-m\s*中\s*\/\s*lv-l\s*低。/, "风险等级：高 / 中 / 低。")
+    .replace(/\bpacket\b/gi, "本次数据")
+    .replace(/\bfinancial\b/gi, "金融")
     .replace(/\s*[／/]\s*(?=[AH]\s*股)/g, "；");
 }
 

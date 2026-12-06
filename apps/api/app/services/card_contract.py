@@ -93,6 +93,9 @@ def validate_v1_2_card(card: dict[str, Any]) -> None:
         path = ".".join(str(item) for item in error.absolute_path)
         location = f"{path}: " if path else ""
         raise CardContractError(f"{location}{error.message}")
+    if card["presentation"].get("schema_version") == "2.0":
+        _validate_v2_card(card)
+        return
 
     issues: list[str] = []
     markets = card["markets"]
@@ -266,6 +269,123 @@ def validate_v1_2_card(card: dict[str, Any]) -> None:
 
     if issues:
         raise CardContractError("；".join(dict.fromkeys(issues)))
+
+
+def _validate_v2_card(card: dict[str, Any]) -> None:
+    issues: list[str] = []
+    sections = card["presentation"]["sections"]
+    market_names = {str(item["market"]) for item in card["markets"]}
+    roles_by_market: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for section in sections:
+        roles_by_market.setdefault(
+            (str(section["role"]), str(section["market"])),
+            [],
+        ).append(section)
+        for block in _walk_blocks(section["blocks"]):
+            if block["type"] == "formula":
+                latex = str(block.get("latex") or "")
+                if "$" in latex:
+                    issues.append(f"{section['id']} formula latex 不得包含 $")
+            if (
+                block["type"] == "callout"
+                and block.get("summary") is True
+            ):
+                issues.append(f"{section['id']} 不得生成自动 summary callout")
+
+    if roles_by_market.get(("quality", "common"), []) == []:
+        issues.append("v2 卡片必须包含 common quality")
+    if roles_by_market.get(("cycle", "common"), []) == []:
+        issues.append("v2 卡片必须包含 common cycle")
+    if roles_by_market.get(("sources", "common"), []):
+        issues.append("v2 卡片不得包含 sources")
+    if roles_by_market.get(("disclaimer", "common"), []):
+        issues.append("v2 卡片不得包含 disclaimer")
+    if roles_by_market.get(("model_analysis", "common"), []):
+        issues.append("v2 卡片不得单独拆分 model_analysis")
+    for market in market_names:
+        for role in (
+            "dashboard",
+            "valuation",
+            "position",
+            "expected_return",
+            "risks",
+            "conclusion",
+        ):
+            if len(roles_by_market.get((role, market), [])) != 1:
+                issues.append(f"{market} 必须恰好包含一个 {role}")
+
+    cross = roles_by_market.get(("cross_market", "common"), [])
+    if {"A", "H"}.issubset(market_names):
+        if len(cross) != 1:
+            issues.append("A/H v2 卡片必须恰好包含一个 cross_market")
+        elif cross:
+            issues.extend(_validate_v2_cross_market(cross[0]))
+    elif cross:
+        issues.append("单市场 v2 卡片不得包含 cross_market")
+
+    quality_blocks = [
+        block
+        for section in roles_by_market.get(("quality", "common"), [])
+        for block in _walk_blocks(section["blocks"])
+    ]
+    if len([block for block in quality_blocks if block["type"] == "quality_radar"]) != 1:
+        issues.append("v2 quality 必须恰好包含一个 quality_radar")
+
+    position_blocks = [
+        block
+        for section in sections
+        if section["role"] == "position"
+        for block in _walk_blocks(section["blocks"])
+        if block["type"] == "position_plan"
+    ]
+    if len(position_blocks) != len(market_names):
+        issues.append("每个市场必须包含一个 position_plan")
+
+    return_blocks = [
+        block
+        for section in sections
+        if section["role"] == "expected_return"
+        for block in _walk_blocks(section["blocks"])
+        if block["type"] == "return_breakdown"
+    ]
+    if len(return_blocks) != len(market_names):
+        issues.append("每个市场必须包含一个 return_breakdown")
+
+    final_blocks = [
+        block
+        for section in sections
+        if section["role"] == "conclusion"
+        for block in _walk_blocks(section["blocks"])
+        if block["type"] == "final_assessment"
+    ]
+    if len(final_blocks) != len(market_names):
+        issues.append("每个市场必须包含一个 final_assessment")
+
+    if issues:
+        raise CardContractError("；".join(dict.fromkeys(issues)))
+
+
+def _validate_v2_cross_market(section: dict[str, Any]) -> list[str]:
+    issues: list[str] = []
+    donuts = [
+        block
+        for block in _walk_blocks(section["blocks"])
+        if block["type"] == "premium_donut"
+    ]
+    for donut in donuts:
+        if len(donut.get("items", [])) < 2:
+            issues.append("v2 A/H 圆环至少需要两个可解释分项")
+            continue
+        shares = sum(float(item["share_pct"]) for item in donut["items"])
+        contributions = sum(
+            float(item["contribution_pct"])
+            for item in donut["items"]
+        )
+        if abs(shares - 100) > 0.2:
+            issues.append("v2 A/H 圆环 share_pct 必须合计 100")
+        if abs(contributions - float(donut["total_premium_pct"])) > 0.3:
+            issues.append("v2 A/H 圆环贡献必须闭合")
+    return issues
 
 
 def _expected_cycle_phase(position: float) -> tuple[str, str]:

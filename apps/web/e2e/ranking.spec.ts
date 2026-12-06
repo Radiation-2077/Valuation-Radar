@@ -42,19 +42,20 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await firstCard.click();
 
   await expect(page).toHaveURL(/profile=aggressive/);
-  await expect(page.locator(".n-drawer")).toBeVisible();
-  await expect(page.locator(".n-drawer .detail-panel h1")).toContainText("宁德时代");
-  await expect(page.locator(".n-drawer .detail-panel h1")).toHaveCSS("font-size", "36px");
-  await expect(page.locator(".n-drawer .detail-title")).toHaveCSS("margin-top", "8px");
-  await expect(page.locator(".n-drawer .detail-thesis")).toHaveCSS(
+  await expect(page).toHaveURL(/\/valuations\/\d+/);
+  await expect(page.locator(".detail-panel")).toBeVisible();
+  await expect(page.locator(".detail-panel h1")).toContainText("宁德时代");
+  await expect(page.locator(".detail-panel h1")).toHaveCSS("font-size", "36px");
+  await expect(page.locator(".detail-panel .detail-title")).toHaveCSS("margin-top", "8px");
+  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS(
     "-webkit-line-clamp",
     "3",
   );
-  await expect(page.locator(".n-drawer .detail-thesis")).toHaveCSS("max-width", "640px");
-  await expect(page.locator(".n-drawer .detail-thesis")).toHaveCSS("margin-top", "8px");
-  await expect(page.locator(".n-drawer .detail-thesis")).toHaveCSS("line-height", "28px");
+  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("max-width", "640px");
+  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("margin-top", "8px");
+  await expect(page.locator(".detail-panel .detail-thesis")).toHaveCSS("line-height", "28px");
   const fairRangeValue = page
-    .locator(".n-drawer .n-statistic")
+    .locator(".detail-panel .n-statistic")
     .filter({ hasText: "合理区间" })
     .locator(".n-statistic-value__content");
   await expect(fairRangeValue).toHaveText("¥320–400");
@@ -133,7 +134,7 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: /A\/H 溢价分解：/ }),
   ).toBeVisible();
-  const premiumDonut = page.locator(".n-drawer .premium-donut-chart").first();
+  const premiumDonut = page.locator(".detail-panel .premium-donut-chart").first();
   const premiumDonutBox = await premiumDonut.boundingBox();
   const premiumDonutCanvasBox = await premiumDonut.locator("canvas").boundingBox();
   expect(premiumDonutBox).not.toBeNull();
@@ -145,7 +146,7 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
     expect(premiumDonutLabel).toContain(label);
   }
   if (page.viewportSize()!.width > 720) expect(premiumDonutBox!.width).toBeGreaterThan(450);
-  const rangePositionChart = page.locator(".n-drawer .range-position-chart").last();
+  const rangePositionChart = page.locator(".detail-panel .range-position-chart").last();
   await expect(rangePositionChart).toContainText("合理区间");
   await expect(rangePositionChart.locator(".range-position-status")).toContainText("现价");
   await expect(rangePositionChart).toContainText("正常化 EPS");
@@ -188,14 +189,14 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
     .last()
     .evaluate((element) => getComputedStyle(element).borderBottomWidth);
   expect(lastTableCellBorderBottom).toBe("0px");
-  const returnStack = page.locator(".n-drawer .return-stack-chart").first();
+  const returnStack = page.locator(".detail-panel .return-stack-chart").first();
   const returnStackCanvasBox = await returnStack.locator("canvas").boundingBox();
   expect(returnStackCanvasBox).not.toBeNull();
   expect(returnStackCanvasBox!.height).toBeCloseTo(48, 0);
   await expect(returnStack).toContainText("收益拆解");
   await expect(returnStack).toHaveAttribute("data-segment-count", "3");
   await expect(page.getByRole("heading", { name: /七、预期收益率/ })).toBeVisible();
-  expect(await page.locator(".n-drawer canvas").count()).toBeGreaterThanOrEqual(6);
+  expect(await page.locator(".detail-panel canvas").count()).toBeGreaterThanOrEqual(6);
 });
 
 test("renders unavailable gauges with an explicit missing value", async ({ page }) => {
@@ -208,6 +209,22 @@ test("renders unavailable gauges with an explicit missing value", async ({ page 
     page.getByRole("img", { name: "税后股息率 未获取" }),
   ).toBeVisible();
   await expect(page.getByRole("img", { name: /安全边际/ }).first()).toBeVisible();
+});
+
+test("keeps Ask Codex floating and collapses it when the page scrolls", async ({
+  page,
+}) => {
+  await page.goto("/valuations/14?profile=balanced");
+  const trigger = page.getByRole("button", { name: "展开问 Codex" });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  await expect(page.getByRole("dialog", { name: "问 Codex" })).toBeVisible();
+  await page.locator(".n-scrollbar-container").first().evaluate((element) => {
+    element.scrollTop = 640;
+    element.dispatchEvent(new Event("scroll"));
+  });
+  await expect(page.getByRole("dialog", { name: "问 Codex" })).toHaveCount(0);
+  await expect(trigger).toBeVisible();
 });
 
 test("merges a legacy scenario section into the valuation range", async ({ page }) => {
@@ -234,7 +251,7 @@ test("keeps the ranking usable on a narrow screen", async ({ page }) => {
   await expect(page.getByText("只看估值偏旧")).toHaveCount(0);
 
   await page.locator(".top-card").first().click();
-  await expect(page.locator(".n-drawer")).toBeVisible();
+  await expect(page.locator(".detail-panel")).toBeVisible();
   await expect(page.getByRole("heading", { name: /六、操作建议与仓位管理/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: /八、风险提示/ })).toBeVisible();
   await expect(page.getByText(/lv-[hml]/)).toHaveCount(0);

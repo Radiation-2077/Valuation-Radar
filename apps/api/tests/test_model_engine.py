@@ -73,6 +73,29 @@ def test_bank_pb_roe_matches_manual_calculation() -> None:
     )
     assert result["outputs"]["fair_pb"] == pytest.approx(1.5)
     assert result["outputs"]["fair_price"] == pytest.approx(70.305)
+
+
+def test_dividend_attractiveness_uses_payout_and_funding_quality() -> None:
+    result = run_model(
+        get_model("dividend_attractiveness"),
+        ModelInputs(
+            values={
+                "dividend_yield": 4.0,
+                "risk_free_rate": 2.0,
+                "payout_ratio": 40.0,
+                "funding_score": 70.0,
+            },
+            refs=refs(
+                "dividend_yield",
+                "risk_free_rate",
+                "payout_ratio",
+                "funding_score",
+            ),
+        ),
+        run_id="run:dividend-score",
+    )
+    assert result["outputs"]["payout_score"] == pytest.approx(85.0)
+    assert result["outputs"]["score"] == pytest.approx(68.5833333333)
     validate_contract("model_result_v1", result)
 
 

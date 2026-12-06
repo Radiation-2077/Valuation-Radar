@@ -46,6 +46,14 @@ describe("report detail helpers", () => {
     ).toBe("最大回撤情景：A 股约 −31.3%（¥160）；H 股约 −33.7%（HK$250）");
   });
 
+  it("removes internal evidence references from user-facing prose", () => {
+    expect(
+      cleanReportNarrative(
+        "净息差收窄会压低盈利（证据：fact:1064、macro:10、attempt:2）。",
+      ),
+    ).toBe("净息差收窄会压低盈利。");
+  });
+
   it("merges scenario bars from another section into the range block", () => {
     const sections = [
       {
