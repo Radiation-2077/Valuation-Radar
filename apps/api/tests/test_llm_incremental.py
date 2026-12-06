@@ -241,6 +241,71 @@ def test_non_bank_required_return_uses_nine_percent_floor() -> None:
     assert values["required_return_h"] == 10.0
 
 
+def test_type_default_bounds_do_not_depend_on_instrument_identity() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    by_key = {
+        item["key"]: item
+        for item in judgment["assumptions"]
+    }
+    by_key["long_term_growth"]["value"] = 2.0
+    summaries = []
+    for name in ("甲公司", "乙公司"):
+        summary = summarize_packet(load_fixture("financial_packet"))
+        summary["instrument"]["name"] = name
+        summary["instrument"]["industry"] = "稳定制造业"
+        summary["instrument"]["path"] = "stable"
+        summaries.append(summary)
+    normalized = [
+        normalize_required_return_assumptions(
+            copy.deepcopy(judgment),
+            packet_summary=summary,
+        )
+        for summary in summaries
+    ]
+    values = [
+        next(
+            item["value"]
+            for item in result["assumptions"]
+            if item["key"] == "long_term_growth"
+        )
+        for result in normalized
+    ]
+
+    assert values == [3.0, 3.0]
+
+
+def test_cyclical_pe_bounds_are_type_level() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    for key, value in (
+        ("fair_pe_low", 5.0),
+        ("fair_pe_mid", 12.0),
+        ("fair_pe_high", 18.0),
+    ):
+        judgment["assumptions"].append(
+            {
+                "key": key,
+                "value": value,
+                "unit": "x",
+                "reason": "测试类型级 PE 边界",
+                "evidence_refs": ["fact:roe"],
+            }
+        )
+    summary = summarize_packet(load_fixture("financial_packet"))
+    summary["instrument"]["name"] = "任意周期企业"
+    summary["instrument"]["industry"] = "通用周期行业"
+    summary["instrument"]["path"] = "cyclical"
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summary,
+    )
+    values = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+
+    assert values["fair_pe_low"] == 6.0
+
+
 def test_decimal_percentage_assumptions_are_normalized_to_points() -> None:
     judgment = copy.deepcopy(load_fixture("llm_judgment"))
     by_key = {
@@ -744,7 +809,7 @@ def test_fake_judgment_service_writes_first_and_incremental_results(
         executor=FakeJudgmentExecutor(patch),
     )
     assert incremental.judgment is not None
-    assert incremental.judgment["assumptions"][0]["value"] == 2.5
+    assert incremental.judgment["assumptions"][0]["value"] == 3.0
     assert incremental.patch == patch
     assert (tmp_path / "incremental" / "llm_judgment_patch.json").is_file()
 

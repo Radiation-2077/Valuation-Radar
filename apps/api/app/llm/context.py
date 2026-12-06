@@ -20,7 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 SKILL_NAME = "valuation-judgment"
 SKILL_VERSION = "1.0.0"
-PROMPT_VERSION = "judgment.1.0.7"
+PROMPT_VERSION = "judgment.1.0.8"
 ALLOWED_TOOLS: list[dict[str, object]] = []
 
 
@@ -340,6 +340,9 @@ def _stable_prompt(*, previous: bool) -> str:
         "不得改用其他投资者类型或 10% H 股税率。\n"
         "A 股必要回报率下限按资产类型区分：银行为 11.5%，非银金融、"
         "稳定型和周期型为 9.0%；不得把银行下限套用到其他行业。\n"
+        "具体标的的 ROE、增速、股息、历史分位和正常化倍数只能来自该公司"
+        "自身证据，不得把其他标的的参数直接套用；跨标的共享的只能是资产类型"
+        "级别的通用边界。\n"
         "required_return_h 必须等于 required_return_a + h_share_premium；"
         "不得输出旧字段 required_return。\n"
         "模型选择必须匹配资产子类型：银行优先 pb_roe；券商属于带杠杆的周期型"

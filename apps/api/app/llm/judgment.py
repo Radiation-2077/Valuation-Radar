@@ -12,6 +12,10 @@ from app.valuation.tax_policy import (
     INDIVIDUAL_DIVIDEND_TAX_RATE_A,
     INDIVIDUAL_DIVIDEND_TAX_RATE_H,
 )
+from app.valuation.type_defaults import (
+    apply_type_default_bounds,
+    asset_type_defaults,
+)
 
 ALLOWED_TOP_LEVEL = {
     "path_decision",
@@ -97,9 +101,6 @@ DEFAULT_ASSUMPTION_RANGES = {
     "dividend_tax_rate": (0.0, 50.0),
 }
 
-BANK_REQUIRED_RETURN_A = 11.5
-NON_BANK_REQUIRED_RETURN_A = 9.0
-CONSERVATIVE_REQUIRED_RETURN_A = NON_BANK_REQUIRED_RETURN_A
 CONSERVATIVE_H_SHARE_PREMIUM = 1.0
 
 
@@ -371,7 +372,6 @@ def normalize_required_return_assumptions(
         raise JudgmentValidationError(
             "required-return normalization has no evidence reference"
         )
-
     if "required_return_a" not in by_key:
         required_return_floor = _required_return_floor_a(packet_summary)
         assumptions.append(
@@ -385,6 +385,11 @@ def normalize_required_return_assumptions(
             )
         )
     _normalize_percentage_assumptions(assumptions)
+    apply_type_default_bounds(
+        assumptions,
+        packet_summary=packet_summary,
+        evidence_refs=evidence_refs,
+    )
     by_key = {
         str(assumption["key"]): assumption
         for assumption in assumptions
@@ -562,17 +567,7 @@ def _normalize_percentage_assumptions(
 
 
 def _required_return_floor_a(packet_summary: dict[str, Any]) -> float:
-    instrument = packet_summary.get("instrument")
-    instrument = instrument if isinstance(instrument, dict) else {}
-    identity = (
-        str(instrument.get("name") or "")
-        + str(instrument.get("industry") or "")
-    )
-    return (
-        BANK_REQUIRED_RETURN_A
-        if "银行" in identity
-        else NON_BANK_REQUIRED_RETURN_A
-    )
+    return asset_type_defaults(packet_summary).required_return_a
 
 
 def _ensure_conclusion_summary(judgment: dict[str, Any]) -> None:
