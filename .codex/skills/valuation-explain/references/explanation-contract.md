@@ -12,9 +12,12 @@
 ## Output rules
 
 - `direct_answer` answers the user's question in one or two short paragraphs.
+- Internal references belong only in `refs`; prose must not contain `fact:`, `model:`, `assumption:`, `context`, or field names.
+- For a simple “why” question, return zero sections when the direct answer is sufficient, or at most two short sections that add new information.
+- Explain assumptions directly: calculated fact versus chosen assumption, recorded basis, typicality, and effect on the model.
 - Every section must cite at least one supplied reference relevant to its claim.
 - `reasonableness_checks` must identify the check and whether evidence passed, warned, failed, could not be assessed, or blocked.
-- Mention missing evidence explicitly.
+- Mention missing evidence only when it materially prevents answering the user's question.
 - Suggested follow-ups must remain within the selected instrument and run.
 - Use `fully_grounded` only when every material number and conclusion maps to supplied context.
 - Use `partially_grounded` when evidence is incomplete but the answer still safely explains what is known.

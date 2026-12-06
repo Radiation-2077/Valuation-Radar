@@ -62,11 +62,13 @@
     },
     "direct_answer": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 1200
     },
     "sections": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
+      "maxItems": 3,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -92,7 +94,8 @@
           },
           "text": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 1500
           },
           "refs": {
             "type": "array",
@@ -133,7 +136,8 @@
           },
           "detail": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 1200
           },
           "refs": {
             "type": "array",

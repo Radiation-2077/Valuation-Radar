@@ -41,6 +41,7 @@ import type {
   AskCodexMessage,
 } from "@/api/types";
 import { formatDateTime } from "@/lib/format";
+import { cleanReportNarrative } from "@/lib/report-detail";
 
 const props = defineProps<{
   instrumentId: number;
@@ -240,12 +241,12 @@ onBeforeUnmount(() => {
 });
 
 function blockText(block: Record<string, unknown>): string {
-  return String(block.text ?? block.detail ?? "");
+  return cleanReportNarrative(String(block.text ?? block.detail ?? ""));
 }
 
 function blockItems(block: Record<string, unknown>): string[] {
   return Array.isArray(block.items)
-    ? block.items.map((item) => String(item))
+    ? block.items.map((item) => cleanReportNarrative(String(item)))
     : [];
 }
 
