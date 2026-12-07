@@ -103,6 +103,9 @@ class CodexExplanationExecutor:
                 input_tokens=int(usage_data.get("input_tokens", 0)),
                 cached_input_tokens=int(usage_data.get("cached_input_tokens", 0)),
                 output_tokens=int(usage_data.get("output_tokens", 0)),
+                reasoning_output_tokens=int(
+                    usage_data.get("reasoning_output_tokens", 0)
+                ),
             )
             if usage_data is not None
             else None

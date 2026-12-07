@@ -129,6 +129,12 @@ def process_next_job() -> bool:
             session.rollback()
             blocked = session.get(JobRun, job_id)
             if blocked is not None:
+                failed_phase = (
+                    blocked.phase
+                    if job.job_type == "valuation_refresh"
+                    and blocked.phase != "queued"
+                    else current_phase
+                )
                 blocked.status = "blocked"
                 blocked.phase = "blocked"
                 blocked.error = str(exc)
@@ -141,7 +147,7 @@ def process_next_job() -> bool:
                 blocked.details = {
                     **blocked.details,
                     **exc.details,
-                    "failed_phase": current_phase,
+                    "failed_phase": failed_phase,
                     "error_code": exc.error_code,
                 }
                 append_job_event(blocked, "blocked", f"任务受阻：{exc}")
@@ -153,8 +159,14 @@ def process_next_job() -> bool:
             session.rollback()
             failed = session.get(JobRun, job_id)
             if failed is not None and failed.status not in {"cancelled", "cancelling"}:
+                failed_phase = (
+                    failed.phase
+                    if job.job_type == "valuation_refresh"
+                    and failed.phase != "queued"
+                    else current_phase
+                )
                 failed.status = "failed"
-                failed.phase = current_phase
+                failed.phase = failed_phase
                 failed.error = str(exc)
                 failed.error_code = "internal_error"
                 failed.error_json = {
@@ -168,10 +180,10 @@ def process_next_job() -> bool:
                 failed.details = {
                     **failed.details,
                     **details,
-                    "failed_phase": current_phase,
+                    "failed_phase": failed_phase,
                     "errors": detail_errors,
                 }
-                append_job_event(failed, current_phase, f"任务失败：{exc}")
+                append_job_event(failed, failed_phase, f"任务失败：{exc}")
                 failed.finished_at = datetime.now(UTC).replace(tzinfo=None)
                 accumulate_execution_seconds(failed, failed.finished_at)
                 session.commit()
@@ -200,8 +212,15 @@ def _market_refresh_details(summary: RefreshSummary) -> dict[str, Any]:
 
 def _phase_message(phase: str) -> str:
     messages = {
+        "preparing": "校验标的与运行约束",
+        "loading_evidence": "读取业务、行情与宏观证据",
+        "building_packet": "构建估值输入包",
+        "valuing": "分析业务质量与估值假设",
+        "judgment": "Codex 分析判断",
+        "calculating": "执行估值模型",
+        "assembling": "组装估值数据卡",
+        "validating": "执行完整性校验",
         "fetching": "开始抓取最新行情",
-        "loading_evidence": "更新财务、分红、估值历史与宏观证据",
         "saving_quotes": "写入行情快照并执行时间戳去重",
         "loading_macro": "更新宏观缓存",
         "rebuilding_ranking": "行情或宏观发生变化，重算排名",

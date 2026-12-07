@@ -34,6 +34,7 @@ from app.db.base import Base
 from app.llm.executor import JudgmentExecutorResult
 from app.llm.usage import TokenUsage
 from app.models import (
+    AiRun,
     FactObservation,
     Instrument,
     JobRun,
@@ -772,6 +773,22 @@ def test_valuation_publishes_and_rebuilds_ranking_immediately(
     assert job.details["valuation_pipeline"]["valuation_published"] is True
     assert job.details["valuation_pipeline"]["ranking_modified"] is True
     assert job.phase == "published"
+    ai_run = session.scalar(select(AiRun).where(AiRun.job_id == job.id))
+    assert ai_run is not None
+    assert ai_run.status == "completed"
+    assert ai_run.model == "deepseek-flash"
+    assert ai_run.input_tokens == 100
+    assert ai_run.cached_input_tokens == 0
+    assert ai_run.output_tokens == 40
+    event_phases = [
+        event["phase"] for event in job.details["debug_events"]
+    ]
+    assert "loading_evidence" in event_phases
+    assert "building_packet" in event_phases
+    assert "judgment" in event_phases
+    assert "calculating" in event_phases
+    assert "assembling" in event_phases
+    assert "published" in event_phases
     assert session.query(RankingEntry).count() > 0
 
 

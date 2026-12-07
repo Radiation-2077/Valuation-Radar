@@ -18,15 +18,18 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.domain.scoring import ALGORITHM_VERSION, DEFAULT_PROFILE, PROFILES
 from app.llm.explain_executor import CodexExplanationExecutor, ExplanationExecutor
+from app.llm.usage import TokenUsage
 from app.models import (
     AiRun,
     Instrument,
     JobRun,
     Listing,
+    MacroObservation,
     ScheduleSetting,
     ValuationRun,
 )
 from app.schemas.api import (
+    AiCostEstimateOut,
     AiRunDebugOut,
     AskCodexConversationCreate,
     AskCodexConversationDetailOut,
@@ -60,6 +63,7 @@ from app.schemas.api import (
     ValuationRunListItemOut,
     ValuationRunListOut,
 )
+from app.services.ai_pricing import estimate_deepseek_cost
 from app.services.ask_codex import (
     AskCodexNotFound,
     ask_codex,
@@ -81,6 +85,7 @@ from app.services.instruments import (
     create_instrument_and_queue,
     purge_instrument,
     restore_instrument,
+    valuation_job_context,
 )
 from app.services.job_events import append_job_event
 from app.services.job_lifecycle import (
@@ -732,11 +737,16 @@ def get_job_debug(job_id: int, session: SessionDep) -> JobDebugOut:
     ]
     latest = ai_runs[-1] if ai_runs else None
     metadata = dict(latest.metadata_json or {}) if latest else {}
-    storage_root = get_settings().storage_root
+    settings = get_settings()
+    storage_root = settings.storage_root
+    usd_cny_rate, fx_source = _usd_cny_rate(
+        session,
+        settings.deepseek_usd_cny_rate,
+    )
     stdout = _read_log_tail(metadata.get("stdout_path"), storage_root)
     if not stdout:
-        artifact_dir = (job.details or {}).get("artifact_dir")
-        if isinstance(artifact_dir, str) and artifact_dir:
+        artifact_dir = _job_artifact_dir(job)
+        if artifact_dir:
             stdout = _read_log_tail(
                 str(Path(artifact_dir) / "judgment" / "codex.stdout.jsonl"),
                 storage_root,
@@ -747,6 +757,25 @@ def get_job_debug(job_id: int, session: SessionDep) -> JobDebugOut:
     )
     if latest is None and not stdout:
         current_action = _job_current_action(job)
+    ai_run_outputs = [
+        _ai_run_debug_out(
+            run,
+            storage_root,
+            usd_cny_rate=usd_cny_rate,
+            fx_source=fx_source,
+        )
+        for run in ai_runs
+    ]
+    if not ai_run_outputs:
+        legacy_run = _legacy_ai_run_debug_out(
+            job,
+            settings=settings,
+            usd_cny_rate=usd_cny_rate,
+            fx_source=fx_source,
+            log_usage=extract_codex_usage(stdout),
+        )
+        if legacy_run is not None:
+            ai_run_outputs.append(legacy_run)
     job_output = _job_out(job, session)
     judgment_error = _artifact_judgment_error(job, storage_root)
     if judgment_error is not None:
@@ -777,7 +806,7 @@ def get_job_debug(job_id: int, session: SessionDep) -> JobDebugOut:
     return JobDebugOut(
         job=job_output,
         events=events,
-        ai_runs=[_ai_run_debug_out(run, storage_root) for run in ai_runs],
+        ai_runs=ai_run_outputs,
         current_action=current_action,
         codex_events=[
             CodexMilestoneOut(**event) for event in codex_event_data
@@ -878,6 +907,10 @@ def request_revaluation(
             detail={"message": "标的已归档，请先恢复后再重新估值"},
         )
     _require_listing(session, instrument_id)
+    valuation_kind, prior_report_count = valuation_job_context(
+        session,
+        instrument_id,
+    )
     job, _ = queue_job(
         session,
         job_type="valuation_refresh",
@@ -890,6 +923,8 @@ def request_revaluation(
         **(job.details or {}),
         "instrument": instrument.name,
         "data_policy": "stored_snapshot",
+        "valuation_kind": valuation_kind,
+        "prior_report_count": prior_report_count,
     }
     session.commit()
     session.refresh(job)
@@ -956,11 +991,30 @@ def _require_listing(session: Session, instrument_id: int) -> None:
         )
 
 
-def _ai_run_debug_out(run: AiRun, storage_root: Path) -> AiRunDebugOut:
+def _ai_run_debug_out(
+    run: AiRun,
+    storage_root: Path,
+    *,
+    usd_cny_rate: float,
+    fx_source: str,
+) -> AiRunDebugOut:
     metadata = dict(run.metadata_json or {})
-    usage = extract_codex_usage(
+    usage_payload = extract_codex_usage(
         _read_log_tail(metadata.get("stdout_path"), storage_root)
     )
+    if usage_payload is not None:
+        usage = TokenUsageOut(**usage_payload)
+    elif run.input_tokens is not None:
+        usage = TokenUsageOut(
+            input_tokens=run.input_tokens,
+            cached_input_tokens=run.cached_input_tokens or 0,
+            output_tokens=run.output_tokens or 0,
+            reasoning_output_tokens=int(
+                metadata.get("reasoning_output_tokens") or 0
+            ),
+        )
+    else:
+        usage = None
     return AiRunDebugOut(
         id=run.id,
         status=run.status,
@@ -973,8 +1027,118 @@ def _ai_run_debug_out(run: AiRun, storage_root: Path) -> AiRunDebugOut:
         metadata=metadata,
         started_at=run.started_at,
         finished_at=run.finished_at,
-        token_usage=TokenUsageOut(**usage) if usage else None,
+        token_usage=usage,
+        cost_estimate=_cost_estimate_out(
+            usage,
+            model=run.model_name or run.model,
+            at=run.started_at or run.finished_at,
+            usd_cny_rate=usd_cny_rate,
+            fx_source=fx_source,
+        ),
     )
+
+
+def _legacy_ai_run_debug_out(
+    job: JobRun,
+    *,
+    settings: Any,
+    usd_cny_rate: float,
+    fx_source: str,
+    log_usage: dict[str, Any] | None,
+) -> AiRunDebugOut | None:
+    if job.job_type != "valuation_refresh":
+        return None
+    pipeline = (job.details or {}).get("valuation_pipeline")
+    if not isinstance(pipeline, dict):
+        return None
+    raw_usage = pipeline.get("token_usage")
+    if not isinstance(raw_usage, dict):
+        return None
+    usage = (
+        TokenUsageOut(**log_usage)
+        if log_usage is not None
+        else TokenUsageOut(
+            input_tokens=int(raw_usage.get("input_tokens") or 0),
+            cached_input_tokens=int(raw_usage.get("cached_input_tokens") or 0),
+            output_tokens=int(raw_usage.get("output_tokens") or 0),
+            reasoning_output_tokens=int(
+                raw_usage.get("reasoning_output_tokens") or 0
+            ),
+        )
+    )
+    if (
+        usage.input_tokens == 0
+        and usage.output_tokens == 0
+        and not pipeline.get("llm_calls")
+    ):
+        return None
+    model = settings.ai_model_name
+    return AiRunDebugOut(
+        id=0,
+        status=job.status,
+        model=model,
+        cli_version="legacy",
+        exit_code=0 if job.status == "succeeded" else None,
+        prompt_path="",
+        output_path="",
+        stderr=job.error,
+        metadata={"legacy": True, "provider": "deepseek"},
+        started_at=job.started_at or job.created_at,
+        finished_at=job.finished_at,
+        token_usage=usage,
+        cost_estimate=_cost_estimate_out(
+            usage,
+            model=model,
+            at=job.started_at or job.finished_at or job.created_at,
+            usd_cny_rate=usd_cny_rate,
+            fx_source=fx_source,
+        ),
+    )
+
+
+def _cost_estimate_out(
+    usage: TokenUsageOut | None,
+    *,
+    model: str,
+    at: Any,
+    usd_cny_rate: float,
+    fx_source: str,
+) -> AiCostEstimateOut | None:
+    if usage is None:
+        return None
+    estimate = estimate_deepseek_cost(
+        TokenUsage(
+            input_tokens=usage.input_tokens,
+            cached_input_tokens=usage.cached_input_tokens,
+            output_tokens=usage.output_tokens,
+            reasoning_output_tokens=usage.reasoning_output_tokens,
+        ),
+        model=model,
+        at=at,
+        usd_cny_rate=usd_cny_rate,
+        fx_source=fx_source,
+    )
+    if estimate is None:
+        return None
+    return AiCostEstimateOut(**vars(estimate))
+
+
+def _usd_cny_rate(
+    session: Session,
+    fallback: float,
+) -> tuple[float, str]:
+    observation = session.scalar(
+        select(MacroObservation)
+        .where(MacroObservation.key == "usd_cny")
+        .order_by(
+            MacroObservation.observed_at.desc(),
+            MacroObservation.id.desc(),
+        )
+        .limit(1)
+    )
+    if observation is not None and observation.value > 0:
+        return float(observation.value), f"macro:{observation.source}"
+    return fallback, "config"
 
 
 def _sse(event: str, payload: dict[str, object]) -> str:
@@ -1004,7 +1168,7 @@ def _artifact_judgment_error(
     job: JobRun,
     storage_root: Path,
 ) -> dict[str, Any] | None:
-    artifact_dir = (job.details or {}).get("artifact_dir")
+    artifact_dir = _job_artifact_dir(job)
     if not isinstance(artifact_dir, str) or not artifact_dir:
         return None
     path = (Path(artifact_dir) / "run_result.json").resolve()
@@ -1019,9 +1183,30 @@ def _artifact_judgment_error(
     return dict(error) if isinstance(error, dict) and error else None
 
 
+def _job_artifact_dir(job: JobRun) -> str | None:
+    details = job.details or {}
+    direct = details.get("artifact_dir")
+    if isinstance(direct, str) and direct:
+        return direct
+    pipeline = details.get("valuation_pipeline")
+    if isinstance(pipeline, dict):
+        nested = pipeline.get("artifact_dir")
+        if isinstance(nested, str) and nested:
+            return nested
+    return None
+
+
 def _job_current_action(job: JobRun) -> str:
     actions = {
         "queued": "任务正在排队",
+        "preparing": "正在校验标的与运行约束",
+        "loading_evidence": "正在读取业务、行情与宏观证据",
+        "building_packet": "正在构建估值输入包",
+        "valuing": "Codex 正在分析业务质量与估值假设",
+        "judgment": "Codex 正在生成分析判断",
+        "calculating": "正在执行估值模型",
+        "assembling": "正在组装估值数据卡",
+        "validating": "正在执行数据卡完整性校验",
         "fetching": "正在抓取最新行情",
         "saving_quotes": "正在写入行情快照",
         "loading_macro": "正在更新宏观缓存",

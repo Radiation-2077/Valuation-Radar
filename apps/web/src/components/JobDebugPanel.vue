@@ -3,12 +3,9 @@ import { useQuery } from "@tanstack/vue-query";
 import {
   NAlert,
   NButton,
-  NCard,
   NDescriptions,
   NDescriptionsItem,
   NEmpty,
-  NGrid,
-  NGridItem,
   NScrollbar,
   NSpin,
   NSpace,
@@ -21,8 +18,9 @@ import {
 import { computed, nextTick, ref, watch } from "vue";
 
 import { fetchJobDebug } from "@/api/client";
-import type { CodexMilestone, TokenUsage } from "@/api/types";
+import type { AiCostEstimate, CodexMilestone, TokenUsage } from "@/api/types";
 import { formatDateTime } from "@/lib/format";
+import ValuationRunEvidence from "@/components/ValuationRunEvidence.vue";
 
 const props = defineProps<{
   jobId: number;
@@ -36,6 +34,7 @@ const debugQuery = useQuery({
 });
 const manualRefreshing = ref(false);
 const codexEvents = ref<CodexMilestone[]>([]);
+const taskScrollbar = ref<ScrollbarInst | null>(null);
 const codexScrollbar = ref<ScrollbarInst | null>(null);
 const isCodexJob = computed(
   () => debugQuery.data.value?.job.job_type === "valuation_refresh",
@@ -56,6 +55,9 @@ const codexEmptyDescription = computed(() => {
     return "任务在进入 Codex 前已受阻，因此没有生成 milestone";
   }
   if (!data.ai_runs.length) {
+    if (["queued", "running"].includes(data.job.status)) {
+      return "Codex 尚未启动；若无需重新判断，将复用已有分析";
+    }
     return "本次任务复用了已有判断，没有新建 Codex 会话";
   }
   return "暂无 Codex milestone";
@@ -72,20 +74,18 @@ watch(
 watch(
   () => debugQuery.data.value?.codex_events ?? [],
   async (incoming) => {
-    const seen = new Set(
-      codexEvents.value.map((event) => `${event.kind}\u0000${event.message}`),
-    );
-    for (const event of incoming) {
-      const fingerprint = `${event.kind}\u0000${event.message}`;
-      if (seen.has(fingerprint)) continue;
-      codexEvents.value.push({
-        ...event,
-        sequence: codexEvents.value.length + 1,
-      });
-      seen.add(fingerprint);
-    }
+    codexEvents.value = incoming;
     await nextTick();
     codexScrollbar.value?.scrollTo({ top: 999_999 });
+  },
+  { immediate: true },
+);
+
+watch(
+  () => debugQuery.data.value?.events.length ?? 0,
+  async () => {
+    await nextTick();
+    taskScrollbar.value?.scrollTo({ top: 999_999 });
   },
   { immediate: true },
 );
@@ -103,8 +103,24 @@ function eventType(status: string): "default" | "success" | "error" | "info" | "
   if (status === "failed" || status === "rejected" || status === "error") return "error";
   if (status === "blocked") return "warning";
   if (status === "cancelled") return "warning";
-  if (status === "succeeded" || status === "completed") return "success";
-  if (status === "running" || status === "running_step") return "info";
+  if (
+    status === "succeeded"
+    || status === "completed"
+    || status === "published"
+  ) return "success";
+  if (
+    [
+      "running",
+      "running_step",
+      "loading_evidence",
+      "building_packet",
+      "valuing",
+      "judgment",
+      "calculating",
+      "assembling",
+      "validating",
+    ].includes(status)
+  ) return "info";
   if (status === "success") return "success";
   if (status === "milestone") return "default";
   return "default";
@@ -126,11 +142,14 @@ function detailMetric(key: string): string {
 
 interface CodexSessionSummary {
   attemptCount: number;
-  status: string;
-  cliVersion: string;
-  exitCode: number | null;
-  threadId: string | null;
+  model: string;
   tokenUsage: TokenUsage | null;
+  cacheMissTokens: number;
+  periodLabel: string;
+  costUsd: number | null;
+  costCny: number | null;
+  usdCnyRate: number | null;
+  costNote: string;
 }
 
 const codexSession = computed<CodexSessionSummary | null>(() => {
@@ -157,21 +176,51 @@ const codexSession = computed<CodexSessionSummary | null>(() => {
         ),
       }
     : null;
-  const latestThreadId = [...runs]
+  const pricedRuns = runs.filter((run) => run.cost_estimate);
+  const periods = [
+    ...new Set(
+      pricedRuns
+        .map((run) => run.cost_estimate?.period_label)
+        .filter((value): value is string => Boolean(value)),
+    ),
+  ];
+  const latestCost = [...pricedRuns]
     .reverse()
-    .map((run) => run.metadata.thread_id)
-    .find((value): value is string => typeof value === "string" && value.length > 0);
-  const latestCli = [...runs]
-    .reverse()
-    .map((run) => run.cli_version)
-    .find((value) => value.length > 0);
+    .map((run) => run.cost_estimate)
+    .find((value): value is AiCostEstimate => Boolean(value));
+  const costUsd = pricedRuns.length
+    ? pricedRuns.reduce(
+        (total, run) => total + (run.cost_estimate?.amount_usd ?? 0),
+        0,
+      )
+    : null;
+  const costCny = pricedRuns.length
+    ? pricedRuns.reduce(
+        (total, run) => total + (run.cost_estimate?.amount_cny ?? 0),
+        0,
+      )
+    : null;
   return {
     attemptCount: runs.length,
-    status: latest.status,
-    cliVersion: latestCli ?? "",
-    exitCode: latest.exit_code,
-    threadId: latestThreadId ?? null,
+    model: latest.model || latestCost?.model || "—",
     tokenUsage,
+    cacheMissTokens: tokenUsage
+      ? Math.max(
+          0,
+          tokenUsage.input_tokens - tokenUsage.cached_input_tokens,
+        )
+      : 0,
+    periodLabel: periods.length === 0
+      ? "时段未知"
+      : periods.length === 1
+        ? (periods[0] ?? "时段未知")
+        : "混合时段",
+    costUsd,
+    costCny,
+    usdCnyRate: latestCost?.usd_cny_rate ?? null,
+    costNote: latestCost
+      ? `按 DeepSeek 官方 1M Token 价目和调用开始时间估算：未命中输入 $${latestCost.cache_miss_input_usd_per_million}、缓存命中 $${latestCost.cache_hit_input_usd_per_million}、输出 $${latestCost.output_usd_per_million}`
+      : `当前模型 ${latest.model || "未知"} 未配置价格，仅显示 Token 用量`,
   };
 });
 
@@ -183,10 +232,21 @@ function tokenCount(
   return typeof value === "number" ? value.toLocaleString("zh-CN") : "—";
 }
 
+function money(value: number | null, currency: "CNY" | "USD"): string {
+  if (value === null) return "—";
+  const digits = Math.abs(value) < 0.01 ? 4 : 2;
+  return new Intl.NumberFormat("zh-CN", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
 </script>
 
 <template>
-  <NCard size="small" :bordered="false">
+  <div class="job-debug-panel">
     <div v-if="debugQuery.isPending.value">
       <NSpin size="small" />
     </div>
@@ -195,7 +255,7 @@ function tokenCount(
     </NAlert>
     <NSpace v-else-if="debugQuery.data.value" vertical :size="16">
       <NSpace align="center" justify="space-between">
-        <NText strong>任务 #{{ debugQuery.data.value.job.id }} Debug</NText>
+        <NText strong>运行明细</NText>
         <NSpace align="center">
           <NButton
             size="tiny"
@@ -205,13 +265,6 @@ function tokenCount(
           >
             刷新 Debug
           </NButton>
-          <NTag
-            size="small"
-            :bordered="false"
-            :type="eventType(debugQuery.data.value.job.status)"
-          >
-            {{ debugQuery.data.value.job.status }} · {{ debugQuery.data.value.job.phase }}
-          </NTag>
         </NSpace>
       </NSpace>
 
@@ -227,12 +280,75 @@ function tokenCount(
         {{ debugQuery.data.value.current_action }}
       </NAlert>
 
-      <NGrid class="debug-streams" responsive="screen" cols="1 l:2" :x-gap="16" :y-gap="16">
-        <NGridItem>
-          <NSpace vertical :size="8">
-            <NText strong>任务事件流</NText>
+      <section
+        v-if="isCodexJob && codexSession"
+        class="ai-usage-card"
+      >
+        <div class="ai-usage-heading">
+          <div>
+            <NText strong>DeepSeek 用量与费用</NText>
+            <NTag size="small" type="info" :bordered="false">
+              {{ codexSession.model }}
+            </NTag>
+            <NTag size="small" :bordered="false">
+              {{ codexSession.periodLabel }}
+            </NTag>
+          </div>
+          <NText depth="3">
+            共 {{ codexSession.attemptCount }} 次调用
+          </NText>
+        </div>
+        <div class="ai-usage-grid">
+          <div>
+            <span>输入 Token</span>
+            <strong>{{ tokenCount(codexSession, "input_tokens") }}</strong>
+          </div>
+          <div>
+            <span>缓存命中</span>
+            <strong>{{ tokenCount(codexSession, "cached_input_tokens") }}</strong>
+          </div>
+          <div>
+            <span>缓存未命中</span>
+            <strong>{{ codexSession.cacheMissTokens.toLocaleString("zh-CN") }}</strong>
+          </div>
+          <div>
+            <span>输出 Token</span>
+            <strong>{{ tokenCount(codexSession, "output_tokens") }}</strong>
+          </div>
+          <div>
+            <span>其中推理</span>
+            <strong>{{ tokenCount(codexSession, "reasoning_output_tokens") }}</strong>
+          </div>
+          <div class="ai-usage-cost">
+            <span>折合人民币</span>
+            <div class="ai-usage-cost-value">
+              <strong>{{ money(codexSession.costCny, "CNY") }}</strong>
+              <small>
+                {{ money(codexSession.costUsd, "USD") }}
+                <template v-if="codexSession.usdCnyRate !== null">
+                  · USD/CNY {{ codexSession.usdCnyRate.toFixed(4) }}
+                </template>
+              </small>
+            </div>
+          </div>
+        </div>
+        <NText depth="3" class="ai-usage-note">
+          {{ codexSession.costNote }}
+        </NText>
+      </section>
+
+      <div class="debug-streams-grid">
+        <div>
+          <section class="debug-stream-card">
+            <div class="debug-stream-heading">
+              <NText strong>任务事件流</NText>
+              <NTag size="small" :bordered="false">
+                {{ debugQuery.data.value.events.length }} 条
+              </NTag>
+            </div>
             <NScrollbar
               v-if="debugQuery.data.value.events.length"
+              ref="taskScrollbar"
               class="debug-events debug-events--task"
               :x-scrollable="false"
             >
@@ -247,12 +363,17 @@ function tokenCount(
                 </NTimelineItem>
               </NTimeline>
             </NScrollbar>
-            <NEmpty v-else size="small" description="暂无结构化事件" />
-          </NSpace>
-        </NGridItem>
-        <NGridItem v-if="isCodexJob">
-          <NSpace vertical :size="8">
-            <NText strong>Codex 事件流</NText>
+            <NEmpty v-else size="small" description="任务尚未产生结构化事件" />
+          </section>
+        </div>
+        <div v-if="isCodexJob">
+          <section class="debug-stream-card">
+            <div class="debug-stream-heading">
+              <NText strong>Codex 事件流</NText>
+              <NTag v-if="codexEvents.length" size="small" :bordered="false">
+                {{ codexEvents.length }} 条
+              </NTag>
+            </div>
             <NScrollbar
               v-if="codexEvents.length"
               ref="codexScrollbar"
@@ -274,11 +395,13 @@ function tokenCount(
               size="small"
               :description="codexEmptyDescription"
             />
-          </NSpace>
-        </NGridItem>
-        <NGridItem v-else>
-          <NSpace vertical :size="8">
-            <NText strong>刷新结果</NText>
+          </section>
+        </div>
+        <div v-else>
+          <section class="debug-stream-card">
+            <div class="debug-stream-heading">
+              <NText strong>刷新结果</NText>
+            </div>
             <NDescriptions :column="1" size="small" label-placement="left">
               <NDescriptionsItem label="覆盖标的">
                 {{ detailMetric("listings") }}
@@ -305,58 +428,17 @@ function tokenCount(
             <NAlert v-if="marketErrors.length" type="warning" :bordered="false">
               {{ marketErrors.join("；") }}
             </NAlert>
-          </NSpace>
-        </NGridItem>
-      </NGrid>
+          </section>
+        </div>
+      </div>
 
-      <template v-if="isCodexJob">
-        <NCard
-          v-if="codexSession"
-          size="small"
-          :bordered="false"
-        >
-          <NSpace vertical :size="10">
-            <NSpace align="center" justify="space-between">
-              <NSpace align="center" :size="8">
-                <NText strong>Codex 会话</NText>
-                <NTag size="small" :bordered="false">
-                  共 {{ codexSession.attemptCount }} 次执行
-                </NTag>
-              </NSpace>
-              <NTag
-                size="small"
-                :bordered="false"
-                :type="eventType(codexSession.status)"
-              >
-                {{ codexSession.status }}
-              </NTag>
-            </NSpace>
-            <NDescriptions :column="2" size="small" label-placement="top">
-              <NDescriptionsItem label="CLI">
-                {{ codexSession.cliVersion || "—" }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="最近退出码">
-                {{ codexSession.exitCode ?? "运行中" }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="会话 ID">
-                {{ codexSession.threadId || "历史会话未保存 ID" }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="输入 Token">
-                {{ tokenCount(codexSession, "input_tokens") }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="缓存输入">
-                {{ tokenCount(codexSession, "cached_input_tokens") }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="输出 Token">
-                {{ tokenCount(codexSession, "output_tokens") }}
-              </NDescriptionsItem>
-              <NDescriptionsItem label="推理 Token">
-                {{ tokenCount(codexSession, "reasoning_output_tokens") }}
-              </NDescriptionsItem>
-            </NDescriptions>
-          </NSpace>
-        </NCard>
-      </template>
+      <ValuationRunEvidence
+        v-if="
+          isCodexJob
+          && debugQuery.data.value.job.valuation_run_id
+        "
+        :run-id="debugQuery.data.value.job.valuation_run_id"
+      />
     </NSpace>
-  </NCard>
+  </div>
 </template>

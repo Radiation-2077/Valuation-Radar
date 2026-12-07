@@ -36,27 +36,127 @@ test("shows schedule controls and update history", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "最近任务" })).toBeVisible();
   await expect(page.getByRole("button", { name: "清除所有" })).toBeVisible();
 
+  const headers = await page
+    .locator(".jobs-panel .n-data-table thead th")
+    .allInnerTexts();
+  expect(headers.map((value) => value.trim())).toEqual([
+    "ID",
+    "任务",
+    "标的",
+    "任务状态",
+    "阶段",
+    "详情",
+  ]);
+  await expect(page.locator(".jobs-panel .n-data-table-expand-trigger")).toHaveCount(0);
+
   const codexRow = page
     .locator(".n-data-table-tr")
-    .filter({ hasText: "重新估值" })
+    .filter({ hasText: "#1000" })
     .first();
-  const expandButton = codexRow.locator(".n-data-table-expand-trigger");
-  const columnWidthsBefore = await page
-    .locator(".jobs-panel .n-data-table thead th")
-    .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().width));
-  await expect(expandButton).toBeVisible();
+  await expect(codexRow).toContainText("重新估值");
+  await expect(page.getByText("任务事件流")).toHaveCount(0);
+  await codexRow.getByRole("button", { name: "查看任务 #1000 详情" }).click();
+  const dialog = page.locator(".job-detail-drawer");
+  await expect(dialog).toContainText("宁德时代 · 任务 #1000");
   await expect(page.getByText("任务事件流")).toBeVisible();
   await expect(page.getByText("Codex 事件流")).toBeVisible();
   await expect(page.getByText("Codex 当前动作")).toBeVisible();
+  await expect(page.getByRole("button", { name: "运行证据" })).toHaveCount(0);
+  await expect(page.getByText("估值依据与计算过程", { exact: true })).toBeVisible();
+  await expect(page.getByText("血缘与诊断", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "刷新 Debug" })).toBeVisible();
   await expect(page.getByText("Codex 实时输出")).toHaveCount(0);
-  await expect(page.getByText(/任务 #\d+ Debug/)).toBeVisible();
-  const columnWidthsAfter = await page
-    .locator(".jobs-panel .n-data-table thead th")
-    .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().width));
-  columnWidthsAfter.forEach((width, index) => {
-    expect(width).toBeCloseTo(columnWidthsBefore[index], 0);
+  const closeButton = dialog.locator(".n-drawer-header__close");
+  await expect(closeButton).toBeVisible();
+  await closeButton.click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("shows ten rows by default and distinguishes initial from revaluation", async ({ page }) => {
+  const jobs = Array.from({ length: 12 }, (_, index) => ({
+    id: 1200 - index,
+    job_type: "valuation_refresh",
+    trigger: "manual",
+    scope: `instrument:${index + 1}`,
+    status: "succeeded",
+    phase: "published",
+    scheduled_for: null,
+    started_at: `2026-10-25T01:${String(index).padStart(2, "0")}:00`,
+    finished_at: `2026-10-25T01:${String(index).padStart(2, "0")}:30`,
+    error: "",
+    details: {
+      instrument: `滚动标的 ${index + 1}`,
+      valuation_kind: index === 10 ? "initial" : "revaluation",
+    },
+    created_at: `2026-10-25T01:${String(index).padStart(2, "0")}:00`,
+  }));
+  await page.route("**/api/v1/jobs?limit=20", (route) =>
+    route.fulfill({ json: { items: jobs } }),
+  );
+
+  await page.goto("/updates");
+  const tableScroller = page.locator(
+    ".jobs-panel .n-data-table-base-table-body .n-scrollbar-container",
+  );
+  await expect(tableScroller).toBeVisible();
+  const dimensions = await tableScroller.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(dimensions.clientHeight).toBeLessThanOrEqual(480);
+  expect(dimensions.scrollHeight).toBeGreaterThan(dimensions.clientHeight);
+  const headerBoxes = await page
+    .locator(".jobs-panel thead th")
+    .evaluateAll((cells) =>
+      cells.map((cell) => {
+        const box = cell.getBoundingClientRect();
+        return { x: box.x, width: box.width };
+      }),
+    );
+  const firstRowBoxes = await page
+    .locator(".jobs-panel tbody tr")
+    .first()
+    .locator("td")
+    .evaluateAll((cells) =>
+      cells.map((cell) => {
+        const box = cell.getBoundingClientRect();
+        return { x: box.x, width: box.width };
+      }),
+    );
+  headerBoxes.forEach((header, index) => {
+    expect(firstRowBoxes[index]?.x).toBeCloseTo(header.x, 0);
+    expect(firstRowBoxes[index]?.width).toBeCloseTo(header.width, 0);
   });
+  const idWidth = firstRowBoxes[0]?.width ?? 0;
+  const evenColumnWidths = firstRowBoxes.slice(1).map((cell) => cell.width);
+  expect(idWidth).toBeLessThan((evenColumnWidths[0] ?? 0) - 20);
+  expect(Math.max(...evenColumnWidths) - Math.min(...evenColumnWidths)).toBeLessThan(2);
+  const headerAlignments = await page
+    .locator(".jobs-panel thead th")
+    .evaluateAll((cells) =>
+      cells.map((cell) => getComputedStyle(cell).textAlign),
+    );
+  expect(headerAlignments).toEqual(Array(6).fill("center"));
+  const bodyAlignments = await page
+    .locator(".jobs-panel tbody tr")
+    .first()
+    .locator("td")
+    .evaluateAll((cells) =>
+      cells.map((cell) => getComputedStyle(cell).textAlign),
+    );
+  expect(bodyAlignments).toEqual(Array(6).fill("center"));
+
+  const rowCount = await page.locator(".jobs-panel tbody .n-data-table-tr").count();
+  expect(rowCount).toBe(12);
+  const initialRow = page
+    .locator(".jobs-panel .n-data-table-tr")
+    .filter({ hasText: "滚动标的 11" });
+  const revaluationRow = page
+    .locator(".jobs-panel .n-data-table-tr")
+    .filter({ hasText: "#1200" });
+  await initialRow.scrollIntoViewIfNeeded();
+  await expect(initialRow).toContainText("首次估值");
+  await expect(revaluationRow).toContainText("重新估值");
 });
 
 test("shows publications directly without a manual review stage", async ({ page }) => {
@@ -138,6 +238,9 @@ test("uses latest activity and shows cumulative execution time", async ({ page }
 
   await page.goto("/updates");
   await expect(page.locator(".schedule-summary").getByText("#901 · 发布完成")).toBeVisible();
+  await page
+    .getByRole("button", { name: "查看任务 #901 详情" })
+    .click();
   await expect(page.locator('[data-job-duration="901"]')).toHaveText("累计 10 分 15 秒");
   await expect(page.getByText("服务重启导致任务中断")).toHaveCount(0);
 });
@@ -215,6 +318,9 @@ test("shows blocked updates as recoverable data failures", async ({ page }) => {
   await page.goto("/updates");
   await expect(page.getByText("本次更新受阻", { exact: true })).toBeVisible();
   await expect(page.getByText("本次必需行情未取得")).toBeVisible();
+  await page
+    .getByRole("button", { name: "查看任务 #904 详情" })
+    .click();
   await expect(page.getByRole("button", { name: "恢复任务 #904" })).toBeVisible();
 });
 
@@ -249,7 +355,8 @@ test("resumes an interrupted Codex valuation job", async ({ page }) => {
   await page.goto("/updates");
   const row = page.locator(".n-data-table-tr").filter({ hasText: "#808" });
   await expect(row).toContainText("已中断");
-  await row.getByRole("button", { name: "恢复任务 #808" }).click();
+  await row.getByRole("button", { name: "查看任务 #808 详情" }).click();
+  await page.getByRole("button", { name: "恢复任务 #808" }).click();
 
   expect(resumedJob).toBe(808);
   await expect(page.getByText("任务 #808 已恢复并重新排队")).toBeVisible();
@@ -282,6 +389,9 @@ test("confirms a running job deletion in one modal", async ({ page }) => {
   });
 
   await page.goto("/updates");
+  await page
+    .getByRole("button", { name: "查看任务 #804 详情" })
+    .click();
   await page.getByRole("button", { name: "删除任务 #804" }).click();
   await expect(page.getByText("确认删除任务", { exact: true })).toBeVisible();
   await expect(page.getByText("确认后会立即终止 Codex 子进程")).toBeVisible();
@@ -306,7 +416,7 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
     started_at: startedAt,
     finished_at: null,
     error: "",
-    details: { instrument: "测试标的" },
+    details: { instrument: "测试标的", valuation_kind: "revaluation" },
     created_at: "2026-10-22T01:00:00",
   };
   let debugCalls = 0;
@@ -338,7 +448,7 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
           {
             id: 1,
             status: "completed",
-            model: "test-model",
+            model: "deepseek-flash",
             cli_version: "codex-test",
             exit_code: -3,
             prompt_path: "",
@@ -353,11 +463,23 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
               output_tokens: 80,
               reasoning_output_tokens: 20,
             },
+            cost_estimate: {
+              model: "deepseek-flash",
+              period: "off_peak",
+              period_label: "低谷时段",
+              amount_usd: 0.008,
+              amount_cny: 0.0568,
+              usd_cny_rate: 7.1,
+              fx_source: "macro:test",
+              cache_hit_input_usd_per_million: 0.003,
+              cache_miss_input_usd_per_million: 0.15,
+              output_usd_per_million: 0.6,
+            },
           },
           {
             id: 2,
             status: "running",
-            model: "test-model",
+            model: "deepseek-flash",
             cli_version: "codex-test",
             exit_code: null,
             prompt_path: "",
@@ -375,6 +497,18 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
               output_tokens: 30,
               reasoning_output_tokens: 10,
             },
+            cost_estimate: {
+              model: "deepseek-flash",
+              period: "off_peak",
+              period_label: "低谷时段",
+              amount_usd: 0.003,
+              amount_cny: 0.0213,
+              usd_cny_rate: 7.1,
+              fx_source: "macro:test",
+              cache_hit_input_usd_per_million: 0.003,
+              cache_miss_input_usd_per_million: 0.15,
+              output_usd_per_million: 0.6,
+            },
           },
         ],
         current_action: `正在核验第 ${debugCalls} 批数据`,
@@ -387,7 +521,9 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
   await expect(page.getByText("重新估值", { exact: true })).toBeVisible();
   await expect(page.getByText("#999", { exact: true })).toBeVisible();
   await expect(page.getByText("测试标的", { exact: true })).toBeVisible();
-  await expect(page.getByText("测试标的 ·")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "查看任务 #999 详情" })
+    .click();
   const duration = page.locator('[data-job-duration="999"]');
   await expect(duration).toBeVisible();
   const initialDuration = Number.parseInt((await duration.innerText()).replace(/\D/g, ""), 10);
@@ -398,12 +534,32 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
   const eventStream = page.locator(".debug-events--task");
   const codexStream = page.locator(".debug-events--codex");
   await expect(page.getByText("Codex 当前动作")).toBeVisible();
-  await expect(page.getByText("Codex 会话", { exact: true })).toHaveCount(1);
-  await expect(page.getByText("共 2 次执行", { exact: true })).toBeVisible();
+  await expect(page.getByText("Codex 会话", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("DeepSeek 用量与费用", { exact: true })).toBeVisible();
+  await expect(page.getByText("低谷时段", { exact: true })).toBeVisible();
+  await expect(page.getByText("折合人民币", { exact: true })).toBeVisible();
+  await expect(page.getByText("¥0.08", { exact: true })).toBeVisible();
+  const usageCard = page.locator(".ai-usage-card");
+  const usageHeading = usageCard.locator(".ai-usage-heading");
+  const usageNote = usageCard.locator(".ai-usage-note");
+  const [cardBox, headingBox, noteBox] = await Promise.all([
+    usageCard.boundingBox(),
+    usageHeading.boundingBox(),
+    usageNote.boundingBox(),
+  ]);
+  expect(cardBox).not.toBeNull();
+  expect(headingBox).not.toBeNull();
+  expect(noteBox).not.toBeNull();
+  const topGap = headingBox!.y - cardBox!.y;
+  const bottomGap = cardBox!.y + cardBox!.height - (noteBox!.y + noteBox!.height);
+  expect(Math.abs(topGap - bottomGap)).toBeLessThan(8);
+  if ((page.viewportSize()?.width ?? 0) > 960) {
+    expect(cardBox!.height).toBeLessThan(150);
+  }
+  await expect(page.getByText("共 2 次调用", { exact: true })).toBeVisible();
   await expect(page.getByText("Codex 运行", { exact: false })).toHaveCount(0);
   await expect(page.getByText("输入 Token", { exact: true })).toBeVisible();
   await expect(page.getByText("1,500", { exact: true })).toBeVisible();
-  await expect(page.getByText("thread-test", { exact: true })).toBeVisible();
   await expect(page.getByText("Codex 实时输出")).toHaveCount(0);
   const refreshButton = page.getByRole("button", { name: "刷新 Debug" });
   await expect(eventStream).toBeVisible();
@@ -428,6 +584,10 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
     button: await refreshButton.boundingBox(),
   };
 
+  if ((page.viewportSize()?.width ?? 0) > 960) {
+    expect(after.events?.y).toBeCloseTo(after.codex?.y ?? 0, 0);
+    expect(after.events?.x ?? 0).toBeLessThan(after.codex?.x ?? 0);
+  }
   expect(after.events?.height).toBeCloseTo(before.events?.height ?? 0, 0);
   expect(after.codex?.height).toBeCloseTo(before.codex?.height ?? 0, 0);
   expect(after.button?.width).toBeCloseTo(before.button?.width ?? 0, 0);
@@ -523,14 +683,16 @@ test("uses a distinct debug layout for market refresh jobs", async ({ page }) =>
   await page.goto("/updates");
   const row = page.locator(".n-data-table-tr").filter({ hasText: "行情刷新" }).first();
   await expect(row).toBeVisible();
-  await expect(row.locator("td").nth(3)).toHaveText("—");
+  await expect(row).toContainText("行情刷新");
+  await row.getByRole("button", { name: "查看任务 #1001 详情" }).click();
+  await expect(page.locator(".job-detail-drawer")).toContainText("全市场 · 任务 #1001");
   await expect(page.getByText("刷新结果", { exact: true })).toBeVisible();
   await expect(page.getByText(/^有效行情/)).toBeVisible();
   await expect(page.getByText("Codex 当前动作", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Codex 事件流", { exact: true })).toHaveCount(0);
 });
 
-test("keeps only one task expanded and switches to the newly opened task", async ({ page }) => {
+test("opens one task detail drawer at a time and closes from the top-right x", async ({ page }) => {
   const makeJob = (id: number, instrument: string) => ({
     id,
     job_type: "valuation_refresh",
@@ -564,16 +726,24 @@ test("keeps only one task expanded and switches to the newly opened task", async
   }
 
   await page.goto("/updates");
-  const expandTriggers = page.locator(".n-data-table-expand-trigger");
-  await expect(expandTriggers).toHaveCount(2);
-  await expect(page.getByText("任务 #998 Debug", { exact: true })).toBeVisible();
-  await expect(page.getByText("任务 #999 Debug", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".n-data-table-expand-trigger")).toHaveCount(0);
+  await expect(page.locator(".job-detail-drawer")).toHaveCount(0);
 
-  await expandTriggers.nth(1).click();
-  await expect(page.getByText("任务 #999 Debug", { exact: true })).toBeVisible();
-  await expect(page.getByText("任务 #998 Debug", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "查看任务 #998 详情" }).click();
+  let dialog = page.locator(".job-detail-drawer");
+  await expect(dialog).toContainText("测试标的甲 · 任务 #998");
+  const closeButton = dialog.locator(".n-drawer-header__close");
+  const buttonBox = await closeButton.boundingBox();
+  const dialogBox = await dialog.boundingBox();
+  expect(buttonBox).not.toBeNull();
+  expect(dialogBox).not.toBeNull();
+  expect(buttonBox!.x).toBeGreaterThan(dialogBox!.x + dialogBox!.width * 0.85);
 
-  await expandTriggers.nth(0).click();
-  await expect(page.getByText("任务 #998 Debug", { exact: true })).toBeVisible();
-  await expect(page.getByText("任务 #999 Debug", { exact: true })).toHaveCount(0);
+  await closeButton.click();
+  await expect(page.locator(".job-detail-drawer")).toHaveCount(0);
+  await page.getByRole("button", { name: "查看任务 #999 详情" }).click();
+  dialog = page.locator(".job-detail-drawer");
+  await expect(dialog).toContainText("测试标的乙 · 任务 #999");
+  await dialog.locator(".n-drawer-header__close").click();
+  await expect(page.locator(".job-detail-drawer")).toHaveCount(0);
 });

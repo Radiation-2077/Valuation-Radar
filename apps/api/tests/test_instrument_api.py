@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import date
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -11,7 +12,7 @@ from app.data.listing_resolver import ListingCandidate
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
-from app.models import Instrument, JobRun, Listing
+from app.models import Instrument, JobRun, Listing, ValuationReport
 from app.services import instruments as instrument_service
 
 
@@ -57,6 +58,8 @@ def test_create_instrument_queues_valuation(
             valuation_job = session.get(JobRun, payload["valuation_job_id"])
             assert valuation_job is not None
             assert valuation_job.job_type == "valuation_refresh"
+            assert valuation_job.details["valuation_kind"] == "initial"
+            assert valuation_job.details["prior_report_count"] == 0
 
         duplicate = client.post(
             "/api/v1/instruments",
@@ -231,6 +234,17 @@ def test_instrument_tasks_split_data_refresh_and_revaluation(
         assert data_job["job_type"] == "instrument_data_refresh"
         assert data_job["details"]["data_only"] is True
 
+        with Session(engine) as session:
+            session.add(
+                ValuationReport(
+                    instrument_id=instrument_id,
+                    analysis_date=date(2026, 1, 1),
+                    card_sha256="a" * 64,
+                    status="published",
+                )
+            )
+            session.commit()
+
         revaluation = client.post(
             f"/api/v1/instruments/{instrument_id}/revaluations",
             headers={"Idempotency-Key": "revaluation-test"},
@@ -239,5 +253,7 @@ def test_instrument_tasks_split_data_refresh_and_revaluation(
         revaluation_job = revaluation.json()
         assert revaluation_job["job_type"] == "valuation_refresh"
         assert revaluation_job["details"]["data_policy"] == "stored_snapshot"
+        assert revaluation_job["details"]["valuation_kind"] == "revaluation"
+        assert revaluation_job["details"]["prior_report_count"] == 1
     finally:
         app.dependency_overrides.clear()

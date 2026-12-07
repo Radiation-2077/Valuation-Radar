@@ -296,6 +296,19 @@ class TokenUsageOut(BaseModel):
     reasoning_output_tokens: int = 0
 
 
+class AiCostEstimateOut(BaseModel):
+    model: str
+    period: str
+    period_label: str
+    amount_usd: float
+    amount_cny: float
+    usd_cny_rate: float
+    fx_source: str
+    cache_hit_input_usd_per_million: float
+    cache_miss_input_usd_per_million: float
+    output_usd_per_million: float
+
+
 class AiRunDebugOut(BaseModel):
     id: int
     status: str
@@ -309,6 +322,7 @@ class AiRunDebugOut(BaseModel):
     started_at: datetime
     finished_at: datetime | None
     token_usage: TokenUsageOut | None = None
+    cost_estimate: AiCostEstimateOut | None = None
 
 
 class CodexMilestoneOut(BaseModel):

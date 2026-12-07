@@ -5,6 +5,8 @@ import {
   NButton,
   NCard,
   NDataTable,
+  NDrawer,
+  NDrawerContent,
   NEmpty,
   NForm,
   NFormItem,
@@ -43,8 +45,15 @@ import {
 } from "@/api/client";
 import type { Job, Schedule, SchedulePatch } from "@/api/types";
 import JobDebugPanel from "@/components/JobDebugPanel.vue";
-import ValuationRunDrawer from "@/components/ValuationRunDrawer.vue";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import {
+  isResumableValuation,
+  jobPhaseLabel,
+  jobStatusLabel,
+  jobStatusType,
+  jobTypeLabel,
+  valuationKindLabel,
+} from "@/lib/jobs";
 
 const queryClient = useQueryClient();
 const message = useMessage();
@@ -154,9 +163,9 @@ const latestJobTime = computed(() => {
   return latest?.finished_at ?? latest?.started_at ?? latest?.created_at ?? null;
 });
 const debugJobId = ref<number | null>(null);
-const autoExpandedJobId = ref<number | null>(null);
-const runDrawerId = ref<string | null>(null);
-const expandedRowKeys = computed(() => (debugJobId.value === null ? [] : [debugJobId.value]));
+const debugJob = computed(
+  () => jobs.value.find((job) => job.id === debugJobId.value) ?? null,
+);
 const clock = ref(Date.now());
 let clockTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -169,22 +178,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (clockTimer) clearInterval(clockTimer);
 });
-
-watch(
-  latestJob,
-  (job) => {
-    if (
-      !job
-      || autoExpandedJobId.value === job.id
-      || debugJobId.value !== null
-    ) {
-      return;
-    }
-    autoExpandedJobId.value = job.id;
-    debugJobId.value = job.id;
-  },
-  { immediate: true },
-);
 
 const frequencyOptions = [
   { label: "每个交易日", value: "trading_daily" },
@@ -201,64 +194,12 @@ const staleOptions = [3, 7, 14, 30].map((value) => ({
   value,
 }));
 
-function jobLabel(status: string): string {
-  const labels: Record<string, string> = {
-    queued: "排队中",
-    running: "执行中",
-    succeeded: "已完成",
-    partial: "部分完成",
-    blocked: "更新受阻",
-    failed: "失败",
-    cancelled: "已取消",
-    interrupted: "已中断",
-    cancelling: "终止中",
-  };
-  return labels[status] ?? status;
-}
-
-function statusType(status: string): "default" | "success" | "warning" | "error" | "info" {
-  if (status === "succeeded") return "success";
-  if (status === "partial") return "warning";
-  if (status === "blocked") return "warning";
-  if (status === "failed") return "error";
-  if (["interrupted", "cancelling"].includes(status)) return "warning";
-  if (["running", "queued"].includes(status)) return "info";
-  return "default";
-}
-
-function jobTypeLabel(value: string): string {
-  if (value === "valuation_refresh") return "重新估值";
-  if (value === "instrument_data_refresh") return "标的资料更新";
-  return "行情刷新";
-}
-
 function instrumentLabel(job: Job): string {
+  if (job.job_type === "market_refresh") return "全市场";
   const instrument = job.details.instrument;
   return typeof instrument === "string" && instrument.trim()
     ? instrument
     : "—";
-}
-
-function phaseLabel(value: string): string {
-  const labels: Record<string, string> = {
-    queued: "排队",
-    fetching: "行情抓取",
-    loading_evidence: "证据更新",
-    saving_quotes: "写入行情",
-    loading_macro: "更新宏观",
-    rebuilding_ranking: "重算排名",
-    finalizing: "收尾",
-    valuing: "模型估值",
-    validating: "发布校验",
-    published: "发布完成",
-    completed: "完成",
-    blocked: "受阻",
-    failed: "失败",
-    cancelled: "取消",
-    interrupted: "中断",
-    cancelling: "终止中",
-  };
-  return labels[value] ?? value;
 }
 
 function serverTime(value: string): number {
@@ -307,151 +248,73 @@ function durationLabel(
   return cumulative && withCumulativePrefix ? `累计 ${label}` : label;
 }
 
-const jobColumns = computed<DataTableColumns<Job>>(() => {
-  const currentTime = clock.value;
-  return [
-  {
-    type: "expand",
-    width: 40,
-    renderExpand: renderDebugExpand,
-  },
+const jobColumns = computed<DataTableColumns<Job>>(() => [
   {
     title: "ID",
     key: "id",
-    width: 80,
+    width: 64,
+    align: "center",
+    titleAlign: "center",
     render: (job) => `#${job.id}`,
   },
   {
     title: "任务",
     key: "job_type",
-    width: 130,
-    render: (job) => jobTypeLabel(job.job_type),
+    width: 176,
+    align: "center",
+    titleAlign: "center",
+    render: (job) => jobTypeLabel(job),
   },
   {
     title: "标的",
     key: "instrument",
-    width: 110,
+    width: 176,
+    ellipsis: { tooltip: true },
+    align: "center",
+    titleAlign: "center",
     render: instrumentLabel,
   },
   {
-    title: "触发",
-    key: "trigger",
-    width: 70,
-    render: (job) => (job.trigger === "manual" ? "手动" : "定时"),
-  },
-  {
-    title: "状态",
+    title: "任务状态",
     key: "status",
-    width: 100,
+    width: 176,
+    align: "center",
+    titleAlign: "center",
     render: (job) =>
       h(
         NTag,
-        { size: "small", type: statusType(job.status), bordered: false },
-        { default: () => jobLabel(job.status) },
+        { size: "small", type: jobStatusType(job.status), bordered: false },
+        { default: () => jobStatusLabel(job.status) },
       ),
   },
   {
     title: "阶段",
     key: "phase",
-    width: 100,
-    render: (job) => phaseLabel(job.phase),
+    width: 176,
+    align: "center",
+    titleAlign: "center",
+    render: (job) => jobPhaseLabel(job.phase),
   },
   {
-    title: "运行证据",
-    key: "valuation_run_id",
-    width: 96,
-    render: (job) => {
-      const runId = job.valuation_run_id;
-      if (!runId) {
-        return h("span", { class: "job-action-empty" }, "—");
-      }
-      return h(
+    title: "详情",
+    key: "detail",
+    width: 176,
+    align: "center",
+    titleAlign: "center",
+    render: (job) =>
+      h(
         NButton,
         {
           size: "small",
           quaternary: true,
           type: "info",
-          onClick: () => {
-            runDrawerId.value = runId;
-          },
+          "aria-label": `查看任务 #${job.id} 详情`,
+          onClick: () => openJobDetail(job),
         },
         { default: () => "查看" },
-      );
-    },
-  },
-  {
-    title: "行情写入",
-    key: "quotes_saved",
-    width: 240,
-    render: quoteWriteLabel,
-  },
-  {
-    title: "开始",
-    key: "started_at",
-    width: 145,
-    render: (job) => formatDateTime(job.started_at ?? job.created_at),
-  },
-  {
-    title: "累计耗时",
-    key: "duration",
-    width: 120,
-    render: (job) =>
-      h("span", { "data-job-duration": job.id }, durationLabel(job, currentTime)),
-  },
-  {
-    title: "操作",
-    key: "actions",
-    width: 88,
-    render: (job) => {
-      if (job.job_type !== "valuation_refresh") {
-        return h("span", { class: "job-action-empty" }, "—");
-      }
-      if (["queued", "running"].includes(job.status)) {
-        return h("span", { class: "job-action-empty" }, "—");
-      }
-      if (
-        !["failed", "blocked", "cancelled", "interrupted"].includes(
-          job.status,
-        )
-      ) {
-        return h("span", { class: "job-action-empty" }, "—");
-      }
-      return h(
-        NButton,
-        {
-          size: "small",
-          secondary: true,
-          type: "primary",
-          "aria-label": `恢复任务 #${job.id}`,
-          loading:
-            resumeMutation.isPending.value &&
-            resumeMutation.variables.value === job.id,
-          onClick: () => resumeMutation.mutate(job.id),
-        },
-        { default: () => "恢复" },
-      );
-    },
-  },
-  {
-    title: "删除",
-    key: "delete",
-    width: 58,
-    render: (job) =>
-      h(
-        NButton,
-        {
-          quaternary: true,
-          circle: true,
-          size: "small",
-          type: "error",
-          "aria-label": `删除任务 #${job.id}`,
-          onClick: () => requestDeleteJob(job),
-        },
-        { icon: () => h(NIcon, { component: TrashOutline }) },
       ),
   },
-  ];
-});
+]);
 
 type WorkflowStatus = "wait" | "process" | "finish" | "error";
 
@@ -496,7 +359,7 @@ const workflowNotice = computed<WorkflowNotice | null>(() => {
   }
   if (job.status === "interrupted") {
     const phase = job.details.failed_phase;
-    const phaseText = typeof phase === "string" ? phaseLabel(phase) : "执行";
+    const phaseText = typeof phase === "string" ? jobPhaseLabel(phase) : "执行";
     return {
       type: "warning",
       title:
@@ -535,7 +398,7 @@ const workflowSteps = computed<WorkflowStep[]>(() => {
 
   const titles =
     job.job_type === "valuation_refresh"
-      ? ["交易日检查", "模型估值", "发布校验", "排名更新"]
+      ? ["准备证据", "Codex 判断", "模型计算", "校验发布"]
       : job.job_type === "instrument_data_refresh"
         ? ["读取标的", "更新行情", "补充证据", "写入数据"]
       : ["交易日检查", "行情抓取", "写入快照", "排名处理"];
@@ -604,14 +467,63 @@ function marketStepDescriptions(job: Job): string[] {
 
 function valuationStepDescriptions(job: Job): string[] {
   const instrument = job.details.instrument;
+  const pipeline = job.details.valuation_pipeline;
+  const trace =
+    pipeline && typeof pipeline === "object" && !Array.isArray(pipeline)
+      ? (pipeline as Record<string, unknown>)
+      : {};
+  const modelIds = Array.isArray(trace.model_ids)
+    ? trace.model_ids.filter((item): item is string => typeof item === "string")
+    : [];
   return [
-    "已创建单标的估值任务",
-    typeof instrument === "string" ? `Codex 分析 ${instrument}` : "Codex 正在生成估值",
-    job.details.published === true ? "数据卡与发布包已通过完整校验" : "等待完整校验",
-    job.details.ranking_modified === true
-      ? `估值版本 #${String(job.details.report_id ?? "—")} 已发布，排名已更新`
-      : "等待发布与排名更新",
+    `${valuationKindLabel(job)} · 读取${typeof instrument === "string" ? instrument : "标的"}的冻结证据`,
+    trace.judgment_status === "carried_forward"
+      ? "证据无实质变化，复用已有判断"
+      : trace.judgment_status === "completed"
+        ? "Codex 分析判断已完成"
+        : "Codex 正在分析业务质量与估值假设",
+    modelIds.length
+      ? `已完成 ${modelIds.length} 个估值模型`
+      : "正在执行估值模型与数据卡计算",
+    job.details.published === true ? "数据卡、发布包与排名均已更新" : "等待完整校验与发布",
   ];
+}
+
+function triggerLabel(job: Job): string {
+  return job.trigger === "manual" ? "手动触发" : "定时触发";
+}
+
+function openJobDetail(job: Job) {
+  debugJobId.value = job.id;
+}
+
+function closeJobDetail() {
+  debugJobId.value = null;
+}
+
+function resumeDebugJob() {
+  if (debugJob.value) resumeMutation.mutate(debugJob.value.id);
+}
+
+function deleteDebugJob() {
+  const job = debugJob.value;
+  if (!job) return;
+  closeJobDetail();
+  requestDeleteJob(job);
+}
+
+function detailPhaseLabel(job: Job): string {
+  if (job.status === "blocked" || job.status === "failed") {
+    const failedPhase = job.details.failed_phase;
+    return typeof failedPhase === "string"
+      ? jobPhaseLabel(failedPhase)
+      : jobPhaseLabel(job.phase);
+  }
+  return jobPhaseLabel(job.phase);
+}
+
+function detailDuration(job: Job): string {
+  return durationLabel(job, clock.value);
 }
 
 function instrumentDataStepDescriptions(job: Job): string[] {
@@ -641,8 +553,10 @@ function workflowIndex(job: Job): number {
       ? job.details.failed_phase
       : job.phase;
   if (job.job_type === "valuation_refresh") {
-    if (phase === "valuing") return 1;
-    if (phase === "validating") return 2;
+    if (["loading_evidence", "building_packet"].includes(phase)) return 0;
+    if (["valuing", "judgment"].includes(phase)) return 1;
+    if (["calculating", "assembling"].includes(phase)) return 2;
+    if (phase === "validating") return 3;
     if (["published", "completed"].includes(phase)) return 3;
     return 0;
   }
@@ -678,21 +592,6 @@ function confirmDeleteJob() {
   const job = deleteJobTarget.value;
   if (!job) return;
   deleteJobMutation.mutate(job.id);
-}
-
-function updateExpandedRowKeys(keys: Array<string | number>) {
-  if (!keys.length) {
-    debugJobId.value = null;
-    return;
-  }
-  const numericKeys = keys.map(Number);
-  debugJobId.value =
-    numericKeys.find((key) => key !== debugJobId.value) ??
-    numericKeys[numericKeys.length - 1];
-}
-
-function renderDebugExpand(job: Job) {
-  return h(JobDebugPanel, { jobId: job.id });
 }
 
 </script>
@@ -736,15 +635,15 @@ function renderDebugExpand(job: Job) {
           <NCard size="small" :bordered="false">
             <NStatistic label="最近成功" :value="formatDateTime(latestSucceeded?.finished_at)" />
             <NTag size="small" :bordered="false">
-              {{ latestSucceeded ? jobLabel(latestSucceeded.status) : "尚未运行" }}
+              {{ latestSucceeded ? jobStatusLabel(latestSucceeded.status) : "尚未运行" }}
             </NTag>
           </NCard>
         </NGridItem>
         <NGridItem>
           <NCard size="small" :bordered="false">
-            <NStatistic label="当前任务" :value="activeJob ? jobLabel(activeJob.status) : '空闲'" />
+            <NStatistic label="当前任务" :value="activeJob ? jobStatusLabel(activeJob.status) : '空闲'" />
             <NTag size="small" :bordered="false">
-              {{ activeJob ? `#${activeJob.id} · ${phaseLabel(activeJob.phase)}` : "等待下一轮" }}
+              {{ activeJob ? `#${activeJob.id} · ${jobPhaseLabel(activeJob.phase)}` : "等待下一轮" }}
             </NTag>
           </NCard>
         </NGridItem>
@@ -831,9 +730,9 @@ function renderDebugExpand(job: Job) {
                 v-if="workflowJob"
                 size="small"
                 :bordered="false"
-                :type="statusType(workflowJob.status)"
+                :type="jobStatusType(workflowJob.status)"
               >
-                #{{ workflowJob.id }} · {{ phaseLabel(workflowJob.phase) }}
+                #{{ workflowJob.id }} · {{ jobPhaseLabel(workflowJob.phase) }}
               </NTag>
             </NSpace>
             <NSteps size="small" vertical>
@@ -884,8 +783,7 @@ function renderDebugExpand(job: Job) {
           :columns="jobColumns"
           :data="jobs"
           :row-key="(job: Job) => job.id"
-          :expanded-row-keys="expandedRowKeys"
-          @update:expanded-row-keys="updateExpandedRowKeys"
+          :max-height="480"
           :bordered="false"
           :bottom-bordered="false"
           :single-line="false"
@@ -896,6 +794,110 @@ function renderDebugExpand(job: Job) {
       </NCard>
 
     </template>
+
+    <NDrawer
+      :show="Boolean(debugJob)"
+      class="job-detail-drawer"
+      placement="right"
+      width="min(1180px, 96vw)"
+      @update:show="(show: boolean) => { if (!show) closeJobDetail(); }"
+    >
+      <NDrawerContent
+        :title="
+          debugJob
+            ? `${instrumentLabel(debugJob)} · 任务 #${debugJob.id}`
+            : '任务详情'
+        "
+        closable
+      >
+        <div v-if="debugJob" class="job-detail-dialog">
+          <section class="job-detail-overview">
+          <div class="job-detail-heading">
+            <div>
+              <NText strong class="job-detail-type">
+                {{ jobTypeLabel(debugJob) }}
+              </NText>
+              <NTag
+                v-if="debugJob.job_type === 'valuation_refresh'"
+                size="small"
+                type="info"
+                :bordered="false"
+              >
+                Codex
+              </NTag>
+            </div>
+            <NSpace :size="8">
+              <NButton
+                v-if="isResumableValuation(debugJob)"
+                size="small"
+                secondary
+                type="primary"
+                :loading="
+                  resumeMutation.isPending.value
+                  && resumeMutation.variables.value === debugJob.id
+                "
+                :aria-label="`恢复任务 #${debugJob.id}`"
+                @click="resumeDebugJob"
+              >
+                恢复任务
+              </NButton>
+              <NButton
+                size="small"
+                quaternary
+                type="error"
+                :aria-label="`删除任务 #${debugJob.id}`"
+                @click="deleteDebugJob"
+              >
+                <template #icon>
+                  <NIcon :component="TrashOutline" />
+                </template>
+                删除
+              </NButton>
+            </NSpace>
+          </div>
+
+          <div class="job-detail-meta-grid">
+            <div>
+              <span>任务状态</span>
+              <strong>
+                <NTag
+                  size="small"
+                  :type="jobStatusType(debugJob.status)"
+                  :bordered="false"
+                >
+                  {{ jobStatusLabel(debugJob.status) }}
+                </NTag>
+              </strong>
+            </div>
+            <div>
+              <span>当前阶段</span>
+              <strong>{{ detailPhaseLabel(debugJob) }}</strong>
+            </div>
+            <div>
+              <span>触发方式</span>
+              <strong>{{ triggerLabel(debugJob) }}</strong>
+            </div>
+            <div>
+              <span>开始时间</span>
+              <strong>{{ formatDateTime(debugJob.started_at ?? debugJob.created_at) }}</strong>
+            </div>
+            <div>
+              <span>累计耗时</span>
+              <strong :data-job-duration="debugJob.id">
+                {{ detailDuration(debugJob) }}
+              </strong>
+            </div>
+            <div v-if="debugJob.job_type === 'market_refresh'">
+              <span>行情写入</span>
+              <strong>{{ quoteWriteLabel(debugJob) }}</strong>
+            </div>
+          </div>
+          </section>
+
+          <JobDebugPanel :job-id="debugJob.id" />
+        </div>
+      </NDrawerContent>
+    </NDrawer>
 
     <NModal
       :show="Boolean(deleteJobTarget)"
@@ -941,11 +943,5 @@ function renderDebugExpand(job: Job) {
         </NSpace>
       </template>
     </NModal>
-
-    <ValuationRunDrawer
-      :show="Boolean(runDrawerId)"
-      :run-id="runDrawerId"
-      @update:show="(show: boolean) => { if (!show) runDrawerId = null; }"
-    />
   </div>
 </template>

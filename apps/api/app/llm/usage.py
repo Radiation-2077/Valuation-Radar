@@ -13,6 +13,7 @@ class TokenUsage:
     input_tokens: int
     cached_input_tokens: int
     output_tokens: int
+    reasoning_output_tokens: int = 0
 
 
 def record_llm_usage(
@@ -42,4 +43,8 @@ def record_llm_usage(
     ai_run.input_tokens = token_usage.input_tokens
     ai_run.cached_input_tokens = token_usage.cached_input_tokens
     ai_run.output_tokens = token_usage.output_tokens
+    ai_run.metadata_json = {
+        **(ai_run.metadata_json or {}),
+        "reasoning_output_tokens": token_usage.reasoning_output_tokens,
+    }
     ai_run.affected_sections_json = affected_sections

@@ -156,6 +156,7 @@ def _parse_usage(raw: str) -> TokenUsage | None:
         input_tokens=usage.get("input_tokens", 0),
         cached_input_tokens=usage.get("cached_input_tokens", 0),
         output_tokens=usage.get("output_tokens", 0),
+        reasoning_output_tokens=usage.get("reasoning_output_tokens", 0),
     )
 
 

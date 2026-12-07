@@ -4,8 +4,6 @@ import {
   NAlert,
   NCard,
   NCode,
-  NDrawer,
-  NDrawerContent,
   NEmpty,
   NInput,
   NList,
@@ -21,14 +19,10 @@ import { computed, ref } from "vue";
 
 import { fetchValuationRun } from "@/api/client";
 import MathFormula from "@/components/MathFormula.vue";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 
 const props = defineProps<{
-  show: boolean;
   runId: string | null;
-}>();
-const emit = defineEmits<{
-  "update:show": [value: boolean];
 }>();
 
 const activeTab = ref("evidence");
@@ -46,7 +40,7 @@ const query = useQuery({
       metricId: activeTab.value === "evidence" ? filter.value || undefined : undefined,
       modelId: activeTab.value === "calculation" ? filter.value || undefined : undefined,
     }),
-  enabled: computed(() => props.show && Boolean(props.runId)),
+  enabled: computed(() => Boolean(props.runId)),
 });
 const riskItems = computed(() => {
   const risks = query.data.value?.card?.risks;
@@ -81,16 +75,47 @@ function itemTitle(item: Record<string, unknown>): string {
   );
 }
 
+function runStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    initialized: "已初始化",
+    running: "执行中",
+    published: "已发布",
+    blocked: "受阻",
+    failed: "失败",
+    cancelled: "已取消",
+  };
+  return labels[status] ?? status;
+}
+
+function runStageLabel(stage: string): string {
+  const labels: Record<string, string> = {
+    initialized: "初始化",
+    collecting: "采集证据",
+    packet_ready: "输入包就绪",
+    judging: "Codex 判断",
+    modeling: "模型计算",
+    card_ready: "数据卡就绪",
+    card_completed: "数据卡完成",
+    published: "已发布",
+    blocked: "受阻",
+    failed: "失败",
+  };
+  return labels[stage] ?? stage;
+}
+
+function runStateText(status: string, stage: string): string {
+  const statusLabel = runStatusLabel(status);
+  const stageLabel = runStageLabel(stage);
+  return statusLabel === stageLabel ? statusLabel : `${statusLabel} · ${stageLabel}`;
+}
+
 </script>
 
 <template>
-  <NDrawer
-    :show="show"
-    :width="720"
-    placement="right"
-    @update:show="emit('update:show', $event)"
-  >
-    <NDrawerContent title="运行证据与计算链" closable>
+  <section class="run-evidence-section">
+    <div class="run-evidence-heading">
+      <NText strong>估值依据与计算过程</NText>
+    </div>
       <div v-if="query.isPending.value" class="run-loading">
         <NSpin />
         <NText depth="3">正在校验发布包与模型链…</NText>
@@ -102,16 +127,9 @@ function itemTitle(item: Record<string, unknown>): string {
         <NAlert
           v-if="!query.data.value.replayable"
           type="warning"
-          title="本次运行不可作为估值结果重放"
+          title="本次估值产物不完整"
         >
-          {{ query.data.value.error_message || query.data.value.audit_boundary }}
-        </NAlert>
-        <NAlert
-          v-if="query.data.value.previous_version_available"
-          type="info"
-          title="上一版仍可作为历史审计对象"
-        >
-          {{ query.data.value.previous_published_run_id }}
+          {{ query.data.value.error_message || "缺少完整数据，暂时无法复算。" }}
         </NAlert>
 
         <NCard size="small">
@@ -119,18 +137,21 @@ function itemTitle(item: Record<string, unknown>): string {
             <NSpace align="center" justify="space-between">
               <NText strong>{{ query.data.value.instrument_name }}</NText>
               <NTag :type="statusType" :bordered="false">
-                {{ query.data.value.status }} · {{ query.data.value.stage }}
+                {{
+                  runStateText(
+                    query.data.value.status,
+                    query.data.value.stage,
+                  )
+                }}
               </NTag>
             </NSpace>
             <NText depth="3">
-              {{ query.data.value.run_id }} · 估值日
-              {{ formatDate(query.data.value.analysis_date) }}
+              估值日期：{{ formatDate(query.data.value.analysis_date) }}
             </NText>
-            <NText depth="3">{{ query.data.value.audit_boundary }}</NText>
             <NAlert
               v-if="query.data.value.error_code"
               :type="query.data.value.status === 'failed' ? 'error' : 'warning'"
-              :title="query.data.value.error_code"
+              title="本次估值未完成"
             >
               {{ query.data.value.error_message }}
             </NAlert>
@@ -138,9 +159,9 @@ function itemTitle(item: Record<string, unknown>): string {
         </NCard>
 
         <NTabs v-model:value="activeTab" type="line">
-          <NTabPane name="evidence" tab="证据链">
+          <NTabPane name="evidence" tab="数据依据">
             <NSpace vertical :size="12">
-              <NInput v-model:value="filter" clearable placeholder="过滤 fact / metric / snapshot" />
+              <NInput v-model:value="filter" clearable placeholder="搜索数据名称或编号" />
               <NCard size="small" title="事实">
                 <NEmpty v-if="!query.data.value.facts.length" size="small" description="没有匹配事实" />
                 <NList v-else>
@@ -180,9 +201,9 @@ function itemTitle(item: Record<string, unknown>): string {
             </NSpace>
           </NTabPane>
 
-          <NTabPane name="calculation" tab="计算链">
+          <NTabPane name="calculation" tab="计算过程">
             <NSpace vertical :size="12">
-              <NInput v-model:value="filter" clearable placeholder="过滤模型 ID" />
+              <NInput v-model:value="filter" clearable placeholder="搜索模型名称" />
               <NCard
                 v-for="formula in query.data.value.formula_cards"
                 :key="formula.model_id"
@@ -230,59 +251,25 @@ function itemTitle(item: Record<string, unknown>): string {
             </NSpace>
           </NTabPane>
 
-          <NTabPane name="lineage" tab="血缘与诊断">
-            <NSpace vertical :size="12">
-              <NCard size="small" title="产物哈希">
-                <NCode
-                  :code="JSON.stringify(query.data.value.artifacts, null, 2)"
-                  :word-wrap="true"
-                />
-              </NCard>
-              <NCard
-                v-if="query.data.value.blocking_errors.length"
-                size="small"
-                title="阻塞错误"
-              >
-                <NAlert
-                  v-for="item in query.data.value.blocking_errors"
-                  :key="text(item.error_code)"
-                  type="warning"
-                  :title="text(item.error_code)"
-                >
-                  {{ text(item.message) }}
-                </NAlert>
-              </NCard>
-              <NCard size="small" title="Attempt 链">
-                <NEmpty
-                  v-if="!query.data.value.attempt_chain.length"
-                  size="small"
-                  description="无请求审计记录"
-                />
-                <NList v-else>
-                  <NListItem v-for="item in query.data.value.attempt_chain" :key="text(item.attempt_id)">
-                    <NText>
-                      #{{ text(item.attempt_number) }} {{ text(item.provider) }} /
-                      {{ text(item.adapter_id) }} · {{ text(item.outcome) }}
-                    </NText>
-                    <NText depth="3"> · {{ text(item.error_code) }}</NText>
-                  </NListItem>
-                </NList>
-              </NCard>
-              <NCard size="small" title="运行时间">
-                <NText depth="3">
-                  {{ formatDateTime(String(query.data.value.analysis_date)) }}
-                  · 数据库记录 {{ text(query.data.value.database_id) }}
-                </NText>
-              </NCard>
-            </NSpace>
-          </NTabPane>
         </NTabs>
       </NSpace>
-    </NDrawerContent>
-  </NDrawer>
+  </section>
 </template>
 
 <style scoped>
+.run-evidence-section {
+  display: grid;
+  gap: 14px;
+  padding-top: 2px;
+}
+
+.run-evidence-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .run-loading {
   display: flex;
   gap: 12px;

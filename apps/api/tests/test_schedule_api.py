@@ -433,6 +433,7 @@ def test_job_debug_and_clear_history(
             "output_tokens": 80,
             "reasoning_output_tokens": 20,
         }
+        assert payload["ai_runs"][0]["cost_estimate"] is None
 
         with Session(engine) as session:
             active = session.get(JobRun, active_job_id)

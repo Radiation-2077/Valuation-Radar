@@ -28,6 +28,7 @@ from app.llm.judgment import (
 )
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
 from app.models import (
+    AiRun,
     Instrument,
     JobRun,
     SourceFetchAttempt,
@@ -81,6 +82,16 @@ def _run_valuation_pipeline(
         )
     as_of = datetime.now(ZoneInfo(settings.timezone)).date()
     run_id = f"run:{job.id}:{uuid.uuid4().hex[:12]}"
+    _append_progress(
+        session,
+        job,
+        "loading_evidence",
+        (
+            "开始更新业务、行情与宏观证据"
+            if refresh_evidence
+            else "开始读取已冻结业务证据"
+        ),
+    )
     if refresh_evidence:
         supplemental = refresh_instrument_evidence(
             session,
@@ -97,6 +108,12 @@ def _run_valuation_pipeline(
             run_id=run_id,
             as_of=as_of,
         )
+    _append_progress(
+        session,
+        job,
+        "building_packet",
+        "证据准备完成，开始构建估值输入包",
+    )
     try:
         packet_result = build_valuation_packet(
             session,
@@ -115,6 +132,12 @@ def _run_valuation_pipeline(
             instrument_id=instrument_id,
             supplemental=supplemental,
         )
+    _append_progress(
+        session,
+        job,
+        "valuing",
+        "估值输入包已生成，开始分析判断",
+    )
     if packet_result.packet is not None:
         missing_business = missing_business_metrics(packet_result.packet)
         if missing_business:
@@ -156,6 +179,7 @@ def _run_valuation_pipeline(
         if change_set is not None:
             _write_json(staging / "change_set.pre_model.json", change_set)
         trace_fields = _run_judgment_and_models(
+            job=job,
             session=session,
             staging=staging,
             settings=settings,
@@ -348,6 +372,12 @@ def run_valuation(
             },
         )
 
+    _append_progress(
+        session,
+        job,
+        "validating",
+        "估值数据卡校验通过，开始发布版本",
+    )
     run_dir = Path(str(result["artifact_dir"]))
     card_path = run_dir / "card.json"
     packet = _read_json(run_dir / "valuation_packet.json")
@@ -472,6 +502,7 @@ def run_valuation(
 
 def _run_judgment_and_models(
     *,
+    job: JobRun,
     session: Session,
     staging: Path,
     settings: Settings,
@@ -543,6 +574,12 @@ def _run_judgment_and_models(
             )
             validate_analysis_model_selection(judgment)
             judgment_status = "carried_forward"
+            _append_progress(
+                session,
+                job,
+                "judgment",
+                "证据无实质变化，复用已有判断",
+            )
         except Exception:
             judgment = None
             carried_judgment_invalid = True
@@ -551,7 +588,14 @@ def _run_judgment_and_models(
         or force_judgment
         or carried_judgment_invalid
     ) and settings.valuation_llm_enabled:
+        ai_run: AiRun | None = None
         try:
+            _append_progress(
+                session,
+                job,
+                "judgment",
+                "Codex 开始分析业务质量与估值假设",
+            )
             judgment_change_set = change_set
             if (
                 force_judgment or carried_judgment_invalid
@@ -608,18 +652,40 @@ def _run_judgment_and_models(
                 evidence_by_ref=_evidence_by_ref(packet_result.packet),
                 max_input_tokens=settings.judgment_context_max_tokens,
             )
+            judgment_dir = staging / "judgment"
+            model_name = settings.ai_model_name
+            ai_run = AiRun(
+                job_id=job.id,
+                instrument_id=_instrument_id(job.scope),
+                status="running",
+                model=model_name,
+                model_name=model_name,
+                model_version=model_name,
+                call_type="judgment",
+                prompt_path=str(judgment_dir / "prompt.md"),
+                output_path=str(judgment_dir / "llm_task_result.json"),
+                metadata_json={
+                    "provider": "deepseek",
+                    "stdout_path": str(judgment_dir / "codex.stdout.jsonl"),
+                    "stderr_path": str(judgment_dir / "codex.stderr.log"),
+                },
+                started_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+            session.add(ai_run)
+            session.commit()
             result = run_judgment_task(
                 context=context,
                 base_judgment=previous_judgment,
-                output_dir=staging / "judgment",
+                output_dir=judgment_dir,
+                ai_run=ai_run,
                 executor=judgment_executor
                 or CodexJudgmentExecutor(
                     binary=settings.codex_binary,
                     timeout_seconds=settings.codex_timeout_seconds,
                     model=settings.codex_model,
                 ),
-                model_name="codex",
-                model_version=settings.codex_model or "",
+                model_name=model_name,
+                model_version=model_name,
                 required_assumptions=(
                     "long_term_growth",
                     "required_return_a",
@@ -637,11 +703,27 @@ def _run_judgment_and_models(
             )
             judgment = result.judgment
             judgment_status = "completed"
+            ai_run.status = "completed"
+            ai_run.exit_code = 0
+            ai_run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+            _append_progress(
+                session,
+                job,
+                "judgment",
+                (
+                    "Codex 判断完成，已生成完整分析假设"
+                    if not previous_judgment
+                    else "Codex 重估判断完成，已更新分析假设"
+                ),
+            )
             llm_calls = 1
             token_usage = {
                 "input_tokens": result.token_usage.input_tokens,
                 "cached_input_tokens": result.token_usage.cached_input_tokens,
                 "output_tokens": result.token_usage.output_tokens,
+                "reasoning_output_tokens": (
+                    result.token_usage.reasoning_output_tokens
+                ),
             }
             judgment_context = staging / "judgment" / "context_manifest.json"
             if judgment_context.is_file():
@@ -650,6 +732,9 @@ def _run_judgment_and_models(
                     json.loads(judgment_context.read_text(encoding="utf-8")),
                 )
         except JudgmentTaskBlocked as exc:
+            if ai_run is not None:
+                ai_run.status = "blocked"
+                ai_run.finished_at = datetime.now(UTC).replace(tzinfo=None)
             judgment_status = "blocked"
             judgment_error = {
                 "error_code": "judgment_task_blocked",
@@ -657,13 +742,30 @@ def _run_judgment_and_models(
                 "details": exc.payload,
             }
             llm_calls = 1
+            _append_progress(
+                session,
+                job,
+                "judgment",
+                "Codex 判断受阻，等待失败原因处理",
+            )
         except Exception as exc:
+            if ai_run is not None:
+                ai_run.status = "failed"
+                ai_run.finished_at = datetime.now(UTC).replace(tzinfo=None)
+                ai_run.error_code = "judgment_execution_error"
+                ai_run.error_json = {"message": str(exc)}
             judgment_status = "blocked"
             judgment_error = {
                 "error_code": "judgment_execution_error",
                 "message": str(exc),
             }
             llm_calls = 1
+            _append_progress(
+                session,
+                job,
+                "judgment",
+                "Codex 判断执行失败",
+            )
     if judgment is None and judgment_status != "blocked":
         judgment_status = "awaiting_judgment"
     if judgment is not None:
@@ -687,6 +789,12 @@ def _run_judgment_and_models(
             "token_usage": token_usage,
             "model_cache": {"computed": [], "reused": []},
         }
+    _append_progress(
+        session,
+        job,
+        "calculating",
+        "分析判断已就绪，开始执行估值模型",
+    )
     try:
         planned = plan_selected_models(packet_result.packet, judgment)
         model_results, trace, cache_stats = execute_models_cached(
@@ -721,6 +829,12 @@ def _run_judgment_and_models(
         }
     _write_json(staging / "model_results.json", model_results)
     _write_json(staging / "calculation_trace.json", trace)
+    _append_progress(
+        session,
+        job,
+        "assembling",
+        "估值模型计算完成，开始组装数据卡",
+    )
     final_change_set = detect_post_model_changes(
         change_set,
         previous_results=[],
@@ -854,6 +968,12 @@ def _run_judgment_and_models(
         staging / "validation_report.json",
         card_assembly.validation_report,
     )
+    _append_progress(
+        session,
+        job,
+        "validating",
+        "估值数据卡已生成，完整性校验完成",
+    )
     return {
         "judgment_status": judgment_status,
         "judgment_forced": force_judgment,
@@ -874,6 +994,16 @@ def _run_judgment_and_models(
         ),
         "card_sha256": sha256_json(card_assembly.card),
     }
+
+
+def _append_progress(
+    session: Session,
+    job: JobRun,
+    phase: str,
+    message: str,
+) -> None:
+    append_job_event(job, phase, message)
+    session.commit()
 
 
 def _source_attempts(

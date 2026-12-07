@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     codex_binary: str = "codex"
     codex_timeout_seconds: int = 1_200
     codex_model: str | None = None
+    deepseek_model: str = "deepseek-flash"
+    deepseek_usd_cny_rate: float = Field(default=7.1, gt=0)
     codex_debug: bool = False
     codex_trace: bool = False
     valuation_llm_enabled: bool = True
@@ -50,6 +52,10 @@ class Settings(BaseSettings):
     narrative_context_max_tokens: int = Field(default=4_000, gt=0)
     frontend_dist: Path = PROJECT_ROOT / "apps" / "web" / "dist"
     storage_root: Path = PROJECT_ROOT / "storage"
+
+    @property
+    def ai_model_name(self) -> str:
+        return self.codex_model or self.deepseek_model
 
     @field_validator("storage_root")
     @classmethod

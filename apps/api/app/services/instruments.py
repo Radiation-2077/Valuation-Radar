@@ -29,6 +29,24 @@ class InstrumentStateError(ValueError):
     pass
 
 
+def valuation_job_context(session: Session, instrument_id: int) -> tuple[str, int]:
+    published_reports = (
+        session.scalar(
+            select(func.count())
+            .select_from(ValuationReport)
+            .where(
+                ValuationReport.instrument_id == instrument_id,
+                ValuationReport.status == "published",
+            )
+        )
+        or 0
+    )
+    return (
+        "revaluation" if published_reports else "initial",
+        published_reports,
+    )
+
+
 @dataclass(frozen=True)
 class InstrumentPurgeResult:
     instrument_id: int
@@ -176,6 +194,8 @@ def create_instrument_and_queue(
         **(valuation_job.details or {}),
         "instrument": instrument.name,
         "data_policy": "stored_snapshot",
+        "valuation_kind": "initial",
+        "prior_report_count": 0,
     }
     return instrument, listings[0], data_job, valuation_job
 

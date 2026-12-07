@@ -601,7 +601,13 @@ function defaultJob(): JsonObject {
     error_code: null,
     error_json: null,
     valuation_run_id: "run:e2e-fixture",
-    details: { instrument: "宁德时代", execution_seconds: 600, resume_count: 0 },
+    details: {
+      instrument: "宁德时代",
+      execution_seconds: 600,
+      resume_count: 0,
+      valuation_kind: "revaluation",
+      prior_report_count: 1,
+    },
     created_at: "2026-12-01T10:00:00",
   };
 }

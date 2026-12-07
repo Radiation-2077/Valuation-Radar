@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.config import get_settings
 from app.data.packet.builder import build_valuation_packet, write_packet_result
@@ -25,7 +25,7 @@ from app.llm.evidence import (
 )
 from app.llm.executor import CodexJudgmentExecutor
 from app.llm.service import JudgmentTaskBlocked, run_judgment_task
-from app.models import JobRun, ValuationRun
+from app.models import JobRun, ValuationReport, ValuationRun
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.pipeline import run_valuation
 from app.services.run_diagnostics import explain_blocked_run
@@ -498,6 +498,17 @@ def _run_valuation_command(args: argparse.Namespace) -> None:
     )
     now = datetime.now(UTC).replace(tzinfo=None).isoformat()
     with SessionLocal() as session:
+        prior_report_count = (
+            session.scalar(
+                select(func.count())
+                .select_from(ValuationReport)
+                .where(
+                    ValuationReport.instrument_id == args.instrument_id,
+                    ValuationReport.status == "published",
+                )
+            )
+            or 0
+        )
         job = JobRun(
             job_type="valuation_refresh",
             trigger="manual",
@@ -505,7 +516,13 @@ def _run_valuation_command(args: argparse.Namespace) -> None:
             status="running",
             phase="valuing",
             idempotency_key=f"valuation:{args.instrument_id}:{now}",
-            details={"instrument_id": args.instrument_id},
+            details={
+                "instrument_id": args.instrument_id,
+                "valuation_kind": (
+                    "revaluation" if prior_report_count else "initial"
+                ),
+                "prior_report_count": prior_report_count,
+            },
         )
         session.add(job)
         session.commit()

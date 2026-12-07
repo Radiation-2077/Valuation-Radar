@@ -319,6 +319,19 @@ export interface TokenUsage {
   reasoning_output_tokens: number;
 }
 
+export interface AiCostEstimate {
+  model: string;
+  period: "peak" | "off_peak";
+  period_label: string;
+  amount_usd: number;
+  amount_cny: number;
+  usd_cny_rate: number;
+  fx_source: string;
+  cache_hit_input_usd_per_million: number;
+  cache_miss_input_usd_per_million: number;
+  output_usd_per_million: number;
+}
+
 export interface AiRunDebug {
   id: number;
   status: string;
@@ -332,6 +345,7 @@ export interface AiRunDebug {
   started_at: string;
   finished_at: string | null;
   token_usage: TokenUsage | null;
+  cost_estimate: AiCostEstimate | null;
 }
 
 export interface CodexMilestone {
