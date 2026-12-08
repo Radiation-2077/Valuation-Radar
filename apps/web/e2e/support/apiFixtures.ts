@@ -559,6 +559,19 @@ export function installDefaultApiRoutes(page: Page): void {
         },
       });
     }
+    if (url.pathname === "/api/v1/ai-settings/deepseek") {
+      return route.fulfill({
+        json: {
+          provider: "deepseek",
+          base_url: "https://api.deepseek.com",
+          model: "deepseek-flash",
+          configured: true,
+          token_hint: "••••9abc",
+          managed_by: "panel",
+          updated_at: "2026-12-01T10:00:00Z",
+        },
+      });
+    }
     if (url.pathname === "/api/v1/jobs") {
       return route.fulfill({ json: { items: [defaultJob()] } });
     }

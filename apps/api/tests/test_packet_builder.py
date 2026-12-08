@@ -283,6 +283,41 @@ def test_stale_quote_blocks_without_packet(tmp_path: Path) -> None:
         validate_contract("collection_result_v1", result.collection_result)
 
 
+def test_new_h_listing_is_excluded_while_a_market_still_builds(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    with session:
+        session.add(
+            Listing(
+                instrument_id=instrument.id,
+                market="H",
+                code="03750.HK",
+                currency="HKD",
+            )
+        )
+        session.commit()
+
+        result = build_valuation_packet(
+            session,
+            instrument_id=instrument.id,
+            as_of=AS_OF,
+            run_id="run:new-h-listing",
+            storage_root=tmp_path,
+        )
+
+        assert result.status == "accepted"
+        assert result.packet is not None
+        assert result.packet["codes"] == {"A": "600036.SH"}
+        assert any(
+            "H 市场上市时间或历史样本不足" in warning
+            for warning in result.packet["data_quality"]["warnings"]
+        )
+        assert "ah.premium_current_pct" not in result.collection_result[
+            "required_metric_codes"
+        ]
+
+
 def test_missing_crosscheck_blocks_packet(tmp_path: Path) -> None:
     session, instrument = create_dataset(tmp_path)
     with session:
@@ -301,6 +336,59 @@ def test_missing_crosscheck_blocks_packet(tmp_path: Path) -> None:
         )
         assert result.status == "blocked"
         assert result.packet is None
+
+
+def test_old_single_source_duplicate_is_ignored_after_crosscheck(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    with session:
+        source = session.scalar(
+            select(FactObservation).where(
+                FactObservation.metric_code == "revenue",
+                FactObservation.adapter_id == "eastmoney.financials.indicators",
+            )
+        )
+        assert source is not None
+        session.add(
+            FactObservation(
+                fact_key="old-reported-revenue",
+                instrument_id=instrument.id,
+                provider="eastmoney",
+                adapter_id="old.reported.financials",
+                metric_code="revenue",
+                period_start=source.period_start,
+                period_end=source.period_end,
+                period_type=source.period_type,
+                frequency=source.frequency,
+                basis="reported",
+                currency="CNY",
+                unit="CNY",
+                numeric_value=source.numeric_value,
+                text_value=None,
+                observed_at=source.observed_at,
+                available_at=source.available_at,
+                available_at_basis="fetched_at",
+                backtest_eligible=False,
+                source_snapshot_id=source.source_snapshot_id,
+                source_attempt_id=source.source_attempt_id,
+                source_locator="old.reported.revenue",
+                parser_version="old.1.0.0",
+                quality_status="single_source",
+            )
+        )
+        session.commit()
+
+        result = build_valuation_packet(
+            session,
+            instrument_id=instrument.id,
+            as_of=AS_OF,
+            run_id="run:old-duplicate",
+            storage_root=tmp_path,
+        )
+
+        assert result.status == "accepted"
+        assert result.packet is not None
 
 
 def test_source_conflict_blocks_packet(tmp_path: Path) -> None:
@@ -504,6 +592,15 @@ def test_backtest_uses_historical_universe_and_never_future_facts(
         select(QuoteObservation).where(QuoteObservation.listing_id == listing.id)
     )
     assert quote is not None
+    session.add(
+        Listing(
+            instrument_id=instrument.id,
+            market="H",
+            code="03750.HK",
+            currency="HKD",
+        )
+    )
+    session.commit()
     session.add(
         FactObservation(
             fact_key="future-book-value",
@@ -757,6 +854,7 @@ def test_valuation_publishes_and_rebuilds_ranking_immediately(
     assert run.status == "published"
     assert run.bundle_path is not None
     assert job.related_valuation_run_id == run.id
+    assert [market.listing.market for market in report.markets] == ["A"]
     model_results = json.loads(
         (tmp_path / str(run.model_results_path)).read_text(encoding="utf-8")
     )
@@ -863,3 +961,20 @@ def test_pb_stress_assumption_is_converted_to_share_price() -> None:
     stress = normalized["assumptions"][0]
     assert stress["value"] == pytest.approx(32.809)
     assert stress["unit"] == "CNY/股"
+
+
+def test_negative_peg_growth_is_blocked_without_changing_value() -> None:
+    judgment = {
+        "model_selection": [{"model_id": "peg"}],
+        "assumptions": [
+            {"key": "growth_pct", "value": -3.3, "reason": "一致预期"},
+        ],
+    }
+
+    error = pipeline_module._model_input_error(judgment)
+
+    assert error == {
+        "error_code": "peg_growth_nonpositive",
+        "message": "PEG 不适用于非正增长：growth_pct=-3.30%",
+    }
+    assert judgment["assumptions"][0]["value"] == -3.3

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.data.packet.contracts import validate_contract
 from app.data.packet.metrics import price_to_book
-from app.data.packet.quality import QualityReport, evaluate_quality
+from app.data.packet.quality import QualityIssue, QualityReport, evaluate_quality
 from app.data.packet.requirements import (
     AH_PREMIUM_REQUIREMENTS,
     MACRO_MAX_AGE_DAYS,
@@ -50,13 +50,19 @@ def build_valuation_packet(
     instrument = session.get(Instrument, instrument_id)
     if instrument is None:
         raise LookupError(f"instrument {instrument_id} does not exist")
-    listings = list(session.scalars(
+    all_listings = list(session.scalars(
         select(Listing)
         .where(Listing.instrument_id == instrument_id)
         .order_by(Listing.market, Listing.code)
     ).all())
-    if not listings:
+    if not all_listings:
         raise ValueError("instrument has no listings")
+    listings, market_warnings = _valuation_listings(
+        session,
+        instrument=instrument,
+        listings=all_listings,
+        as_of=as_of,
+    )
     path = classify_path(instrument)
     requirement_items = list(requirements_for(path))
     if {"A", "H"}.issubset({listing.market for listing in listings}):
@@ -70,6 +76,34 @@ def build_valuation_packet(
         as_of=as_of,
         storage_root=storage_root,
     )
+    if market_warnings:
+        quality = replace(
+            quality,
+            warnings=[*quality.warnings, *market_warnings],
+            omissions=[
+                *quality.omissions,
+                *(
+                    {
+                        "metric_code": "market.valuation",
+                        "reason": warning,
+                    }
+                    for warning in market_warnings
+                ),
+            ],
+        )
+    if not listings:
+        quality = replace(
+            quality,
+            status="blocked",
+            issues=[
+                *quality.issues,
+                QualityIssue(
+                    "market_history_insufficient",
+                    "所有上市市场的估值历史均不足，本次不估值",
+                    "market.valuation",
+                ),
+            ],
+        )
     collection = _collection_result(
         run_id=run_id,
         as_of=as_of,
@@ -167,6 +201,40 @@ def build_valuation_packet(
         packet=packet,
         summary=summary,
     )
+
+
+def _valuation_listings(
+    session: Session,
+    *,
+    instrument: Instrument,
+    listings: list[Listing],
+    as_of: date,
+) -> tuple[list[Listing], list[str]]:
+    available: list[Listing] = []
+    warnings: list[str] = []
+    for listing in listings:
+        if listing.market != "H":
+            available.append(listing)
+            continue
+        metric_code = f"valuation.{listing.market.lower()}.pb_percentile"
+        latest_period = session.scalar(
+            select(FactObservation.period_end)
+            .where(
+                FactObservation.instrument_id == instrument.id,
+                FactObservation.metric_code == metric_code,
+                FactObservation.observed_at <= as_of,
+                FactObservation.available_at <= as_of,
+            )
+            .order_by(FactObservation.period_end.desc())
+            .limit(1)
+        )
+        if latest_period is not None and (as_of - latest_period).days <= 31:
+            available.append(listing)
+        else:
+            warnings.append(
+                f"{listing.market} 市场上市时间或历史样本不足，本次跳过该市场估值"
+            )
+    return available, warnings
 
 
 def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:

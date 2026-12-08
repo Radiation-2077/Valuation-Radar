@@ -114,6 +114,7 @@ function eventType(status: string): "default" | "success" | "error" | "info" | "
       "running_step",
       "loading_evidence",
       "building_packet",
+      "retrying_data",
       "valuing",
       "judgment",
       "calculating",

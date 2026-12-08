@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import {
+  AddOutline,
+  BulbOutline,
   ChatbubblesOutline,
+  ChevronBackOutline,
   ChevronDownOutline,
-  SendOutline,
+  CloseOutline,
+  CreateOutline,
+  GlobeOutline,
+  ReturnDownForwardOutline,
 } from "@vicons/ionicons5";
 import {
   NAlert,
@@ -12,17 +18,19 @@ import {
   NEmpty,
   NIcon,
   NInput,
-  NPopconfirm,
+  NModal,
   NScrollbar,
-  NSelect,
   NSpace,
   NSpin,
   NTag,
   NText,
+  NTooltip,
+  type ScrollbarInst,
   useMessage,
 } from "naive-ui";
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   reactive,
@@ -38,14 +46,17 @@ import {
   streamAskCodexMessage,
 } from "@/api/client";
 import type {
+  AskCodexConversation,
   AskCodexConversationDetail,
   AskCodexMessage,
 } from "@/api/types";
+import MarkdownText from "@/components/MarkdownText.vue";
 import { formatDateTime } from "@/lib/format";
 import { cleanReportNarrative } from "@/lib/report-detail";
 
 const props = defineProps<{
   instrumentId: number;
+  instrumentName: string;
   runId: string | null;
 }>();
 
@@ -55,11 +66,15 @@ const expanded = ref(false);
 const panelLeaving = ref(false);
 const panel = ref<HTMLElement>();
 const trigger = ref<InstanceType<typeof NButton>>();
+const questionInput = ref<InstanceType<typeof NInput>>();
+const messagesScrollbar = ref<ScrollbarInst | null>(null);
+const followLatest = ref(true);
+let scrollFrame: number | undefined;
 const geometry = reactive({
   x: 0,
   y: 0,
-  width: 560,
-  height: 620,
+  width: 600,
+  height: 680,
 });
 const collapseTransform = ref("translate(0, 0) scale(1, 1)");
 let dragState:
@@ -93,10 +108,17 @@ const resizeDirections: ResizeDirection[] = [
   "sw",
 ];
 const selectedConversationId = ref<number | null>(null);
+const historyExpanded = ref(false);
+const newConversationMode = ref(false);
+const editTarget = ref<AskCodexMessage | null>(null);
+const deleteConversationTarget = ref<AskCodexConversation | null>(null);
 const question = ref("");
+const deepThinking = ref(false);
+const webSearch = ref(false);
 const streamingQuestion = ref("");
 const streamingStatus = ref("");
 const streamingBlocks = ref<Record<string, unknown>[]>([]);
+const streamingDraft = ref("");
 const showTrigger = computed(() => !expanded.value);
 const panelStyle = computed(() => ({
   left: `${geometry.x}px`,
@@ -144,6 +166,7 @@ watch(
       selectedConversationId.value = null;
       return;
     }
+    if (newConversationMode.value) return;
     if (!items.some((item) => item.id === selectedConversationId.value)) {
       selectedConversationId.value = items[0].id;
     }
@@ -151,15 +174,15 @@ watch(
   { immediate: true },
 );
 
-const conversationOptions = computed(() =>
-  (conversationsQuery.data.value ?? []).map((item) => ({
-    label: item.title,
-    value: item.id,
-  })),
-);
+interface SendRequest {
+  text: string;
+  retryFromMessageId?: number;
+}
 
 const sendMutation = useMutation({
-  mutationFn: async (text: string) => {
+  mutationFn: async (request: SendRequest) => {
+    const text = request.text.trim();
+    if (!text) throw new Error("请输入问题");
     if (!props.runId) {
       throw new Error("当前估值没有可解释的已发布 run");
     }
@@ -175,7 +198,9 @@ const sendMutation = useMutation({
     }
     streamingQuestion.value = text;
     streamingBlocks.value = [];
-    streamingStatus.value = "正在核对本次估值的证据、公式和假设…";
+    streamingDraft.value = "";
+    followLatest.value = true;
+    streamingStatus.value = "正在检索相关数据、假设与公式…";
     const streamed: { detail?: AskCodexConversationDetail } = {};
     await streamAskCodexMessage(
       props.instrumentId,
@@ -184,10 +209,17 @@ const sendMutation = useMutation({
         question: text,
         valuation_run_id: props.runId,
         selected_refs: [],
+        retry_from_message_id: request.retryFromMessageId ?? null,
+        deep_thinking: deepThinking.value,
+        web_search: webSearch.value,
       },
       {
         onStatus: (value) => {
           streamingStatus.value = value;
+        },
+        onDelta: (value) => {
+          streamingDraft.value += value;
+          scrollToLatest();
         },
         onBlock: (block) => {
           streamingBlocks.value.push(block);
@@ -213,10 +245,15 @@ const sendMutation = useMutation({
       detail,
     );
     selectedConversationId.value = detail.conversation.id;
+    newConversationMode.value = false;
+    editTarget.value = null;
     question.value = "";
     streamingQuestion.value = "";
     streamingStatus.value = "";
     streamingBlocks.value = [];
+    streamingDraft.value = "";
+    await nextTick();
+    scrollToLatest();
     await queryClient.invalidateQueries({
       queryKey: ["ask-codex", "conversations", props.instrumentId],
     });
@@ -225,15 +262,32 @@ const sendMutation = useMutation({
     streamingQuestion.value = "";
     streamingStatus.value = "";
     streamingBlocks.value = [];
-    message.error(error.message || "Codex 解释失败");
+    streamingDraft.value = "";
+    if (selectedConversationId.value !== null) {
+      void queryClient.invalidateQueries({
+        queryKey: [
+          "ask-codex",
+          "conversation",
+          props.instrumentId,
+          selectedConversationId.value,
+        ],
+      });
+    }
+    void queryClient.invalidateQueries({
+      queryKey: ["ask-codex", "conversations", props.instrumentId],
+    });
+    message.error(error.message || "AI 问答失败");
   },
 });
 
 const deleteMutation = useMutation({
   mutationFn: (conversationId: number) =>
     deleteAskCodexConversation(props.instrumentId, conversationId),
-  onSuccess: async () => {
-    selectedConversationId.value = null;
+  onSuccess: async (deleted) => {
+    if (selectedConversationId.value === deleted.id) {
+      selectedConversationId.value = null;
+    }
+    deleteConversationTarget.value = null;
     await queryClient.invalidateQueries({
       queryKey: ["ask-codex", "conversations", props.instrumentId],
     });
@@ -244,12 +298,88 @@ const deleteMutation = useMutation({
 function expand() {
   panelLeaving.value = false;
   const margin = window.innerWidth <= 720 ? 12 : 24;
-  geometry.width = Math.min(560, window.innerWidth - margin * 2);
-  geometry.height = Math.min(620, window.innerHeight - 88);
+  geometry.width = Math.min(600, window.innerWidth - margin * 2);
+  geometry.height = Math.min(680, window.innerHeight - 88);
   geometry.x = window.innerWidth - geometry.width - margin;
   geometry.y = window.innerHeight - geometry.height - margin;
   expanded.value = true;
   void conversationsQuery.refetch();
+}
+
+function toggleHistory() {
+  historyExpanded.value = !historyExpanded.value;
+  if (window.innerWidth <= 720 || !historyExpanded.value) return;
+  if (geometry.width < 760) {
+    const extra = Math.min(240, window.innerWidth - geometry.x - 12 - geometry.width);
+    if (extra > 0) {
+      geometry.width += extra;
+    }
+  }
+}
+
+function newConversation() {
+  newConversationMode.value = true;
+  selectedConversationId.value = null;
+  editTarget.value = null;
+  question.value = "";
+  historyExpanded.value = false;
+  questionInput.value?.focus?.();
+}
+
+function selectConversation(conversationId: number) {
+  selectedConversationId.value = conversationId;
+  newConversationMode.value = false;
+  editTarget.value = null;
+  historyExpanded.value = false;
+}
+
+function requestDeleteConversation(conversation: AskCodexConversation) {
+  deleteConversationTarget.value = conversation;
+}
+
+function closeDeleteConversation() {
+  if (deleteMutation.isPending.value) return;
+  deleteConversationTarget.value = null;
+}
+
+function confirmDeleteConversation() {
+  if (deleteConversationTarget.value) {
+    deleteMutation.mutate(deleteConversationTarget.value.id);
+  }
+}
+
+function startEditMessage(item: AskCodexMessage) {
+  if (item.role !== "user" || sendMutation.isPending.value) return;
+  editTarget.value = item;
+  question.value = blockText(item.content_blocks[0] ?? {});
+  questionInput.value?.focus?.();
+}
+
+function cancelEdit() {
+  editTarget.value = null;
+  question.value = "";
+}
+
+function submitQuestion() {
+  const text = question.value.trim();
+  if (!text) return;
+  sendMutation.mutate({
+    text,
+    retryFromMessageId: editTarget.value?.id,
+  });
+}
+
+function handleComposerKeydown(event: KeyboardEvent) {
+  if (
+    event.key !== "Enter" ||
+    event.shiftKey ||
+    event.isComposing ||
+    sendMutation.isPending.value
+  ) {
+    return;
+  }
+  event.preventDefault();
+  submitQuestion();
 }
 
 function collapse() {
@@ -334,7 +464,7 @@ function moveResize(event: PointerEvent) {
   if (!resizeState) return;
   const dx = event.clientX - resizeState.pointerX;
   const dy = event.clientY - resizeState.pointerY;
-  const minWidth = window.innerWidth <= 720 ? 280 : 380;
+  const minWidth = window.innerWidth <= 720 ? 280 : 420;
   const minHeight = 320;
   const direction = resizeState.direction;
   if (direction.includes("e")) {
@@ -397,6 +527,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   endInteraction();
+  if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   window.removeEventListener("keydown", handleKeydown);
   window.removeEventListener("resize", handleResize);
 });
@@ -412,19 +543,75 @@ function blockItems(block: Record<string, unknown>): string[] {
 }
 
 const streamingAnswerText = computed(() =>
-  streamingBlocks.value
-    .map((block) => {
-      const title = String(block.title ?? "").trim();
-      const text = blockText(block).trim();
-      const items = blockItems(block);
-      return [
-        title,
-        text,
-        ...items,
-      ].filter(Boolean).join("\n");
-    })
-    .filter(Boolean)
-    .join("\n\n"),
+  streamingDraft.value
+    ? cleanReportNarrative(streamingDraft.value)
+    : streamingBlocks.value
+      .map((block) => {
+        const title = String(block.title ?? "").trim();
+        const text = blockText(block).trim();
+        const items = blockItems(block);
+        return [
+          title,
+          text,
+          ...items,
+        ].filter(Boolean).join("\n");
+      })
+      .filter(Boolean)
+      .join("\n\n"),
+);
+
+const conversationRounds = computed(() =>
+  (detailQuery.data.value?.messages ?? [])
+    .filter((item) => item.role === "user")
+    .map((item) => ({
+      id: item.id,
+      question:
+        blockText(item.content_blocks[0] ?? {}).trim() || "未命名提问",
+    })),
+);
+
+function scrollToLatest(smooth = false) {
+  if (!followLatest.value) return;
+  if (scrollFrame !== undefined) {
+    cancelAnimationFrame(scrollFrame);
+  }
+  void nextTick(() => {
+    scrollFrame = requestAnimationFrame(() => {
+      messagesScrollbar.value?.scrollTo({
+        top: 999_999,
+        behavior: smooth ? "smooth" : "auto",
+      });
+      scrollFrame = undefined;
+    });
+  });
+}
+
+function jumpToRound(messageId: number) {
+  followLatest.value = false;
+  const target = panel.value?.querySelector<HTMLElement>(
+    `[data-ask-message-id="${messageId}"]`,
+  );
+  target?.scrollIntoView({
+    behavior: "smooth",
+    block: "start",
+    inline: "nearest",
+  });
+}
+
+function handleMessagesScroll(event: Event) {
+  const element = event.target as HTMLElement | null;
+  if (!element) return;
+  const distance =
+    element.scrollHeight - element.scrollTop - element.clientHeight;
+  followLatest.value = distance < 48;
+}
+
+watch(
+  () => detailQuery.data.value,
+  () => {
+    followLatest.value = true;
+    scrollToLatest(true);
+  },
 );
 
 function groundingType(
@@ -444,6 +631,23 @@ function groundingLabel(item: AskCodexMessage): string {
   if (item.status === "failed") return "失败";
   return "";
 }
+
+function firstTokenLabel(item: AskCodexMessage): string {
+  if (item.first_token_ms == null) return "首字等待 未采样";
+  return `首字等待 ${(item.first_token_ms / 1_000).toFixed(2)} 秒`;
+}
+
+function outputSpeedLabel(item: AskCodexMessage): string {
+  if (!item.stream_duration_ms || (item.output_tokens ?? 0) <= 0) {
+    return "输出速度 未采样";
+  }
+  const tokensPerSecond = item.output_tokens / (item.stream_duration_ms / 1_000);
+  return `输出 ${tokensPerSecond.toFixed(1)} tok/s`;
+}
+
+function hasTokenUsage(item: AskCodexMessage): boolean {
+  return (item.input_tokens ?? 0) > 0 || (item.output_tokens ?? 0) > 0;
+}
 </script>
 
 <template>
@@ -458,19 +662,18 @@ function groundingLabel(item: AskCodexMessage): string {
         :class="['ask-float-panel', { 'ask-float-panel--collapsing': panelLeaving }]"
         :style="panelStyle"
         role="dialog"
-        aria-label="问 Codex"
+        aria-label="问 AI"
         @wheel.stop
       >
         <header class="ask-float-header" @pointerdown="startDrag">
           <NSpace align="center" :size="8">
-            <NIcon :component="ChatbubblesOutline" />
-            <strong>问 Codex</strong>
+            <strong class="ask-float-title">问 AI</strong>
           </NSpace>
           <NButton
             quaternary
             circle
             size="small"
-            aria-label="收起问 Codex"
+            aria-label="收起问 AI"
             @click="collapse"
           >
             <template #icon>
@@ -482,192 +685,407 @@ function groundingLabel(item: AskCodexMessage): string {
         <div class="ask-float-body">
           <NAlert v-if="!runId" type="warning" title="当前估值暂不可解释" />
           <template v-else>
-            <NSpace align="center" justify="space-between" :size="8">
-              <NSelect
-                v-model:value="selectedConversationId"
-                :options="conversationOptions"
-                placeholder="选择历史对话"
-                clearable
-              />
-              <NPopconfirm
-                v-if="selectedConversationId"
-                positive-text="确认删除"
-                negative-text="取消"
-                @positive-click="
-                  deleteMutation.mutate(selectedConversationId)
-                "
-              >
-                <template #trigger>
+            <div
+              :class="[
+                'ask-chat-shell',
+                { 'ask-chat-shell--history-open': historyExpanded },
+              ]"
+            >
+              <aside v-if="historyExpanded" class="ask-history-sidebar">
+                <div class="ask-history-heading">
+                  <NText strong>历史对话</NText>
                   <NButton
                     quaternary
-                    size="small"
-                    :loading="deleteMutation.isPending.value"
+                    circle
+                    size="tiny"
+                    aria-label="折叠历史对话"
+                    @click="toggleHistory"
                   >
-                    删除对话
+                    <template #icon>
+                      <NIcon :component="ChevronBackOutline" />
+                    </template>
                   </NButton>
-                </template>
-                删除后，这组对话将从历史列表中移除。
-              </NPopconfirm>
-            </NSpace>
+                </div>
+                <NScrollbar class="ask-history-scroll">
+                  <NSpace vertical :size="6">
+                    <div
+                      v-for="conversation in conversationsQuery.data.value ?? []"
+                      :key="conversation.id"
+                      :class="[
+                        'ask-history-item',
+                        {
+                          'ask-history-item--active':
+                            conversation.id === selectedConversationId &&
+                            !newConversationMode,
+                        },
+                      ]"
+                      role="button"
+                      tabindex="0"
+                      @click="selectConversation(conversation.id)"
+                      @keydown.enter="selectConversation(conversation.id)"
+                    >
+                      <span class="ask-history-title">
+                        {{ conversation.title }}
+                      </span>
+                      <span class="ask-history-time">
+                        {{ formatDateTime(conversation.updated_at) }}
+                      </span>
+                      <NButton
+                        quaternary
+                        circle
+                        size="tiny"
+                        class="ask-history-delete"
+                        :aria-label="`删除对话 ${conversation.title}`"
+                        @click.stop="requestDeleteConversation(conversation)"
+                      >
+                        <template #icon>
+                          <NIcon :component="CloseOutline" />
+                        </template>
+                      </NButton>
+                    </div>
+                    <NEmpty
+                      v-if="!conversationsQuery.data.value?.length"
+                      size="small"
+                      description="暂无历史对话"
+                    />
+                  </NSpace>
+                </NScrollbar>
+              </aside>
 
-            <div class="ask-float-messages">
-              <div
-                v-if="conversationsQuery.isPending.value"
-                class="ask-loading"
-              >
-                <NSpin size="small" />
-                <NText depth="3">读取历史对话中…</NText>
-              </div>
-              <NAlert
-                v-else-if="conversationsQuery.isError.value"
-                type="error"
-                title="无法读取历史对话"
-              >
-                {{ conversationsQuery.error.value?.message }}
-              </NAlert>
-              <NEmpty
-                v-else-if="
-                  !conversationsQuery.data.value?.length &&
-                  !sendMutation.isPending.value
-                "
-                description="还没有对话。对估值、假设、公式或风险有疑问，可以直接提问。"
-              />
-              <div
-                v-else-if="
-                  selectedConversationId !== null &&
-                  detailQuery.isPending.value &&
-                  !sendMutation.isPending.value
-                "
-                class="ask-loading"
-              >
-                <NSpin size="small" />
-                <NText depth="3">读取对话中…</NText>
-              </div>
-              <NAlert
-                v-else-if="detailQuery.isError.value"
-                type="error"
-                title="无法读取对话"
-              >
-                {{ detailQuery.error.value?.message }}
-              </NAlert>
-              <NScrollbar v-else class="ask-float-scroll">
-                <NSpace vertical :size="10">
+              <section class="ask-chat-main">
+                <div class="ask-chat-toolbar">
+                  <NSpace align="center" :size="8">
+                    <NButton
+                      v-if="!historyExpanded"
+                      size="small"
+                      secondary
+                      :aria-label="
+                        historyExpanded ? '收起历史对话' : '展开历史对话'
+                      "
+                      @click="toggleHistory"
+                    >
+                      <template #icon>
+                        <NIcon :component="ChatbubblesOutline" />
+                      </template>
+                      历史
+                    </NButton>
+                    <NButton
+                      size="small"
+                      type="primary"
+                      aria-label="新对话"
+                      @click="newConversation"
+                    >
+                      <span class="ask-new-chat-content">
+                        <NIcon
+                          :component="AddOutline"
+                          :size="14"
+                          aria-hidden="true"
+                        />
+                        <span>新对话</span>
+                      </span>
+                    </NButton>
+                  </NSpace>
+                  <NText strong class="ask-chat-context-label">
+                    {{ instrumentName }}
+                  </NText>
+                </div>
+
+                <NAlert
+                  v-if="editTarget"
+                  type="info"
+                  closable
+                  title="正在修改重问"
+                  @close="cancelEdit"
+                >
+                  发送后会删除这条提问及其后的全部消息，再重新生成回答。
+                </NAlert>
+
+                <div class="ask-float-messages">
+                  <div
+                    v-if="conversationsQuery.isPending.value"
+                    class="ask-loading"
+                  >
+                    <NSpin size="small" />
+                    <NText depth="3">读取历史对话中…</NText>
+                  </div>
+                  <NAlert
+                    v-else-if="conversationsQuery.isError.value"
+                    type="error"
+                    title="无法读取历史对话"
+                  >
+                    {{ conversationsQuery.error.value?.message }}
+                  </NAlert>
                   <NEmpty
-                    v-if="
+                    v-else-if="newConversationMode"
+                    description="新对话已准备好，直接提问即可。"
+                  />
+                  <NEmpty
+                    v-else-if="!conversationsQuery.data.value?.length"
+                    description="还没有对话。可以直接提问，AI 会按需载入当前估值上下文。"
+                  />
+                  <div
+                    v-else-if="
+                      selectedConversationId !== null &&
+                      detailQuery.isPending.value &&
+                      !sendMutation.isPending.value
+                    "
+                    class="ask-loading"
+                  >
+                    <NSpin size="small" />
+                    <NText depth="3">读取对话中…</NText>
+                  </div>
+                  <NAlert
+                    v-else-if="detailQuery.isError.value"
+                    type="error"
+                    title="无法读取对话"
+                  >
+                    {{ detailQuery.error.value?.message }}
+                  </NAlert>
+                  <NEmpty
+                    v-else-if="
                       !detailQuery.data.value?.messages.length &&
                       !sendMutation.isPending.value
                     "
                     description="还没有消息，可以直接提问。"
                   />
-                  <NCard
-                    v-for="item in detailQuery.data.value?.messages"
-                    :key="item.id"
-                    size="small"
-                    :class="['ask-message', `ask-message--${item.role}`]"
-                  >
-                    <NSpace vertical :size="7">
-                      <NSpace align="center" justify="space-between">
-                        <NText strong>
-                          {{ item.role === "user" ? "你" : "Codex" }}
-                        </NText>
-                        <NTag
-                          v-if="
-                            item.role === 'assistant' &&
-                            groundingLabel(item)
-                          "
-                          size="tiny"
-                          :type="groundingType(item.grounding_status)"
-                          :bordered="false"
-                        >
-                          {{ groundingLabel(item) }}
-                        </NTag>
-                      </NSpace>
-                      <template
-                        v-for="(block, index) in item.content_blocks"
-                        :key="`${item.id}-${index}`"
+                  <div v-else class="ask-message-stage">
+                    <NScrollbar
+                      ref="messagesScrollbar"
+                      class="ask-float-scroll"
+                      content-style="padding-right: 28px;"
+                      @scroll="handleMessagesScroll"
+                    >
+                      <NSpace vertical :size="10">
+                      <NCard
+                        v-for="item in detailQuery.data.value?.messages"
+                        :key="item.id"
+                        :data-ask-message-id="item.id"
+                        size="small"
+                        :class="['ask-message', `ask-message--${item.role}`]"
                       >
-                        <NText v-if="block.type === 'paragraph'">
-                          {{ blockText(block) }}
-                        </NText>
-                        <div v-else-if="block.type === 'section'">
-                          <NText strong>{{ block.title }}</NText>
-                          <div>{{ blockText(block) }}</div>
-                        </div>
-                        <NAlert
-                          v-else-if="block.type === 'reasonableness_check'"
-                          :type="block.status === 'passed' ? 'success' : 'warning'"
-                          :title="String(block.check ?? '合理性检查')"
-                        >
-                          {{ blockText(block) }}
-                        </NAlert>
-                        <ul v-else-if="blockItems(block).length">
-                          <li v-for="text in blockItems(block)" :key="text">
-                            {{ text }}
-                          </li>
-                        </ul>
-                      </template>
-                      <NText depth="3">{{ formatDateTime(item.created_at) }}</NText>
-                    </NSpace>
-                  </NCard>
-                  <NCard
-                    v-if="sendMutation.isPending.value"
-                    size="small"
-                    class="ask-message ask-message--user"
-                  >
-                    <NSpace vertical :size="7">
-                      <NText strong>你</NText>
-                      <NText class="ask-streaming-text">
-                        {{ streamingQuestion }}
-                      </NText>
-                    </NSpace>
-                  </NCard>
-                  <NCard
-                    v-if="sendMutation.isPending.value"
-                    size="small"
-                    class="ask-message ask-message--assistant"
-                  >
-                    <NSpace vertical :size="8">
-                      <NSpace align="center" :size="8">
-                        <NText strong>Codex</NText>
-                        <NText v-if="streamingStatus" depth="3">
-                          {{ streamingStatus }}
-                        </NText>
-                      </NSpace>
-                      <NText
-                        v-if="streamingAnswerText"
-                        class="ask-streaming-text"
+                        <NSpace vertical :size="7">
+                          <NSpace align="center" justify="space-between">
+                            <NText strong>
+                              {{ item.role === "user" ? "你" : "AI" }}
+                            </NText>
+                            <NSpace align="center" :size="6">
+                              <NButton
+                                v-if="item.role === 'user'"
+                                quaternary
+                                size="tiny"
+                                :disabled="sendMutation.isPending.value"
+                                @click="startEditMessage(item)"
+                              >
+                                <template #icon>
+                                  <NIcon :component="CreateOutline" />
+                                </template>
+                                修改重问
+                              </NButton>
+                              <NTag
+                                v-if="
+                                  item.role === 'assistant' &&
+                                  groundingLabel(item)
+                                "
+                                size="tiny"
+                                :type="groundingType(item.grounding_status)"
+                                :bordered="false"
+                              >
+                                {{ groundingLabel(item) }}
+                              </NTag>
+                            </NSpace>
+                          </NSpace>
+                          <template
+                            v-for="(block, index) in item.content_blocks"
+                            :key="`${item.id}-${index}`"
+                          >
+                            <MarkdownText
+                              v-if="
+                                block.type === 'paragraph' &&
+                                item.role === 'assistant'
+                              "
+                              :text="blockText(block)"
+                            />
+                            <NText
+                              v-else-if="block.type === 'paragraph'"
+                            >
+                              {{ blockText(block) }}
+                            </NText>
+                            <div v-else-if="block.type === 'section'">
+                              <NText strong>{{ block.title }}</NText>
+                              <MarkdownText :text="blockText(block)" />
+                            </div>
+                            <NAlert
+                              v-else-if="block.type === 'reasonableness_check'"
+                              :type="
+                                block.status === 'passed' ? 'success' : 'warning'
+                              "
+                              :title="String(block.check ?? '合理性检查')"
+                            >
+                              {{ blockText(block) }}
+                            </NAlert>
+                            <ul v-else-if="blockItems(block).length">
+                              <li v-for="text in blockItems(block)" :key="text">
+                                {{ text }}
+                              </li>
+                            </ul>
+                          </template>
+                          <div class="ask-message-meta">
+                            <span>{{ formatDateTime(item.created_at) }}</span>
+                            <template v-if="item.role === 'assistant'">
+                              <span v-if="hasTokenUsage(item)">
+                                Token {{ item.input_tokens.toLocaleString("zh-CN") }}
+                                / {{ item.output_tokens.toLocaleString("zh-CN") }}
+                              </span>
+                              <span v-if="firstTokenLabel(item)">
+                                {{ firstTokenLabel(item) }}
+                              </span>
+                              <span v-if="outputSpeedLabel(item)">
+                                {{ outputSpeedLabel(item) }}
+                              </span>
+                            </template>
+                          </div>
+                        </NSpace>
+                      </NCard>
+                      <NCard
+                        v-if="sendMutation.isPending.value"
+                        size="small"
+                        class="ask-message ask-message--user"
                       >
-                        {{ streamingAnswerText }}
-                      </NText>
-                      <NSpace v-else align="center" :size="8">
-                        <NSpin size="small" />
-                        <NText depth="3">正在准备回答…</NText>
+                        <NSpace vertical :size="7">
+                          <NText strong>你</NText>
+                          <NText class="ask-streaming-text">
+                            {{ streamingQuestion }}
+                          </NText>
+                        </NSpace>
+                      </NCard>
+                      <NCard
+                        v-if="sendMutation.isPending.value"
+                        size="small"
+                        class="ask-message ask-message--assistant"
+                      >
+                        <NSpace vertical :size="8">
+                          <NSpace align="center" :size="8">
+                            <NText strong>AI</NText>
+                            <NText v-if="streamingStatus" depth="3">
+                              {{ streamingStatus }}
+                            </NText>
+                          </NSpace>
+                          <MarkdownText
+                            v-if="streamingAnswerText"
+                            :text="streamingAnswerText"
+                          />
+                          <NSpace v-else align="center" :size="8">
+                            <NSpin size="small" />
+                            <NText depth="3">正在准备回答…</NText>
+                          </NSpace>
+                        </NSpace>
+                      </NCard>
                       </NSpace>
-                    </NSpace>
-                  </NCard>
-                </NSpace>
-              </NScrollbar>
-            </div>
+                    </NScrollbar>
+                    <div
+                      v-if="conversationRounds.length"
+                      class="ask-round-rail"
+                      aria-label="对话轮次"
+                    >
+                      <NTooltip
+                        v-for="round in conversationRounds"
+                        :key="round.id"
+                        placement="left"
+                        :delay="80"
+                      >
+                        <template #trigger>
+                          <button
+                            type="button"
+                            class="ask-round-jump"
+                            :aria-label="`定位到问题：${round.question}`"
+                            @click="jumpToRound(round.id)"
+                          >
+                            <span class="ask-round-dot" />
+                          </button>
+                        </template>
+                        <span class="ask-round-tooltip-text">
+                          {{ round.question }}
+                        </span>
+                      </NTooltip>
+                    </div>
+                  </div>
+                </div>
 
-            <NInput
-              v-model:value="question"
-              type="textarea"
-              :autosize="{ minRows: 2, maxRows: 4 }"
-              placeholder="例如：合理中枢为什么成立？"
-              :disabled="sendMutation.isPending.value"
-            />
-            <NButton
-              block
-              type="primary"
-              :loading="sendMutation.isPending.value"
-              :disabled="!question.trim()"
-              @click="sendMutation.mutate(question.trim())"
-            >
-              <template #icon>
-                <NIcon :component="SendOutline" />
-              </template>
-              发送
-            </NButton>
+                <div class="ask-composer">
+                  <div class="ask-composer-input">
+                    <NInput
+                      ref="questionInput"
+                      v-model:value="question"
+                      class="ask-composer-textarea"
+                      type="textarea"
+                      :bordered="false"
+                      :autosize="{ minRows: 1, maxRows: 5 }"
+                      placeholder="例如：资产负债情况健康吗？也可以问其他标的。"
+                      :disabled="sendMutation.isPending.value"
+                      @keydown="handleComposerKeydown"
+                    />
+                    <div class="ask-composer-actions">
+                      <div class="ask-composer-options">
+                        <NButton
+                          size="small"
+                          :type="deepThinking ? 'primary' : 'default'"
+                          :secondary="deepThinking"
+                          :disabled="sendMutation.isPending.value"
+                          :aria-pressed="deepThinking"
+                          title="开启后先深度推理再回答，响应会更慢"
+                          @click="deepThinking = !deepThinking"
+                        >
+                          <template #icon>
+                            <NIcon :component="BulbOutline" />
+                          </template>
+                          深度思考
+                        </NButton>
+                        <NButton
+                          size="small"
+                          :type="webSearch ? 'primary' : 'default'"
+                          :secondary="webSearch"
+                          :disabled="sendMutation.isPending.value"
+                          :aria-pressed="webSearch"
+                          title="允许模型按需检索公开网页，并附带来源"
+                          @click="webSearch = !webSearch"
+                        >
+                          <template #icon>
+                            <NIcon :component="GlobeOutline" />
+                          </template>
+                          联网搜索
+                        </NButton>
+                        <NButton
+                          v-if="editTarget"
+                          size="tiny"
+                          tertiary
+                          @click="cancelEdit"
+                        >
+                          取消修改
+                        </NButton>
+                      </div>
+                      <NButton
+                        type="primary"
+                        size="small"
+                        :loading="sendMutation.isPending.value"
+                        :disabled="!question.trim()"
+                        :aria-label="editTarget ? '重新生成' : '发送'"
+                        :title="editTarget ? '重新生成（Enter）' : '发送（Enter）'"
+                        @click="submitQuestion"
+                      >
+                        <span class="ask-send-content">
+                          <span>{{ editTarget ? "重新生成" : "发送" }}</span>
+                          <NIcon
+                            :component="ReturnDownForwardOutline"
+                            :size="15"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </NButton>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
           </template>
         </div>
         <div
@@ -687,7 +1105,7 @@ function groundingLabel(item: AskCodexMessage): string {
         circle
         type="primary"
         class="ask-float-trigger"
-        aria-label="展开问 Codex"
+        aria-label="展开问 AI"
         @click="expand"
       >
         <template #icon>
@@ -695,5 +1113,38 @@ function groundingLabel(item: AskCodexMessage): string {
         </template>
       </NButton>
     </Transition>
+
+    <NModal
+      :show="Boolean(deleteConversationTarget)"
+      preset="card"
+      title="确认删除对话"
+      :bordered="false"
+      :mask-closable="!deleteMutation.isPending.value"
+      :close-on-esc="!deleteMutation.isPending.value"
+      :closable="!deleteMutation.isPending.value"
+      style="width: min(440px, 92vw)"
+      @update:show="(show: boolean) => { if (!show) closeDeleteConversation(); }"
+    >
+      <NText>
+        删除“{{ deleteConversationTarget?.title }}”后，这段对话将无法恢复。
+      </NText>
+      <template #footer>
+        <NSpace justify="end">
+          <NButton
+            :disabled="deleteMutation.isPending.value"
+            @click="closeDeleteConversation"
+          >
+            取消
+          </NButton>
+          <NButton
+            type="error"
+            :loading="deleteMutation.isPending.value"
+            @click="confirmDeleteConversation"
+          >
+            确认删除
+          </NButton>
+        </NSpace>
+      </template>
+    </NModal>
   </div>
 </template>

@@ -23,6 +23,10 @@ test("shows schedule controls and update history", async ({ page }) => {
   await expect(page.getByText("DATA OPERATIONS / 02")).toHaveCount(0);
   await expect(page.getByText("让排名停留在最近一次收盘。")).toHaveCount(0);
   await expect(page.getByText("收盘后更新设置")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "DeepSeek API 直连" })).toBeVisible();
+  await expect(page.getByLabel("DeepSeek API Token")).toBeVisible();
+  await expect(page.getByText("••••9abc", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存 DeepSeek 配置" })).toBeVisible();
   await expect(
     page.locator(".n-form-item").filter({ hasText: "更新频率" }).locator(".n-select"),
   ).toBeVisible();
@@ -70,6 +74,39 @@ test("shows schedule controls and update history", async ({ page }) => {
   await expect(closeButton).toBeVisible();
   await closeButton.click();
   await expect(dialog).toHaveCount(0);
+});
+
+test("saves DeepSeek token from the updates settings panel", async ({ page }) => {
+  let patched: Record<string, unknown> | null = null;
+  await page.route("**/api/v1/ai-settings/deepseek", async (route) => {
+    if (route.request().method() !== "PATCH") {
+      return route.fallback();
+    }
+    patched = route.request().postDataJSON() as Record<string, unknown>;
+    return route.fulfill({
+      json: {
+        provider: "deepseek",
+        base_url: "https://api.deepseek.com",
+        model: "deepseek-flash",
+        configured: true,
+        token_hint: "••••5678",
+        managed_by: "panel",
+        updated_at: "2026-12-08T10:00:00Z",
+      },
+    });
+  });
+
+  await page.goto("/updates");
+  await page
+    .locator(".ai-settings-token-item input")
+    .fill("sk-panel-test-5678");
+  await page.getByRole("button", { name: "保存 DeepSeek 配置" }).click();
+
+  await expect
+    .poll(() => patched?.token)
+    .toBe("sk-panel-test-5678");
+  expect(patched?.model).toBe("deepseek-flash");
+  await expect(page.getByText("••••5678", { exact: true })).toBeVisible();
 });
 
 test("shows ten rows by default and distinguishes initial from revaluation", async ({ page }) => {
@@ -732,6 +769,7 @@ test("opens one task detail drawer at a time and closes from the top-right x", a
   await page.getByRole("button", { name: "查看任务 #998 详情" }).click();
   let dialog = page.locator(".job-detail-drawer");
   await expect(dialog).toContainText("测试标的甲 · 任务 #998");
+  await expect.poll(async () => (await dialog.boundingBox())?.y).toBe(64);
   const closeButton = dialog.locator(".n-drawer-header__close");
   const buttonBox = await closeButton.boundingBox();
   const dialogBox = await dialog.boundingBox();

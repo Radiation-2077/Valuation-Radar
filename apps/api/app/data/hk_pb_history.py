@@ -20,6 +20,7 @@ from app.data.policies import RetryPolicy, SnapshotLimits
 from app.models import FactObservation
 
 TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
+HK_F10_BPS_URL = "https://datacenter.eastmoney.com/securities/api/data/v1/get"
 FRANKFURTER_HISTORY_URL = "https://api.frankfurter.dev/v1"
 EASTMONEY_BPS_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 HK_PB_MONTHS = 60
@@ -113,21 +114,24 @@ def ingest_hk_pb_history(
         )
         bps_captures = fetch_with_retries(
             http,
-            url=EASTMONEY_BPS_URL,
+            url=HK_F10_BPS_URL,
             provider="eastmoney",
-            adapter_id="eastmoney.bps_history",
+            adapter_id="eastmoney.hk_bps_history",
             adapter_version="1.0.0",
             limits=limits,
             retry_policy=retry_policy,
             params={
-                "reportName": "RPT_F10_FINANCE_MAINFINADATA",
-                "columns": (
-                    "SECURITY_CODE,REPORT_DATE,NOTICE_DATE,BPS,CURRENCY"
+                "reportName": "RPT_HKF10_FN_MAININDICATOR",
+                "columns": "SECUCODE,REPORT_DATE,BPS",
+                "filter": (
+                    f'(SECUCODE="{bps_security_code.zfill(5)}.HK")'
                 ),
-                "filter": f'(SECURITY_CODE="{bps_security_code}")',
-                "pageSize": "24",
+                "pageNumber": "1",
+                "pageSize": "60",
                 "sortColumns": "REPORT_DATE",
                 "sortTypes": "-1",
+                "source": "F10",
+                "client": "PC",
             },
         )
 
@@ -173,12 +177,12 @@ def ingest_hk_pb_history(
                 )
         if final_captures[2].error_code is None:
             try:
-                bps_rows = _parse_bps(final_captures[2], as_of=as_of)
+                bps_rows = _parse_hk_bps(final_captures[2], as_of=as_of)
                 _mark_accepted(
                     final_captures[2],
                     observed_at=max(point.period_end for point in bps_rows),
                     available_at=max(point.available_at for point in bps_rows),
-                    parser_version="eastmoney.bps_history.1.0.0",
+                    parser_version="eastmoney.hk_bps_history.1.0.0",
                 )
             except (KeyError, TypeError, ValueError) as exc:
                 final_captures[2].mark_invalid(
@@ -354,6 +358,33 @@ def _parse_bps(capture: HttpCapture, *, as_of: date) -> list[_BpsPoint]:
     ordered = [by_notice_date[key] for key in sorted(by_notice_date)]
     if not ordered:
         raise ValueError("no fresh BPS observations")
+    return ordered
+
+
+def _parse_hk_bps(capture: HttpCapture, *, as_of: date) -> list[_BpsPoint]:
+    payload = json.loads(_capture_text(capture))
+    if payload.get("success") is not True:
+        raise ValueError("Eastmoney HK F10 response envelope is not successful")
+    result = payload.get("result") if isinstance(payload, dict) else None
+    rows = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("HK F10 returned no BPS rows")
+    by_period: dict[date, _BpsPoint] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("HK BPS row is not an object")
+        period_end = date.fromisoformat(str(row["REPORT_DATE"])[:10])
+        bps = float(row["BPS"])
+        if period_end > as_of or not _positive_finite(bps):
+            continue
+        by_period[period_end] = _BpsPoint(
+            period_end=period_end,
+            available_at=period_end,
+            value_cny=bps,
+        )
+    ordered = [by_period[key] for key in sorted(by_period)]
+    if not ordered:
+        raise ValueError("no usable HK BPS observations")
     return ordered
 
 

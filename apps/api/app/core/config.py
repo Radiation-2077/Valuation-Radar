@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.data.policies import RetryPolicy, SnapshotLimits
@@ -27,11 +27,21 @@ class Settings(BaseSettings):
     codex_timeout_seconds: int = 1_200
     codex_model: str | None = None
     deepseek_model: str = "deepseek-flash"
+    deepseek_api_key: SecretStr | None = None
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_chat_timeout_seconds: int = Field(default=120, gt=0, le=600)
+    deepseek_chat_context_max_tokens: int = Field(default=16_000, gt=0)
     deepseek_usd_cny_rate: float = Field(default=7.1, gt=0)
     codex_debug: bool = False
     codex_trace: bool = False
     valuation_llm_enabled: bool = True
     force_judgment: bool = False
+    valuation_auto_retry_attempts: int = Field(default=2, ge=0, le=5)
+    valuation_auto_retry_backoff_seconds: float = Field(
+        default=2.0,
+        ge=0,
+        le=30,
+    )
     snapshot_max_response_bytes: int = Field(default=65_536, gt=0)
     snapshot_max_decompressed_bytes: int = Field(default=65_536, gt=0)
     financial_max_response_bytes: int = Field(default=2_097_152, gt=0)
@@ -127,6 +137,7 @@ class Settings(BaseSettings):
             self.storage_root / "backups",
             self.storage_root / "common",
             self.storage_root / "logs",
+            self.storage_root / "private",
             self.storage_root / "source_snapshots",
         ):
             path.mkdir(parents=True, exist_ok=True)

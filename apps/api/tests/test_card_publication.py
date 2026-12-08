@@ -15,10 +15,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.api.v1.router import get_explanation_executor
+from app.api.v1.router import get_chat_executor, get_explanation_executor
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import get_db
+from app.llm.deepseek_chat import DeepSeekChatChunk
 from app.llm.explain_executor import (
     ExplanationExecutorResult,
     build_codex_explanation_command,
@@ -1334,6 +1335,30 @@ class WhatIfExplanationExecutor(FakeExplanationExecutor):
         return result
 
 
+class FakeDeepSeekChatExecutor:
+    model = "deepseek-flash"
+
+    def __init__(self) -> None:
+        self.messages: list[dict[str, str]] = []
+
+    def stream_chat(self, *, messages, deep_thinking=False, web_search=False):
+        self.messages = list(messages)
+        yield DeepSeekChatChunk(reasoning=True)
+        if "改问长期增长假设" in messages[-1]["content"]:
+            yield DeepSeekChatChunk(content="长期增长假设来自成熟银行基线。")
+        else:
+            yield DeepSeekChatChunk(content="合理价格由 PB-ROE 公式计算。")
+            yield DeepSeekChatChunk(content="输入来自每股净资产和长期增长假设。")
+        yield DeepSeekChatChunk(
+            usage=TokenUsage(
+                input_tokens=300,
+                cached_input_tokens=100,
+                output_tokens=28,
+            ),
+            finish_reason="stop",
+        )
+
+
 def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1487,6 +1512,114 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
         assert client.get(
             "/api/v1/instruments/101/ask-codex/conversations"
         ).json() == []
+    finally:
+        fastapi_app.dependency_overrides.clear()
+
+
+def test_ask_codex_streams_direct_deepseek_chat_with_frozen_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'ask-deepseek.db'}")
+    Base.metadata.create_all(engine)
+    settings = Settings(_env_file=None, storage_root=tmp_path / "storage")
+    packet, snapshot_files = _augmented_packet()
+    judgment = _judgment(packet)
+    model_results = _model_results()
+    card = _build_card(packet, judgment, model_results)
+    artifacts = _artifacts(packet, judgment, model_results, card)
+    with Session(engine, autoflush=False) as session:
+        session.add(Instrument(id=101, name="示例银行"))
+        session.flush()
+        card_path = tmp_path / "ask-deepseek-card.json"
+        card_path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
+        report = import_valuation_card(session, card_path)
+        session.commit()
+        publish_valuation_run(
+            session,
+            storage_root=settings.storage_root,
+            report=report,
+            run_id=RUN_ID,
+            artifacts=artifacts,
+            snapshot_files=snapshot_files,
+            created_at=datetime(2026, 11, 28, 1, 35, tzinfo=UTC),
+        )
+
+    def override_db():
+        with Session(engine) as probe:
+            yield probe
+
+    chat_executor = FakeDeepSeekChatExecutor()
+    fastapi_app.dependency_overrides[get_db] = override_db
+    fastapi_app.dependency_overrides[get_chat_executor] = lambda: chat_executor
+    monkeypatch.setattr(
+        "app.api.v1.router.get_settings",
+        lambda: settings,
+    )
+    try:
+        client = TestClient(fastapi_app)
+        created = client.post(
+            "/api/v1/instruments/101/ask-codex/conversations",
+            json={"title": "API 直连", "valuation_run_id": RUN_ID},
+        )
+        conversation_id = created.json()["id"]
+        with client.stream(
+            "POST",
+            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages/stream",
+            json={
+                "question": "合理价格怎么来的？",
+                "valuation_run_id": RUN_ID,
+                "selected_refs": ["node:pb_roe.fair_price", "fact:book-value"],
+            },
+        ) as response:
+            body = response.read().decode()
+        assert response.status_code == 200
+        assert "event: delta" in body
+        assert "合理价格由 PB-ROE 公式计算。" in body
+        assert "event: done" in body
+
+        system_prompt = chat_executor.messages[0]["content"]
+        assert "formula_definitions" in system_prompt
+        assert "long_term_growth" in system_prompt
+        assert "book_value_per_share" in system_prompt
+
+        detail = client.get(
+            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}"
+        ).json()
+        assistant = detail["messages"][-1]
+        assert assistant["status"] == "completed"
+        assert assistant["model_name"] == "deepseek-flash"
+        assert assistant["input_tokens"] == 300
+        assert "PB-ROE" in assistant["content_blocks"][0]["text"]
+
+        old_user_id = detail["messages"][0]["id"]
+        with client.stream(
+            "POST",
+            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages/stream",
+            json={
+                "question": "改问长期增长假设。",
+                "valuation_run_id": RUN_ID,
+                "retry_from_message_id": old_user_id,
+            },
+        ) as response:
+            retried_body = response.read().decode()
+        assert response.status_code == 200
+        assert "event: done" in retried_body
+        retried = client.get(
+            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}"
+        ).json()
+        assert len(retried["messages"]) == 2
+        assert retried["messages"][0]["content_blocks"][0]["text"] == (
+            "改问长期增长假设。"
+        )
+        assert all(
+            "合理价格由 PB-ROE 公式计算。" not in block["text"]
+            for message in retried["messages"]
+            for block in message["content_blocks"]
+        )
+        assert retried["messages"][-1]["content_blocks"][0]["text"] == (
+            "长期增长假设来自成熟银行基线。"
+        )
     finally:
         fastapi_app.dependency_overrides.clear()
 

@@ -163,6 +163,15 @@ def evaluate_quality(
             if fact.period_end == latest_period
             and fact.period_type in requirement.period_types
         ]
+        if any(
+            fact.quality_status in {"verified", "crosschecked"}
+            for fact in latest_facts
+        ):
+            latest_facts = [
+                fact
+                for fact in latest_facts
+                if fact.quality_status != "single_source"
+            ]
         if not latest_facts:
             issues.append(
                 QualityIssue(

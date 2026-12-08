@@ -284,6 +284,22 @@ export interface SchedulePatch {
   revaluation_mode?: Schedule["revaluation_mode"];
 }
 
+export interface DeepSeekSettings {
+  provider: "deepseek";
+  base_url: string;
+  model: "deepseek-flash" | "deepseek-v4-pro";
+  configured: boolean;
+  token_hint: string;
+  managed_by: "panel" | "environment" | "none";
+  updated_at: string | null;
+}
+
+export interface DeepSeekSettingsPatch {
+  model: DeepSeekSettings["model"];
+  token?: string | null;
+  clear_token?: boolean;
+}
+
 export interface Job {
   id: number;
   job_type: string;
@@ -493,6 +509,8 @@ export interface AskCodexMessage {
   model_version: string;
   input_tokens: number;
   output_tokens: number;
+  first_token_ms: number | null;
+  stream_duration_ms: number | null;
   status: string;
   error_code: string | null;
   created_at: string;

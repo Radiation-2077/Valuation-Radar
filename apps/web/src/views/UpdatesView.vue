@@ -15,6 +15,7 @@ import {
   NH1,
   NH2,
   NIcon,
+  NInput,
   NModal,
   NPopconfirm,
   NP,
@@ -38,12 +39,20 @@ import {
   clearJobs,
   createRefreshJob,
   deleteJob,
+  fetchDeepSeekSettings,
   fetchJobs,
   fetchSchedule,
   resumeJob,
+  updateDeepSeekSettings,
   updateSchedule,
 } from "@/api/client";
-import type { Job, Schedule, SchedulePatch } from "@/api/types";
+import type {
+  DeepSeekSettings,
+  DeepSeekSettingsPatch,
+  Job,
+  Schedule,
+  SchedulePatch,
+} from "@/api/types";
 import JobDebugPanel from "@/components/JobDebugPanel.vue";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import {
@@ -58,6 +67,10 @@ import {
 const queryClient = useQueryClient();
 const message = useMessage();
 const scheduleQuery = useQuery({ queryKey: ["schedule"], queryFn: fetchSchedule });
+const deepSeekQuery = useQuery({
+  queryKey: ["ai-settings", "deepseek"],
+  queryFn: fetchDeepSeekSettings,
+});
 const jobsQuery = useQuery({
   queryKey: ["jobs"],
   queryFn: fetchJobs,
@@ -71,6 +84,10 @@ const form = reactive<SchedulePatch>({
   calendar_mode: "CN",
   stale_after_days: 7,
 });
+const deepSeekForm = reactive<DeepSeekSettingsPatch>({
+  model: "deepseek-flash",
+});
+const deepSeekToken = ref("");
 
 watch(
   () => scheduleQuery.data.value,
@@ -87,12 +104,48 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => deepSeekQuery.data.value,
+  (settings?: DeepSeekSettings) => {
+    if (!settings) return;
+    deepSeekForm.model = settings.model;
+    deepSeekToken.value = "";
+  },
+  { immediate: true },
+);
+
 const saveMutation = useMutation({
   mutationFn: updateSchedule,
   onSuccess: async (schedule) => {
     queryClient.setQueryData(["schedule"], schedule);
     await queryClient.invalidateQueries({ queryKey: ["jobs"] });
     message.success("更新设置已保存");
+  },
+});
+const saveDeepSeekMutation = useMutation({
+  mutationFn: updateDeepSeekSettings,
+  onSuccess: async (settings) => {
+    queryClient.setQueryData(["ai-settings", "deepseek"], settings);
+    deepSeekToken.value = "";
+    message.success("DeepSeek API 配置已保存");
+  },
+  onError: (error: Error) => {
+    message.error(error.message || "DeepSeek API 配置保存失败");
+  },
+});
+const clearDeepSeekMutation = useMutation({
+  mutationFn: () =>
+    updateDeepSeekSettings({
+      model: deepSeekForm.model ?? "deepseek-flash",
+      clear_token: true,
+    }),
+  onSuccess: async (settings) => {
+    queryClient.setQueryData(["ai-settings", "deepseek"], settings);
+    deepSeekToken.value = "";
+    message.success("已清除面板中保存的 DeepSeek Token");
+  },
+  onError: (error: Error) => {
+    message.error(error.message || "DeepSeek Token 清除失败");
   },
 });
 const refreshMutation = useMutation({
@@ -193,6 +246,10 @@ const staleOptions = [3, 7, 14, 30].map((value) => ({
   label: `${value} 天`,
   value,
 }));
+const deepSeekModelOptions = [
+  { label: "DeepSeek Flash", value: "deepseek-flash" },
+  { label: "DeepSeek V4 Pro", value: "deepseek-v4-pro" },
+];
 
 function instrumentLabel(job: Job): string {
   if (job.job_type === "market_refresh") return "全市场";
@@ -571,6 +628,18 @@ function save() {
   saveMutation.mutate({ ...form });
 }
 
+function saveDeepSeek() {
+  const token = deepSeekToken.value.trim();
+  saveDeepSeekMutation.mutate({
+    model: deepSeekForm.model ?? "deepseek-flash",
+    ...(token ? { token } : {}),
+  });
+}
+
+function clearDeepSeekToken() {
+  clearDeepSeekMutation.mutate();
+}
+
 function runNow() {
   refreshMutation.mutate();
 }
@@ -648,6 +717,117 @@ function confirmDeleteJob() {
           </NCard>
         </NGridItem>
       </NGrid>
+
+      <NCard class="ai-settings-panel" :bordered="false">
+        <NSpace vertical :size="16">
+          <NSpace class="card-heading ai-settings-heading" align="center" justify="space-between">
+            <div>
+              <NH2>DeepSeek API 直连</NH2>
+              <NText depth="3">用于“问 AI”的流式聊天，不改变估值任务当前使用的 Codex 链路。</NText>
+            </div>
+            <NSpace align="center" :size="8">
+              <NTag
+                v-if="deepSeekQuery.data.value"
+                size="small"
+                :type="deepSeekQuery.data.value.configured ? 'success' : 'warning'"
+                :bordered="false"
+              >
+                {{ deepSeekQuery.data.value.configured ? "Token 已配置" : "等待配置" }}
+              </NTag>
+              <NText v-if="deepSeekQuery.data.value?.token_hint" depth="3">
+                {{ deepSeekQuery.data.value.token_hint }}
+              </NText>
+            </NSpace>
+          </NSpace>
+
+          <NAlert
+            v-if="deepSeekQuery.isError.value"
+            type="error"
+            title="DeepSeek 配置读取失败"
+          >
+            {{ deepSeekQuery.error.value?.message }}
+          </NAlert>
+
+          <NForm
+            v-else
+            label-placement="top"
+            :show-feedback="false"
+            class="ai-settings-form"
+          >
+            <NGrid responsive="screen" cols="1 s:2 l:3" :x-gap="20" :y-gap="12">
+              <NGridItem>
+                <NFormItem label="服务商">
+                  <NInput value="DeepSeek 官方 API" disabled />
+                </NFormItem>
+              </NGridItem>
+              <NGridItem>
+                <NFormItem label="API 地址">
+                  <NInput
+                    :value="deepSeekQuery.data.value?.base_url ?? 'https://api.deepseek.com'"
+                    disabled
+                  />
+                </NFormItem>
+              </NGridItem>
+              <NGridItem>
+                <NFormItem label="聊天模型">
+                  <NSelect
+                    v-model:value="deepSeekForm.model"
+                    :options="deepSeekModelOptions"
+                    aria-label="DeepSeek 聊天模型"
+                  />
+                </NFormItem>
+              </NGridItem>
+              <NGridItem class="ai-settings-token-item">
+                <NFormItem label="API Token">
+                  <NInput
+                    v-model:value="deepSeekToken"
+                    type="password"
+                    show-password-on="click"
+                    autocomplete="new-password"
+                    :placeholder="
+                      deepSeekQuery.data.value?.configured
+                        ? `当前为 ${deepSeekQuery.data.value.token_hint}，留空表示不修改`
+                        : '输入 DeepSeek API Token'
+                    "
+                    aria-label="DeepSeek API Token"
+                  />
+                </NFormItem>
+              </NGridItem>
+            </NGrid>
+          </NForm>
+
+          <NSpace class="ai-settings-actions" align="center" justify="space-between">
+            <NSpace>
+              <NButton
+                type="primary"
+                :loading="saveDeepSeekMutation.isPending.value"
+                :disabled="deepSeekQuery.isPending.value"
+                @click="saveDeepSeek"
+              >
+                保存 DeepSeek 配置
+              </NButton>
+              <NPopconfirm
+                :disabled="deepSeekQuery.data.value?.managed_by !== 'panel'"
+                @positive-click="clearDeepSeekToken"
+              >
+                <template #trigger>
+                  <NButton
+                    secondary
+                    :loading="clearDeepSeekMutation.isPending.value"
+                    :disabled="deepSeekQuery.data.value?.managed_by !== 'panel'"
+                  >
+                    清除 Token
+                  </NButton>
+                </template>
+                清除后将回退到 Codex 问答复，确定继续吗？
+              </NPopconfirm>
+            </NSpace>
+            <NText depth="3">
+              Token 只写入后端本地私有文件，接口仅返回脱敏尾号。
+            </NText>
+          </NSpace>
+        </NSpace>
+      </NCard>
 
       <NGrid class="updates-grid" responsive="screen" cols="1 l:2" :x-gap="16" :y-gap="16">
         <NGridItem>

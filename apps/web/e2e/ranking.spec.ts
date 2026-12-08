@@ -1,4 +1,27 @@
 import { expect, test } from "./support/test";
+import { rankingFixture } from "./support/apiFixtures";
+
+test("constrains thesis hover tooltip width", async ({ page }) => {
+  const payload = rankingFixture("balanced");
+  const topThree = payload.top_three as Array<Record<string, unknown>>;
+  for (const item of topThree) {
+    item.thesis = "这是一段用于验证悬浮提示宽度的长文本。".repeat(40);
+  }
+  await page.route("**/api/v1/rankings*", (route) =>
+    route.fulfill({ json: payload }),
+  );
+
+  await page.goto("/");
+  await page.locator(".top-thesis").first().hover();
+  const tooltip = page.locator(".n-tooltip").last();
+  await expect(tooltip).toBeVisible();
+  const box = await tooltip.boundingBox();
+  const viewportWidth = page.viewportSize()?.width ?? 1280;
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeLessThanOrEqual(
+    Math.min(520, viewportWidth - 32) + 1,
+  );
+});
 
 test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await page.goto("/");
@@ -318,10 +341,10 @@ test("keeps Ask Codex open while the page scrolls and supports drag and resize",
   page,
 }) => {
   await page.goto("/valuations/14?profile=balanced");
-  const trigger = page.getByRole("button", { name: "展开问 Codex" });
+  const trigger = page.getByRole("button", { name: "展开问 AI" });
   await expect(trigger).toBeVisible();
   await trigger.click();
-  const panel = page.getByRole("dialog", { name: "问 Codex" });
+  const panel = page.getByRole("dialog", { name: "问 AI" });
   await expect(panel).toBeVisible();
   const initial = await panel.boundingBox();
   expect(initial).not.toBeNull();
@@ -383,7 +406,7 @@ test("keeps Ask Codex open while the page scrolls and supports drag and resize",
   expect(afterHeightResize!.y).toBeGreaterThan(afterWidthResize!.y + 20);
   expect(afterHeightResize!.height).toBeLessThan(afterWidthResize!.height - 20);
 
-  await panel.getByRole("button", { name: "收起问 Codex" }).click();
+  await panel.getByRole("button", { name: "收起问 AI" }).click();
   const collapseState = await panel.evaluate((element) => ({
     transform: element.style.getPropertyValue("--ask-collapse-transform"),
     transition: getComputedStyle(element).transitionDuration,

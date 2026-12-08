@@ -22,6 +22,13 @@ def refs(*keys: str) -> dict[str, str]:
     return {key: f"metric:{key}" for key in keys}
 
 
+def test_stable_path_can_fallback_to_pb_roe() -> None:
+    stable_models = {
+        definition.model_id for definition in models_for_path("stable")
+    }
+    assert {"gordon_reverse", "peg", "pb_roe"} <= stable_models
+
+
 def test_common_outcome_models_are_deterministic() -> None:
     safety = run_model(
         get_model("safety_margin"),

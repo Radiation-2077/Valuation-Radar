@@ -4,7 +4,7 @@ import hashlib
 import json
 import shutil
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,106 @@ ALLOWED_TOOLS = [
     {"name": "context.model_node", "read_only": True},
     {"name": "context.evidence", "read_only": True},
 ]
+CHAT_METRIC_HINTS: dict[tuple[str, ...], set[str]] = {
+    ("资产", "负债", "杠杆", "偿债"): {
+        "total_assets",
+        "total_liabilities",
+        "equity_parent",
+        "book_value_per_share",
+    },
+    ("盈利", "利润", "毛利", "净利", "roe", "roa", "回报率"): {
+        "revenue",
+        "net_profit_parent",
+        "net_profit_ttm",
+        "gross_margin",
+        "net_margin",
+        "roe_weighted",
+        "roe_ttm",
+        "roa",
+        "eps_basic",
+        "eps_ttm_basic",
+    },
+    ("现金流", "经营现金", "现金转化", "现金覆盖"): {
+        "operating_cash_flow",
+    },
+    ("分红", "股息", "派息"): {
+        "dividend.cash_per_share_pretax",
+        "dividend.cash_per_share_ttm",
+        "dividend.yield_reported",
+    },
+    ("估值", "价格", "贵", "便宜", "pb", "pe", "中枢", "安全边际"): {
+        "quote.price_a",
+        "quote.price_h",
+        "valuation.a.pb_mrq",
+        "valuation.a.pb_percentile",
+        "valuation.a.pe_ttm",
+        "valuation.h.pb_mrq",
+        "valuation.h.pb_percentile",
+        "eps_ttm_basic",
+        "book_value_per_share",
+    },
+    ("业务", "主营", "行业", "竞争", "壁垒", "护城河"): {
+        "business.main_business",
+        "business.segment_mix",
+        "business.industry_background",
+        "business.competitive_advantage",
+        "company.industry",
+        "company.profile",
+    },
+}
+CHAT_FALLBACK_METRIC_CODES = {
+    "revenue",
+    "net_profit_parent",
+    "total_assets",
+    "total_liabilities",
+    "operating_cash_flow",
+    "eps_ttm_basic",
+    "book_value_per_share",
+    "roe_ttm",
+}
+CHAT_ASSUMPTION_HINTS: dict[tuple[str, ...], set[str]] = {
+    ("增长", "增速", "永久增长"): {"long_term_growth", "expected_growth"},
+    ("必要回报", "折现", "风险溢价"): {
+        "required_return_a",
+        "required_return_h",
+        "h_share_premium",
+    },
+    ("分红", "股息", "派息"): {
+        "expected_dividend",
+        "dividend_tax_rate",
+    },
+    ("汇率", "港币", "人民币"): {"expected_fx"},
+    ("重估", "目标价", "目标pb", "目标pe"): {"expected_valuation"},
+    ("压力", "下行", "回撤"): {"stress_price"},
+}
+CHAT_VALUATION_HINTS = (
+    "估值",
+    "合理",
+    "贵",
+    "便宜",
+    "价格",
+    "中枢",
+    "安全边际",
+    "pb",
+    "pe",
+    "gordon",
+    "现金流折现",
+    "预期收益",
+    "下行",
+    "回撤",
+)
+CHAT_DIVIDEND_HINTS = ("股息", "分红", "派息")
+CHAT_MODEL_HINTS = {
+    "gordon_reverse": ("gordon", "反推", "隐含增长"),
+    "fair_value_range": ("合理区间", "合理价", "中枢"),
+    "market_valuation_metrics": ("pb", "pe", "估值倍数"),
+    "safety_margin": ("安全边际", "折价"),
+    "dividend_attractiveness": ("股息", "分红"),
+    "expected_return_total": ("预期收益", "总回报"),
+    "maximum_drawdown": ("回撤", "下行"),
+    "currency_convert_range": ("汇率", "h股", "港股"),
+    "nominal_premium": ("ah溢价", "溢价"),
+}
 ASSUMPTION_LABELS = {
     "long_term_growth": "长期增长率",
     "required_return_a": "A 股必要回报率",
@@ -79,6 +179,7 @@ class ExplanationContextBundle:
     instrument_id: int
     run_id: str
     selected_refs: tuple[str, ...]
+    quality_context: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -103,6 +204,9 @@ def build_explanation_context(
     mode_hint: str | None,
     conversation_context: list[dict[str, Any]] | None = None,
     max_input_tokens: int = 12_000,
+    include_full_context: bool = False,
+    retrieval_query: str | None = None,
+    enforce_prompt_budget: bool = True,
 ) -> ExplanationContextBundle:
     if not question.strip():
         raise ExplanationBlocked("empty_question", "question cannot be empty")
@@ -147,7 +251,21 @@ def build_explanation_context(
     trace = artifacts["calculation_trace"]
     allowed_refs = _allowed_refs(packet, judgment, model_results, artifacts)
     normalized_refs = list(dict.fromkeys(ref.strip() for ref in selected_refs if ref.strip()))
-    if not normalized_refs:
+    if retrieval_query:
+        normalized_refs = _retrieval_refs(
+            question=retrieval_query,
+            packet=packet,
+            judgment=judgment,
+            model_results=model_results,
+            selected_refs=normalized_refs,
+        )
+    elif include_full_context:
+        normalized_refs = sorted(
+            ref
+            for ref in allowed_refs
+            if not ref.startswith(("attempt:", "snap:"))
+        )
+    elif not normalized_refs:
         normalized_refs = _default_refs(packet, judgment, model_results)
     normalized_refs = _expand_refs(
         normalized_refs,
@@ -177,6 +295,7 @@ def build_explanation_context(
         normalized_refs,
     )
     packet_summary = artifacts["valuation_packet_summary"]
+    quality_context = _quality_context(artifacts.get("card"))
     history = _trim_history(conversation_context or [])
     prompt = _build_prompt(
         instrument=instrument,
@@ -191,11 +310,11 @@ def build_explanation_context(
         mode_hint=mode_hint,
     )
     estimated_tokens = max(1, (len(prompt) + 2) // 3)
-    if estimated_tokens > max_input_tokens:
+    if enforce_prompt_budget and estimated_tokens > max_input_tokens:
         raise ExplanationBlocked(
             "context_budget_exceeded",
-            f"explanation context requires {estimated_tokens} tokens "
-            f"but the limit is {max_input_tokens}",
+            f"本次估值上下文约 {estimated_tokens} tokens，"
+            f"超过当前上限 {max_input_tokens} tokens",
         )
     context_dir = (
         storage_root
@@ -252,6 +371,7 @@ def build_explanation_context(
         instrument_id=instrument_id,
         run_id=run.run_id,
         selected_refs=tuple(normalized_refs),
+        quality_context=quality_context,
     )
 
 
@@ -544,6 +664,149 @@ def _default_refs(
     return [str(metrics[0]["metric_id"])] if metrics else []
 
 
+def _retrieval_refs(
+    *,
+    question: str,
+    packet: dict[str, Any],
+    judgment: dict[str, Any],
+    model_results: list[dict[str, Any]],
+    selected_refs: list[str],
+) -> list[str]:
+    normalized_question = question.lower()
+    refs = set(selected_refs)
+    selected_codes = retrieval_metric_codes(normalized_question)
+    refs.update(
+        str(item["fact_id"])
+        for item in packet.get("facts", [])
+        if str(item.get("metric_code") or "") in selected_codes
+    )
+    refs.update(
+        str(item["metric_id"])
+        for item in packet.get("derived_metrics", [])
+        if str(item.get("metric_code") or "") in selected_codes
+    )
+    refs.update(
+        f"judgment:risk:{index}"
+        for index, _ in enumerate(judgment.get("risks", []))
+    )
+
+    all_assumptions = list(judgment.get("assumptions", []))
+    selected_assumptions: set[str] = set()
+    if "假设" in normalized_question:
+        selected_assumptions = {
+            str(item["key"]) for item in all_assumptions
+        }
+    else:
+        for hints, keys in CHAT_ASSUMPTION_HINTS.items():
+            if any(hint in normalized_question for hint in hints):
+                selected_assumptions.update(keys)
+    wanted_models = {
+        model_id
+        for model_id, hints in CHAT_MODEL_HINTS.items()
+        if any(hint in normalized_question for hint in hints)
+    }
+    if any(hint in normalized_question for hint in CHAT_VALUATION_HINTS):
+        wanted_models.update(
+            {
+                "fair_value_range",
+                "gordon_reverse",
+                "market_valuation_metrics",
+                "safety_margin",
+                "expected_return_total",
+            }
+        )
+        selected_assumptions.update(
+            str(item["key"]) for item in all_assumptions
+        )
+    if any(hint in normalized_question for hint in CHAT_DIVIDEND_HINTS):
+        wanted_models.update({"dividend_attractiveness", "expected_return_total"})
+    refs.update(
+        f"assumption:{key}"
+        for key in selected_assumptions
+        if any(str(item["key"]) == key for item in all_assumptions)
+    )
+    for result in model_results:
+        model_id = str(result.get("model_id") or "")
+        if model_id not in wanted_models:
+            continue
+        market = result.get("market")
+        refs.add(
+            f"model:{model_id}@{market}" if market else f"model:{model_id}"
+        )
+        refs.update(
+            str(ref)
+            for ref in result.get("input_refs", {}).values()
+            if isinstance(ref, str) and ref
+        )
+    return sorted(refs)
+
+
+def _quality_context(card: Any) -> dict[str, Any]:
+    if not isinstance(card, dict):
+        return {}
+    presentation = card.get("presentation")
+    sections = (
+        presentation.get("sections", [])
+        if isinstance(presentation, dict)
+        else []
+    )
+    quality_section = next(
+        (
+            section
+            for section in sections
+            if isinstance(section, dict) and section.get("role") == "quality"
+        ),
+        None,
+    )
+    radar = None
+    if isinstance(quality_section, dict):
+        radar = next(
+            (
+                block
+                for block in quality_section.get("blocks", [])
+                if isinstance(block, dict)
+                and block.get("type") == "quality_radar"
+            ),
+            None,
+        )
+    context: dict[str, Any] = {
+        "summary": card.get("quality", {}),
+        "radar": radar or {},
+        "scoring_methodology": {
+            "overall_score": "五个分项得分取平均后乘以 10",
+            "dimension_score": "该分项内可用指标得分的平均值",
+            "metric_score": "按质量档案规定的阈值区间线性映射到 0–10 分",
+        },
+    }
+    if isinstance(radar, dict) and radar.get("profile") == "稳定型":
+        context["scoring_methodology"]["stable_profile"] = {
+            "资产负债率": (
+                "min(max((80-资产负债率百分比)/(80-30),0),1)*10；"
+                "30% 及以下为 10 分，80% 及以上为 0 分"
+            ),
+            "TTM ROE": (
+                "min(max((ROE-6)/(18-6),0),1)*10；6% 及以下为 0 分，18% 及以上为 10 分"
+            ),
+            "净利率": (
+                "min(max((净利率-3)/(20-3),0),1)*10；3% 及以下为 0 分，20% 及以上为 10 分"
+            ),
+            "经营现金流/净利润": (
+                "min(max((比值-0.5)/(1.5-0.5),0),1)*10"
+            ),
+            "EPS": "EPS 为正记 10 分，否则为 0 分",
+        }
+    return context
+
+
+def retrieval_metric_codes(question: str) -> set[str]:
+    normalized_question = question.lower()
+    selected_codes: set[str] = set()
+    for hints, codes in CHAT_METRIC_HINTS.items():
+        if any(hint in normalized_question for hint in hints):
+            selected_codes.update(codes)
+    return selected_codes or set(CHAT_FALLBACK_METRIC_CODES)
+
+
 def _expand_refs(
     refs: list[str],
     *,
@@ -607,6 +870,10 @@ def _reference_values(
 
 
 def _public_text(value: str) -> str:
+    return public_explanation_text(value)
+
+
+def public_explanation_text(value: str) -> str:
     text = INTERNAL_REF_PATTERN.sub("", value)
     text = text.replace("selected_evidence.", "").replace("selected_model_results.", "")
     text = text.replace("frozen context", "本次估值记录").replace("当前 context", "本次估值")

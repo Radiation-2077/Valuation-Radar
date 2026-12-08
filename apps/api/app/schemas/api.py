@@ -256,6 +256,22 @@ class SchedulePatch(BaseModel):
     stale_after_days: int | None = Field(default=None, ge=1, le=90)
 
 
+class DeepSeekSettingsOut(BaseModel):
+    provider: Literal["deepseek"] = "deepseek"
+    base_url: str
+    model: Literal["deepseek-flash", "deepseek-v4-pro"]
+    configured: bool
+    token_hint: str
+    managed_by: Literal["panel", "environment", "none"]
+    updated_at: datetime | None
+
+
+class DeepSeekSettingsPatch(BaseModel):
+    model: Literal["deepseek-flash", "deepseek-v4-pro"] = "deepseek-flash"
+    token: str | None = Field(default=None, max_length=512)
+    clear_token: bool = False
+
+
 class JobOut(BaseModel):
     id: int
     job_type: str
@@ -486,6 +502,8 @@ class AskCodexMessageOut(BaseModel):
     model_version: str
     input_tokens: int
     output_tokens: int
+    first_token_ms: int | None
+    stream_duration_ms: int | None
     status: str
     error_code: str | None
     created_at: datetime
@@ -500,6 +518,9 @@ class AskCodexMessageCreate(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     valuation_run_id: str
     selected_refs: list[str] = Field(default_factory=list, max_length=20)
+    retry_from_message_id: int | None = Field(default=None, ge=1)
+    deep_thinking: bool = False
+    web_search: bool = False
     mode_hint: Literal[
         "result_trace",
         "method",

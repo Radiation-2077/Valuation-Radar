@@ -78,9 +78,9 @@ def handler_factory(
                     },
                 },
             )
-        if "datacenter-web.eastmoney.com" in str(request.url):
-            assert request.url.params["reportName"] == "RPT_F10_FINANCE_MAINFINADATA"
-            assert request.url.params["filter"] == '(SECURITY_CODE="600036")'
+        if "datacenter.eastmoney.com" in str(request.url):
+            assert request.url.params["reportName"] == "RPT_HKF10_FN_MAININDICATOR"
+            assert request.url.params["filter"] == '(SECUCODE="03968.HK")'
             return httpx.Response(
                 200,
                 json={
@@ -90,9 +90,7 @@ def handler_factory(
                             {
                                 "SECURITY_CODE": "600036",
                                 "REPORT_DATE": "2022-12-31 00:00:00",
-                                "NOTICE_DATE": "2022-12-31 00:00:00",
                                 "BPS": 100,
-                                "CURRENCY": "CNY",
                             }
                         ]
                     },
@@ -119,7 +117,7 @@ def test_hk_pb_history_derives_auditable_monthly_percentile(
                 storage_root=tmp_path,
                 instrument_id=instrument.id,
                 security_code="03968",
-                bps_security_code="600036",
+                bps_security_code="03968",
                 run_id="run:hk-pb",
                 market="H",
                 limits=LIMITS,
@@ -171,7 +169,7 @@ def test_hk_pb_history_rejects_schema_drift_with_attempts(
                 storage_root=tmp_path,
                 instrument_id=instrument.id,
                 security_code="03968",
-                bps_security_code="600036",
+                bps_security_code="03968",
                 run_id="run:hk-pb-fail",
                 market="H",
                 limits=LIMITS,
@@ -186,7 +184,7 @@ def test_hk_pb_history_rejects_schema_drift_with_attempts(
         attempts = session.scalars(select(SourceFetchAttempt)).all()
         assert len(attempts) == 3
         assert any(
-            attempt.adapter_id == "eastmoney.bps_history"
+                attempt.adapter_id == "eastmoney.hk_bps_history"
             and attempt.error_code == "response_schema_changed"
             for attempt in attempts
         )
@@ -208,7 +206,7 @@ def test_hk_pb_history_requires_enough_monthly_samples(
                 storage_root=tmp_path,
                 instrument_id=instrument.id,
                 security_code="03968",
-                bps_security_code="600036",
+                bps_security_code="03968",
                 run_id="run:hk-pb-short",
                 market="H",
                 limits=LIMITS,

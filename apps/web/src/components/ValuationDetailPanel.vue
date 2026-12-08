@@ -252,14 +252,18 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
             </NTag>
             <NText depth="3">{{ query.data.value.code }}</NText>
           </div>
-          <NEllipsis class="detail-thesis" :line-clamp="3" tooltip>
+          <NEllipsis
+            class="detail-thesis"
+            :line-clamp="3"
+            :tooltip="{ width: 620 }"
+          >
             {{ cleanReportNarrative(query.data.value.conclusion.summary) }}
           </NEllipsis>
           <NEllipsis
             v-if="companyIntro"
             class="detail-company-intro"
             :line-clamp="3"
-            tooltip
+            :tooltip="{ width: 620 }"
           >
             {{ companyIntro }}
           </NEllipsis>
@@ -323,7 +327,7 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
             </NGridItem>
           </NGrid>
           <NText depth="3" class="valuation-action-hint">
-            更新数据不会改变当前估值；重新估值会补取缺失的公司业务资料并重算报告。
+            更新数据不会改变当前估值；重新估值会自动补取缺失数据，数据不完整时最多重试两次后重算。
           </NText>
         </NCard>
       </header>
@@ -361,6 +365,7 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
     <AskCodexFloating
       v-if="query.data.value"
       :instrument-id="query.data.value.instrument_id"
+      :instrument-name="query.data.value.name"
       :run-id="valuationRunId"
     />
   </div>

@@ -59,7 +59,7 @@ def _pb_roe(inputs: ModelInputs) -> ModelCalculation:
 PB_ROE_DEFINITION = ModelDefinition(
     model_id="pb_roe",
     version="1.0.0",
-    paths=frozenset({"financial", "cyclical"}),
+    paths=frozenset({"financial", "cyclical", "stable"}),
     required_inputs=(
         "roe",
         "growth",

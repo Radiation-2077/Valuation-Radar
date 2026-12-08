@@ -6,20 +6,26 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.data.ah_premium_history import ingest_ah_premium_history
 from app.data.bank_disclosure_ingest import ingest_eastmoney_bank_disclosures
 from app.data.business_ingest import ingest_eastmoney_business
+from app.data.facts import crosscheck_facts
 from app.data.financial_ingest import ingest_eastmoney_financials
+from app.data.hk_fundamentals import (
+    ingest_hk_business,
+    ingest_hk_financials,
+)
 from app.data.hk_pb_history import ingest_hk_pb_history
 from app.data.macro_sources import refresh_macro_observations
 from app.data.packet.requirements import (
     BUSINESS_EVIDENCE_MAX_AGE_DAYS,
     REQUIRED_BUSINESS_METRIC_CODES,
 )
+from app.data.source_policies import FINANCIAL_CROSSCHECK_TOLERANCE_PCT
 from app.data.supplemental_ingest import (
     ingest_eastmoney_dividends,
     ingest_eastmoney_forecasts,
@@ -52,12 +58,16 @@ def refresh_instrument_evidence(
         (listing for listing in listings if listing.market == "A"),
         None,
     )
-    if a_listing is None:
+    h_listing = next(
+        (listing for listing in listings if listing.market == "H"),
+        None,
+    )
+    if a_listing is None and h_listing is None:
         return {
             "status": "skipped",
             "sources": [],
             "attempt_ids": [],
-            "message": "没有 A 股上市记录，跳过财务报表与分红补充采集",
+            "message": "没有 A 股或 H 股上市记录，跳过基本面补充采集",
         }
 
     sources: list[dict[str, Any]] = []
@@ -112,68 +122,6 @@ def refresh_instrument_evidence(
                 }
             )
 
-    run_source(
-        "financials:A",
-        ingest_eastmoney_financials,
-        market="A",
-        security_code=a_listing.code.split(".", 1)[0],
-        limits=settings.financial_snapshot_limits,
-    )
-    run_source(
-        "business:A",
-        ingest_eastmoney_business,
-        market="A",
-        security_code=a_listing.code.split(".", 1)[0],
-        limits=settings.business_snapshot_limits,
-        extra={"as_of": as_of},
-    )
-    if quality_profile_for("financial", str(instrument.industry or "")) == "bank":
-        run_source(
-            "bank_disclosures:A",
-            ingest_eastmoney_bank_disclosures,
-            market="A",
-            security_code=a_listing.code.split(".", 1)[0],
-            limits=settings.bank_disclosure_snapshot_limits,
-        )
-    run_source(
-        "dividends:A",
-        ingest_eastmoney_dividends,
-        market="A",
-        security_code=a_listing.code.split(".", 1)[0],
-        limits=settings.snapshot_limits,
-    )
-    run_source(
-        "forecasts:A",
-        ingest_eastmoney_forecasts,
-        market="A",
-        security_code=a_listing.code.split(".", 1)[0],
-        limits=settings.snapshot_limits,
-    )
-    for listing in listings:
-        if listing.market not in {"A", "H"}:
-            continue
-        if listing.market == "H":
-            run_source(
-                "hk_pb_history:H",
-                ingest_hk_pb_history,
-                market="H",
-                security_code=listing.code.split(".", 1)[0],
-                limits=settings.snapshot_limits,
-                extra={
-                    "as_of": as_of,
-                    "bps_security_code": a_listing.code.split(".", 1)[0],
-                },
-            )
-            continue
-        run_source(
-            f"valuation_history:{listing.market}",
-            ingest_eastmoney_valuation_history,
-            market=listing.market,
-            security_code=listing.code.split(".", 1)[0],
-            limits=settings.snapshot_limits,
-            scope_metric_codes=True,
-        )
-
     macro_result = refresh_macro_observations(
         session,
         storage_root=settings.storage_root,
@@ -213,11 +161,88 @@ def refresh_instrument_evidence(
             ),
         }
     )
-    h_listing = next(
-        (listing for listing in listings if listing.market == "H"),
-        None,
-    )
+
+    if a_listing is not None:
+        run_source(
+            "financials:A",
+            ingest_eastmoney_financials,
+            market="A",
+            security_code=a_listing.code.split(".", 1)[0],
+            limits=settings.financial_snapshot_limits,
+        )
+        run_source(
+            "business:A",
+            ingest_eastmoney_business,
+            market="A",
+            security_code=a_listing.code.split(".", 1)[0],
+            limits=settings.business_snapshot_limits,
+            extra={"as_of": as_of},
+        )
+        if quality_profile_for("financial", str(instrument.industry or "")) == "bank":
+            run_source(
+                "bank_disclosures:A",
+                ingest_eastmoney_bank_disclosures,
+                market="A",
+                security_code=a_listing.code.split(".", 1)[0],
+                limits=settings.bank_disclosure_snapshot_limits,
+            )
+        run_source(
+            "dividends:A",
+            ingest_eastmoney_dividends,
+            market="A",
+            security_code=a_listing.code.split(".", 1)[0],
+            limits=settings.snapshot_limits,
+        )
+        run_source(
+            "forecasts:A",
+            ingest_eastmoney_forecasts,
+            market="A",
+            security_code=a_listing.code.split(".", 1)[0],
+            limits=settings.snapshot_limits,
+        )
     if h_listing is not None:
+        h_code = h_listing.code.split(".", 1)[0]
+        run_source(
+            "financials:H",
+            ingest_hk_financials,
+            market="H",
+            security_code=h_code,
+            limits=settings.financial_snapshot_limits,
+        )
+        run_source(
+            "business:H",
+            ingest_hk_business,
+            market="H",
+            security_code=h_code,
+            limits=settings.business_snapshot_limits,
+            extra={"as_of": as_of},
+        )
+    for listing in listings:
+        if listing.market not in {"A", "H"}:
+            continue
+        if listing.market == "H":
+            run_source(
+                "hk_pb_history:H",
+                ingest_hk_pb_history,
+                market="H",
+                security_code=listing.code.split(".", 1)[0],
+                limits=settings.snapshot_limits,
+                extra={
+                    "as_of": as_of,
+                    "bps_security_code": listing.code.split(".", 1)[0],
+                },
+            )
+            continue
+        run_source(
+            f"valuation_history:{listing.market}",
+            ingest_eastmoney_valuation_history,
+            market=listing.market,
+            security_code=listing.code.split(".", 1)[0],
+            limits=settings.snapshot_limits,
+            scope_metric_codes=True,
+        )
+
+    if a_listing is not None and h_listing is not None:
         try:
             result = ingest_ah_premium_history(
                 session,
@@ -254,6 +279,11 @@ def refresh_instrument_evidence(
                     "message": str(exc),
                 }
             )
+    crosscheck_facts(
+        session,
+        instrument_id,
+        checks=FINANCIAL_CROSSCHECK_TOLERANCE_PCT,
+    )
     session.flush()
     return {
         "status": (
@@ -301,30 +331,38 @@ def ensure_business_evidence(
             "sources": [],
             "message": "公司业务与护城河证据已存在，本轮复用本地证据",
         }
-    a_listing = session.scalar(
+    fundamental_listing = session.scalar(
         select(Listing)
         .where(
             Listing.instrument_id == instrument_id,
-            Listing.market == "A",
+            Listing.market.in_(("A", "H")),
         )
-        .order_by(Listing.id)
+        .order_by(
+            case((Listing.market == "A", 0), else_=1),
+            Listing.id,
+        )
         .limit(1)
     )
-    if a_listing is None:
+    if fundamental_listing is None:
         return {
             "enabled": True,
             "status": "blocked",
             "sources": [],
-            "message": "缺少 A 股上市记录，无法补取公司业务资料",
+            "message": "缺少 A 股或 H 股上市记录，无法补取公司业务资料",
         }
     try:
-        result = ingest_eastmoney_business(
+        ingest = (
+            ingest_eastmoney_business
+            if fundamental_listing.market == "A"
+            else ingest_hk_business
+        )
+        result = ingest(
             session,
             storage_root=settings.storage_root,
             instrument_id=instrument_id,
-            security_code=a_listing.code.split(".", 1)[0],
+            security_code=fundamental_listing.code.split(".", 1)[0],
             run_id=run_id,
-            market="A",
+            market=fundamental_listing.market,
             as_of=as_of,
             limits=settings.business_snapshot_limits,
             retry_policy=settings.quote_retry_policy,
@@ -338,10 +376,9 @@ def ensure_business_evidence(
             "message": str(exc),
             "missing": missing,
         }
-    return {
-        "enabled": True,
-        "status": result.status,
-        "sources": [
+    result_reports = getattr(result, "reports", None)
+    source_reports = (
+        [
             {
                 "source": f"business:{report.report_name}",
                 "status": report.status,
@@ -356,12 +393,36 @@ def ensure_business_evidence(
                     else None
                 ),
             }
-            for report in result.reports
-        ],
+            for report in result_reports
+        ]
+        if result_reports
+        else [
+            {
+                "source": f"business:{fundamental_listing.market}",
+                "status": result.status,
+                "fact_count": len(result.facts),
+                "attempt_ids": [
+                    f"attempt:{item}"
+                    for item in getattr(result, "attempt_ids", [])
+                ],
+                "error_code": getattr(result, "error_code", None),
+            }
+        ]
+    )
+    return {
+        "enabled": True,
+        "status": result.status,
+        "sources": source_reports,
         "attempt_ids": [
             f"attempt:{item}"
-            for report in result.reports
-            for item in report.attempt_ids
+            for item in (
+                [
+                    attempt_id
+                    for report in (result_reports or [])
+                    for attempt_id in report.attempt_ids
+                ]
+                or getattr(result, "attempt_ids", [])
+            )
         ],
         "missing": missing,
     }

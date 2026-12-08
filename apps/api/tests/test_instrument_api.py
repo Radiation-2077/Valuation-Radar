@@ -252,7 +252,7 @@ def test_instrument_tasks_split_data_refresh_and_revaluation(
         assert revaluation.status_code == 202
         revaluation_job = revaluation.json()
         assert revaluation_job["job_type"] == "valuation_refresh"
-        assert revaluation_job["details"]["data_policy"] == "stored_snapshot"
+        assert revaluation_job["details"]["data_policy"] == "refresh_evidence"
         assert revaluation_job["details"]["valuation_kind"] == "revaluation"
         assert revaluation_job["details"]["prior_report_count"] == 1
     finally:

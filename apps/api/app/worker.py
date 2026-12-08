@@ -5,10 +5,12 @@ import json
 import time
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.db.session import SessionLocal
 from app.models import JobRun
 from app.services.instrument_data import refresh_instrument_data
@@ -19,12 +21,13 @@ from app.services.job_lifecycle import (
 )
 from app.services.pipeline import run_valuation
 from app.services.refresh import RefreshSummary, refresh_market_data
-from app.services.schedule import scheduler_tick
+from app.services.schedule import queue_job, scheduler_tick
 from app.services.valuation_errors import ValuationBlocked
 
 
 def process_next_job() -> bool:
     with SessionLocal() as session:
+        settings = get_settings()
         job = session.scalar(
             select(JobRun)
             .where(JobRun.status == "queued")
@@ -56,7 +59,7 @@ def process_next_job() -> bool:
             if job.job_type == "instrument_data_refresh":
                 instrument_summary = refresh_instrument_data(
                     session,
-                    settings=get_settings(),
+                    settings=settings,
                     instrument_id=_instrument_id(job.scope),
                     run_id=f"instrument-data:{job_id}",
                     on_phase=update_phase,
@@ -76,7 +79,7 @@ def process_next_job() -> bool:
             elif job.job_type == "market_refresh":
                 market_summary = refresh_market_data(
                     session,
-                    get_settings(),
+                    settings,
                     on_phase=update_phase,
                     run_id=f"market-refresh:{job_id}",
                 )
@@ -95,7 +98,6 @@ def process_next_job() -> bool:
                 job.details = {**job.details, **details}
                 append_job_event(job, "completed", "任务完成")
             elif job.job_type == "valuation_refresh":
-                settings = get_settings()
                 report = run_valuation(
                     session,
                     job,
@@ -107,6 +109,10 @@ def process_next_job() -> bool:
                         )
                     ),
                 )
+                completed_job = session.get(JobRun, job_id)
+                if completed_job is None:
+                    raise RuntimeError(f"估值任务 {job_id} 不存在")
+                job = completed_job
                 job.status = "succeeded"
                 details = {
                     "report_id": report.id,
@@ -129,6 +135,12 @@ def process_next_job() -> bool:
             session.rollback()
             blocked = session.get(JobRun, job_id)
             if blocked is not None:
+                retry_job = _queue_valuation_retry(
+                    session,
+                    blocked,
+                    exc,
+                    settings,
+                )
                 failed_phase = (
                     blocked.phase
                     if job.job_type == "valuation_refresh"
@@ -137,7 +149,11 @@ def process_next_job() -> bool:
                 )
                 blocked.status = "blocked"
                 blocked.phase = "blocked"
-                blocked.error = str(exc)
+                blocked.error = (
+                    f"{exc}；已自动创建重试任务 #{retry_job.id}"
+                    if retry_job is not None
+                    else str(exc)
+                )
                 blocked.error_code = exc.error_code
                 blocked.error_json = {
                     "error_code": exc.error_code,
@@ -150,7 +166,15 @@ def process_next_job() -> bool:
                     "failed_phase": failed_phase,
                     "error_code": exc.error_code,
                 }
-                append_job_event(blocked, "blocked", f"任务受阻：{exc}")
+                append_job_event(
+                    blocked,
+                    "blocked",
+                    (
+                        f"数据不完整，已创建自动重试任务 #{retry_job.id}"
+                        if retry_job is not None
+                        else f"任务受阻：{exc}"
+                    ),
+                )
                 blocked.finished_at = datetime.now(UTC).replace(tzinfo=None)
                 accumulate_execution_seconds(blocked, blocked.finished_at)
                 session.commit()
@@ -210,6 +234,95 @@ def _market_refresh_details(summary: RefreshSummary) -> dict[str, Any]:
     }
 
 
+DATA_RETRY_ERROR_CODES = frozenset(
+    {
+        "business_evidence_missing",
+        "content_decode_error",
+        "empty_response",
+        "html_error_page",
+        "incomplete_batch",
+        "missing_required_fact",
+        "packet_error",
+        "response_schema_changed",
+        "snapshot_integrity_error",
+        "source_timeout",
+        "stale_data",
+        "transport_error",
+    }
+)
+
+
+def _queue_valuation_retry(
+    session: Session,
+    job: JobRun,
+    exc: ValuationBlocked,
+    settings: Settings,
+) -> JobRun | None:
+    if job.job_type != "valuation_refresh" or not _is_retryable_data_block(exc):
+        return None
+    details = dict(job.details or {})
+    retry_attempt = int(details.get("retry_attempt") or 0) + 1
+    if retry_attempt > settings.valuation_auto_retry_attempts:
+        return None
+    root_job_id = int(details.get("retry_root_job_id") or job.id)
+    retry_details = {
+        key: value
+        for key, value in details.items()
+        if key
+        not in {
+            "artifact_dir",
+            "debug_events",
+            "error_code",
+            "errors",
+            "failed_phase",
+            "judgment_error",
+            "pipeline_status",
+            "report_id",
+            "valuation_pipeline",
+            "valuation_run_id",
+        }
+    }
+    retry_job, _ = queue_job(
+        session,
+        job_type=job.job_type,
+        trigger=job.trigger,
+        scope=job.scope,
+        scheduled_for=datetime.now(UTC).replace(tzinfo=None),
+        idempotency_key=f"auto-retry:{root_job_id}:{retry_attempt}:{uuid4()}",
+    )
+    retry_job.details = {
+        **retry_details,
+        "data_policy": "refresh_evidence",
+        "retry_of_job_id": job.id,
+        "retry_root_job_id": root_job_id,
+        "retry_attempt": retry_attempt,
+        "auto_retry_limit": settings.valuation_auto_retry_attempts,
+        "auto_retry_reason": str(exc),
+    }
+    append_job_event(
+        retry_job,
+        "queued",
+        (
+            f"由任务 #{job.id} 自动创建，"
+            f"第 {retry_attempt} 次数据重试"
+        ),
+    )
+    session.flush()
+    return retry_job
+
+
+def _is_retryable_data_block(exc: ValuationBlocked) -> bool:
+    codes = {exc.error_code}
+    for key in ("errors", "blocking_errors"):
+        items = exc.details.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, dict) and isinstance(item.get("error_code"), str):
+                codes.add(item["error_code"])
+    return bool(codes & DATA_RETRY_ERROR_CODES)
+
+
 def _phase_message(phase: str) -> str:
     messages = {
         "preparing": "校验标的与运行约束",
@@ -220,6 +333,7 @@ def _phase_message(phase: str) -> str:
         "calculating": "执行估值模型",
         "assembling": "组装估值数据卡",
         "validating": "执行完整性校验",
+        "retrying_data": "自动重新抓取证据",
         "fetching": "开始抓取最新行情",
         "saving_quotes": "写入行情快照并执行时间戳去重",
         "loading_macro": "更新宏观缓存",

@@ -778,6 +778,19 @@ def _run_judgment_and_models(
             packet_result.packet,
         )
         _write_json(staging / "llm_judgment.json", judgment)
+        model_input_error = _model_input_error(judgment)
+        if model_input_error is not None:
+            return {
+                "judgment_status": judgment_status,
+                "judgment_forced": force_judgment,
+                "judgment_affected_sections": judgment_affected_sections,
+                "judgment_error": judgment_error,
+                "model_status": "blocked",
+                "model_errors": [model_input_error],
+                "llm_calls": llm_calls,
+                "token_usage": token_usage,
+                "model_cache": {"computed": [], "reused": []},
+            }
     if judgment is None:
         return {
             "judgment_status": judgment_status,
@@ -1004,6 +1017,38 @@ def _append_progress(
 ) -> None:
     append_job_event(job, phase, message)
     session.commit()
+
+
+def _model_input_error(judgment: dict[str, Any]) -> dict[str, str] | None:
+    selected_models = {
+        str(item.get("model_id"))
+        for item in judgment.get("model_selection", [])
+        if isinstance(item, dict)
+    }
+    if "peg" not in selected_models:
+        return None
+    growth = next(
+        (
+            item
+            for item in judgment.get("assumptions", [])
+            if isinstance(item, dict) and item.get("key") == "growth_pct"
+        ),
+        None,
+    )
+    value = growth.get("value") if growth is not None else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return {
+            "error_code": "peg_growth_invalid",
+            "message": "PEG 缺少可用的 growth_pct",
+        }
+    if float(value) <= 0:
+        return {
+            "error_code": "peg_growth_nonpositive",
+            "message": (
+                f"PEG 不适用于非正增长：growth_pct={float(value):.2f}%"
+            ),
+        }
+    return None
 
 
 def _source_attempts(

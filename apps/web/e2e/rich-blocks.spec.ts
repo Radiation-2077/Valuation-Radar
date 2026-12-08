@@ -219,7 +219,7 @@ test("renders the v2 explained valuation and fixed Ask Codex entry", async ({
   await expect(page.getByText("加权平均买入价")).toBeVisible();
   await expect(page.getByText("下一观察点")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "展开问 Codex" }),
+    page.getByRole("button", { name: "展开问 AI" }),
   ).toBeVisible();
 });
 
@@ -406,11 +406,308 @@ test("does not expose internal evidence refs in Ask Codex messages", async ({
   );
 
   await page.goto(`/valuations/${valuationMarketId}?profile=balanced`);
-  await page.getByRole("button", { name: "展开问 Codex" }).click();
-  const panel = page.getByRole("dialog", { name: "问 Codex" });
+  await page.getByRole("button", { name: "展开问 AI" }).click();
+  const panel = page.getByRole("dialog", { name: "问 AI" });
   await expect(panel).toContainText("合理中枢来自 PB 与每股净资产的乘积");
   await expect(panel).toContainText("部分有据");
+  await expect(panel).toContainText("首字等待 未采样");
+  await expect(panel).toContainText("输出速度 未采样");
   await expect(panel).not.toContainText("model:pb_roe");
   await expect(panel).not.toContainText("fact:628");
   await expect(panel).not.toContainText("assumption:long_term_growth");
+});
+
+test("keeps a single empty state after repeated Ask Codex failures", async ({
+  page,
+}) => {
+  const conversation = {
+    id: 4,
+    instrument_id: 8,
+    title: "空会话",
+    latest_run_id: "run:e2e-fixture",
+    latest_published_run_id: "run:e2e-fixture",
+    version_outdated: false,
+    status: "active",
+    created_at: "2026-12-08T00:00:00",
+    updated_at: "2026-12-08T00:00:00",
+  };
+  await page.route("**/api/v1/instruments/*/ask-codex/conversations", (route) =>
+    route.fulfill({ json: [conversation] }),
+  );
+  await page.route(
+    "**/api/v1/instruments/*/ask-codex/conversations/4",
+    (route) => route.fulfill({ json: { conversation, messages: [] } }),
+  );
+  await page.route(
+    "**/api/v1/instruments/*/ask-codex/conversations/4/messages/stream",
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: 'event: error\ndata: {"message":"上下文超限"}\n\n',
+      }),
+  );
+
+  await page.goto("/valuations/103?profile=balanced");
+  await page.getByRole("button", { name: "展开问 AI" }).click();
+  const panel = page.getByRole("dialog", { name: "问 AI" });
+  const input = panel.getByPlaceholder("例如：资产负债情况健康吗？也可以问其他标的。");
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await input.fill("福耀玻璃的资产负债不太乐观吗");
+    await panel.getByRole("button", { name: "发送" }).click();
+    await expect(input).toBeEnabled();
+  }
+
+  await expect(panel.locator(".ask-float-messages > .n-empty")).toHaveCount(1);
+});
+
+test("manages AI history, starts a new chat and regenerates from a user node", async ({
+  page,
+}) => {
+  const baseConversation = {
+    instrument_id: 8,
+    latest_run_id: "run:e2e-fixture",
+    latest_published_run_id: "run:e2e-fixture",
+    version_outdated: false,
+    status: "active",
+    created_at: "2026-12-08T00:00:00",
+    updated_at: "2026-12-08T00:00:00",
+  };
+  const firstConversation = {
+    ...baseConversation,
+    id: 4,
+    title: "福耀玻璃的资产负债不太乐观吗",
+  };
+  const secondConversation = {
+    ...baseConversation,
+    id: 12,
+    title: "对比宁德时代",
+    updated_at: "2026-12-07T00:00:00",
+  };
+  const message = (
+    id: number,
+    role: "user" | "assistant",
+    text: string,
+  ) => ({
+    id,
+    role,
+    content_blocks: [{ type: "paragraph", text }],
+    valuation_run_id: "run:e2e-fixture",
+    selected_ref: "",
+    explanation_modes: [],
+    grounding_status: "",
+    skill_name: "valuation-explain",
+    skill_version: "1.0.0",
+    context_manifest_path: "",
+    context_manifest_sha256: "",
+    prompt_sha256: "",
+    explanation_sha256: "",
+    model_name: "deepseek-flash",
+    model_version: "deepseek-flash",
+    input_tokens: role === "assistant" ? 11163 : 0,
+    output_tokens: role === "assistant" ? 418 : 0,
+    first_token_ms: role === "assistant" ? 860 : null,
+    stream_duration_ms: role === "assistant" ? 2260 : null,
+    status: "completed",
+    error_code: null,
+    created_at: "2026-12-08T00:00:00",
+  });
+  let retryPayload: Record<string, unknown> | null = null;
+
+  await page.route("**/api/v1/instruments/*/ask-codex/conversations", (route) =>
+    route.fulfill({ json: [firstConversation, secondConversation] }),
+  );
+  await page.route(
+    "**/api/v1/instruments/*/ask-codex/conversations/4",
+    (route) =>
+      route.fulfill({
+        json: {
+          conversation: firstConversation,
+          messages: [
+            message(1, "user", "福耀玻璃的资产负债不太乐观吗"),
+            message(2, "assistant", "资产负债率约 50%，整体可控。"),
+          ],
+        },
+      }),
+  );
+  await page.route(
+    "**/api/v1/instruments/*/ask-codex/conversations/12",
+    (route) =>
+      route.fulfill({
+        json: {
+          conversation: secondConversation,
+          messages: [
+            message(
+              11,
+              "assistant",
+              "**宁德时代**的对比回答。 https://example.com/source",
+            ),
+          ],
+        },
+      }),
+  );
+  await page.route(
+    "**/api/v1/instruments/*/ask-codex/conversations/4/messages/stream",
+    (route) => {
+      retryPayload = route.request().postDataJSON() as Record<string, unknown>;
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: 'event: error\ndata: {"message":"测试重新生成"}\n\n',
+      });
+    },
+  );
+  await page.route(
+    "**/api/v1/instruments/*/ask-codex/conversations/4",
+    (route) => {
+      if (route.request().method() === "DELETE") {
+        return route.fulfill({ json: { ...firstConversation, status: "deleted" } });
+      }
+      return route.fulfill({
+        json: {
+          conversation: firstConversation,
+          messages: [
+            message(1, "user", "福耀玻璃的资产负债不太乐观吗"),
+            message(2, "assistant", "资产负债率约 50%，整体可控。"),
+          ],
+        },
+      });
+    },
+  );
+
+  await page.goto("/valuations/103?profile=balanced");
+  await page.getByRole("button", { name: "展开问 AI" }).click();
+  const panel = page.getByRole("dialog", { name: "问 AI" });
+
+  await panel.getByRole("button", { name: "历史" }).click();
+  await expect(panel.locator(".ask-history-sidebar")).toContainText("对比宁德时代");
+  await panel
+    .locator(".ask-history-item")
+    .filter({ hasText: "对比宁德时代" })
+    .click();
+  await expect(panel).toContainText("宁德时代的对比回答");
+  await expect(panel.locator(".ask-markdown strong")).toContainText("宁德时代");
+  await expect(panel.locator(".ask-markdown a")).toHaveAttribute(
+    "href",
+    "https://example.com/source",
+  );
+  await expect(panel).toContainText("Token 11,163 / 418");
+  await expect(panel).toContainText("首字等待 0.86 秒");
+  await expect(panel).toContainText("输出 185.0 tok/s");
+
+  await panel.getByRole("button", { name: "新对话" }).click();
+  await expect(panel).toContainText("新对话已准备好");
+
+  await panel.getByRole("button", { name: "历史" }).click();
+  await panel
+    .locator(".ask-history-item")
+    .filter({ hasText: "福耀玻璃的资产负债" })
+    .click();
+  await panel.getByRole("button", { name: "修改重问" }).click();
+  await expect(panel).toContainText("发送后会删除这条提问及其后的全部消息");
+  await panel.getByRole("button", { name: "深度思考" }).click();
+  await panel.getByRole("button", { name: "联网搜索" }).click();
+  const input = panel.getByPlaceholder(
+    "例如：资产负债情况健康吗？也可以问其他标的。",
+  );
+  await input.fill("第一行");
+  await input.press("Shift+Enter");
+  await expect(input).toHaveValue("第一行\n");
+  await input.fill("改问长期增长假设");
+  await input.press("Enter");
+  await expect.poll(() => retryPayload?.retry_from_message_id).toBe(1);
+  await expect.poll(() => retryPayload?.question).toBe("改问长期增长假设");
+  await expect.poll(() => retryPayload?.deep_thinking).toBe(true);
+  await expect.poll(() => retryPayload?.web_search).toBe(true);
+
+  await panel.getByRole("button", { name: "历史" }).click();
+  await panel
+    .getByRole("button", {
+      name: "删除对话 福耀玻璃的资产负债不太乐观吗",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByText("确认删除对话")).toBeVisible();
+  await expect(page.getByText(/后，这段对话将无法恢复/)).toBeVisible();
+  await page.getByRole("button", { name: "确认删除" }).click();
+  await expect(page.getByText("确认删除对话")).toHaveCount(0);
+});
+
+test("scrolls an opened conversation to the latest message", async ({ page }) => {
+  const conversation = {
+    id: 20,
+    instrument_id: 8,
+    title: "长对话",
+    latest_run_id: "run:e2e-fixture",
+    latest_published_run_id: "run:e2e-fixture",
+    version_outdated: false,
+    status: "active",
+    created_at: "2026-12-08T00:00:00",
+    updated_at: "2026-12-08T00:00:00",
+  };
+  const messages = Array.from({ length: 18 }, (_, index) => ({
+    id: index + 1,
+    role: index % 2 === 0 ? "user" : "assistant",
+    content_blocks: [
+      {
+        type: "paragraph",
+        text: `第 ${index + 1} 条消息。`.repeat(8),
+      },
+    ],
+    valuation_run_id: "run:e2e-fixture",
+    selected_ref: "",
+    explanation_modes: [],
+    grounding_status: "",
+    skill_name: "valuation-explain",
+    skill_version: "1.0.0",
+    context_manifest_path: "",
+    context_manifest_sha256: "",
+    prompt_sha256: "",
+    explanation_sha256: "",
+    model_name: "deepseek-flash",
+    model_version: "deepseek-flash",
+    input_tokens: 0,
+    output_tokens: 0,
+    first_token_ms: null,
+    stream_duration_ms: null,
+    status: "completed",
+    error_code: null,
+    created_at: "2026-12-08T00:00:00",
+  }));
+  await page.route("**/api/v1/instruments/*/ask-codex/conversations", (route) =>
+    route.fulfill({ json: [conversation] }),
+  );
+  await page.route(
+    "**/api/v1/instruments/*/ask-codex/conversations/20",
+    (route) => route.fulfill({ json: { conversation, messages } }),
+  );
+
+  await page.goto("/valuations/103?profile=balanced");
+  await page.getByRole("button", { name: "展开问 AI" }).click();
+  const panel = page.getByRole("dialog", { name: "问 AI" });
+  const scrollbar = panel.locator(".ask-float-scroll .n-scrollbar-container");
+  await expect(scrollbar).toBeVisible();
+  await expect
+    .poll(() =>
+      scrollbar.evaluate(
+        (element) =>
+          element.scrollHeight - element.scrollTop - element.clientHeight,
+      ),
+    )
+    .toBeLessThan(8);
+  const roundDots = panel.locator(".ask-round-jump");
+  await expect(roundDots).toHaveCount(9);
+  await roundDots.first().hover();
+  await expect(
+    page.locator(".n-tooltip").filter({ hasText: "第 1 条消息" }),
+  ).toBeVisible();
+  await expect(roundDots.first().locator(".ask-round-dot")).toHaveCSS(
+    "transform",
+    "matrix(1.7, 0, 0, 1.7, 0, 0)",
+  );
+  await roundDots.first().click();
+  await expect
+    .poll(() => scrollbar.evaluate((element) => element.scrollTop))
+    .toBeLessThan(20);
 });

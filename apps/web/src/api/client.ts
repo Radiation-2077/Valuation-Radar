@@ -3,6 +3,8 @@ import type {
   AskCodexConversationDetail,
   AssumptionSimulation,
   ClearJobsResult,
+  DeepSeekSettings,
+  DeepSeekSettingsPatch,
   DeleteJobResult,
   Job,
   JobDebug,
@@ -158,6 +160,9 @@ export async function sendAskCodexMessage(
     question: string;
     valuation_run_id: string;
     selected_refs: string[];
+    retry_from_message_id?: number | null;
+    deep_thinking?: boolean;
+    web_search?: boolean;
     mode_hint?: string;
   },
 ): Promise<AskCodexConversationDetail> {
@@ -178,10 +183,14 @@ export async function streamAskCodexMessage(
     question: string;
     valuation_run_id: string;
     selected_refs: string[];
+    retry_from_message_id?: number | null;
+    deep_thinking?: boolean;
+    web_search?: boolean;
     mode_hint?: string;
   },
   handlers: {
     onStatus?: (message: string) => void;
+    onDelta?: (text: string) => void;
     onBlock?: (block: Record<string, unknown>) => void;
     onDone?: (detail: AskCodexConversationDetail) => void;
   },
@@ -228,6 +237,8 @@ export async function streamAskCodexMessage(
         const parsed = JSON.parse(data) as Record<string, unknown>;
         if (event === "status") {
           handlers.onStatus?.(String(parsed.message ?? ""));
+        } else if (event === "delta") {
+          handlers.onDelta?.(String(parsed.text ?? ""));
         } else if (event === "block") {
           handlers.onBlock?.(parsed.block as Record<string, unknown>);
         } else if (event === "done") {
@@ -254,6 +265,20 @@ export async function deleteAskCodexConversation(
 
 export async function fetchSchedule(): Promise<Schedule> {
   return request<Schedule>("/api/v1/schedule");
+}
+
+export async function fetchDeepSeekSettings(): Promise<DeepSeekSettings> {
+  return request<DeepSeekSettings>("/api/v1/ai-settings/deepseek");
+}
+
+export async function updateDeepSeekSettings(
+  payload: DeepSeekSettingsPatch,
+): Promise<DeepSeekSettings> {
+  return request<DeepSeekSettings>("/api/v1/ai-settings/deepseek", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function updateSchedule(payload: SchedulePatch): Promise<Schedule> {

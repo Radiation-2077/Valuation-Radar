@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine
@@ -127,7 +128,11 @@ def test_worker_treats_unchanged_quotes_as_success(
 
     monkeypatch.setattr(worker, "SessionLocal", session_factory)
     monkeypatch.setattr(worker, "refresh_market_data", fake_refresh)
-    monkeypatch.setattr(worker, "get_settings", lambda: Settings())
+    monkeypatch.setattr(
+        worker,
+        "get_settings",
+        lambda: Settings(valuation_auto_retry_attempts=0),
+    )
 
     assert worker.process_next_job() is True
 
@@ -196,7 +201,11 @@ def test_worker_fails_only_when_no_valid_quote_is_fetched(
 
     monkeypatch.setattr(worker, "SessionLocal", session_factory)
     monkeypatch.setattr(worker, "refresh_market_data", fake_refresh)
-    monkeypatch.setattr(worker, "get_settings", lambda: Settings())
+    monkeypatch.setattr(
+        worker,
+        "get_settings",
+        lambda: Settings(valuation_auto_retry_attempts=0),
+    )
 
     assert worker.process_next_job() is True
 
@@ -291,7 +300,11 @@ def test_worker_marks_valuation_data_failure_blocked(
 
     monkeypatch.setattr(worker, "SessionLocal", session_factory)
     monkeypatch.setattr(worker, "run_valuation", fail_with_block)
-    monkeypatch.setattr(worker, "get_settings", lambda: Settings())
+    monkeypatch.setattr(
+        worker,
+        "get_settings",
+        lambda: Settings(valuation_auto_retry_attempts=0),
+    )
 
     assert worker.process_next_job() is True
 
@@ -305,6 +318,86 @@ def test_worker_marks_valuation_data_failure_blocked(
         assert job.details["error_code"] == "incomplete_batch"
         assert job.details["attempt_ids"] == [11, 12]
         assert job.details["debug_events"][-1]["phase"] == "blocked"
+
+
+def test_worker_retries_data_fetch_and_republishes_valuation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'worker-retry.db'}")
+    Base.metadata.create_all(engine)
+    session_factory = worker_session_factory(engine)
+    with session_factory() as session:
+        session.add(
+            JobRun(
+                job_type="valuation_refresh",
+                trigger="manual",
+                scope="instrument:1",
+                status="queued",
+                phase="queued",
+                idempotency_key="worker-auto-retry",
+                details={"data_policy": "refresh_evidence"},
+            )
+        )
+        session.commit()
+
+    calls: list[str] = []
+
+    def retry_then_succeed(
+        _: object,
+        __: object,
+        ___: object,
+        *,
+        data_policy: str,
+    ) -> object:
+        calls.append(data_policy)
+        if len(calls) == 1:
+            raise ValuationBlocked(
+                "缺少必需事实：revenue",
+                error_code="packet_blocked",
+                details={
+                    "errors": [
+                        {
+                            "error_code": "missing_required_fact",
+                            "message": "缺少必需事实：revenue",
+                        }
+                    ]
+                },
+            )
+        return SimpleNamespace(
+            id=321,
+            status="published",
+            instrument=SimpleNamespace(name="自动重试标的"),
+        )
+
+    monkeypatch.setattr(worker, "SessionLocal", session_factory)
+    monkeypatch.setattr(worker, "run_valuation", retry_then_succeed)
+    monkeypatch.setattr(
+        worker,
+        "get_settings",
+        lambda: Settings(
+            valuation_auto_retry_attempts=2,
+            valuation_auto_retry_backoff_seconds=0,
+        ),
+    )
+
+    assert worker.process_next_job() is True
+    assert worker.process_next_job() is True
+
+    with session_factory() as session:
+        jobs = session.query(JobRun).order_by(JobRun.id).all()
+        assert len(jobs) == 2
+        original, retry = jobs
+        assert original.status == "blocked"
+        assert retry.status == "succeeded"
+        assert retry.details["retry_of_job_id"] == original.id
+        assert retry.details["retry_attempt"] == 1
+        assert retry.details["data_policy"] == "refresh_evidence"
+        assert any(
+            f"重试任务 #{retry.id}" in event["message"]
+            for event in original.details["debug_events"]
+        )
+    assert calls == ["refresh_evidence", "refresh_evidence"]
 
 
 def worker_session_factory(engine: Engine) -> sessionmaker[Session]:

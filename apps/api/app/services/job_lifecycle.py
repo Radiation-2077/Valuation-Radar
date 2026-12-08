@@ -151,6 +151,7 @@ def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
     ):
         details.pop(key, None)
     details["resume_count"] = int(details.get("resume_count") or 0) + 1
+    details["data_policy"] = "refresh_evidence"
 
     job.status = "queued"
     job.phase = "queued"

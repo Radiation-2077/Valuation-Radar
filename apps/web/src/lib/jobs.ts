@@ -12,6 +12,7 @@ export type ValuationTaskKind = "initial" | "revaluation" | null;
 const PHASE_LABELS: Record<string, string> = {
   queued: "排队",
   preparing: "准备任务",
+  retrying_data: "重新抓取数据",
   loading_evidence: "更新证据",
   building_packet: "构建输入",
   valuing: "分析判断",
@@ -86,8 +87,10 @@ export function jobTypeLabel(job: Job): string {
   if (job.job_type === "market_refresh") return "行情刷新";
   if (job.job_type === "valuation_refresh") {
     const kind = valuationTaskKind(job);
-    if (kind === "initial") return "首次估值";
-    if (kind === "revaluation") return "重新估值";
+    const retryAttempt = Number(job.details.retry_attempt ?? 0);
+    const suffix = retryAttempt > 0 ? ` · 重试${retryAttempt}` : "";
+    if (kind === "initial") return `首次估值${suffix}`;
+    if (kind === "revaluation") return `重新估值${suffix}`;
     return "估值任务";
   }
   return job.job_type;
