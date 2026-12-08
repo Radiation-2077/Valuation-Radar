@@ -6,7 +6,7 @@
 
 # Dependencies
 
-This document describes the software, version sources, external services, and license boundaries required to develop Valuation Radar. Repository files are authoritative for versions; the paths below were last checked on 2026-10-27. See [Quick Start](QUICKSTART.md) for installation from scratch.
+This document describes the software, version sources, external services, and license boundaries required to develop Valuation Radar. Repository files are authoritative for versions; the paths below were last checked on 2026-12-08. See [Quick Start](QUICKSTART.md) for installation from scratch.
 
 > **Scope:** The project is currently developed and validated primarily for the A-share market and Linux. The AI valuation logic itself is not market-specific. Non-A-share markets and non-Linux environments have not been tested; verify them yourself and use them at your own risk. The project follows a long-term value-investing approach: buy good companies at reasonable or cheap prices and hold them for the long term; it is not intended for short-term speculation.
 
@@ -21,6 +21,7 @@ This document describes the software, version sources, external services, and li
 | SQLite | Python's built-in SQLite 3 | Runtime database | Yes |
 | `sqlite3` CLI | A recent version supplied by the distribution | Inspect or back up the local database manually | Optional |
 | Codex CLI | A version supporting the required `codex exec` flags | Start new AI valuations | Required for AI valuation |
+| DeepSeek API token | Official Chat Completions API credential | Direct Ask AI, deep thinking, and web search | Required for direct Ask AI |
 
 The current development baseline has been verified with Python 3.12.3, Node.js 24.14.0, pnpm 11.10.0, and `codex-cli 0.164.0`. Codex CLI changes quickly; the project depends on the following `codex exec` capabilities rather than one exact version:
 
@@ -68,6 +69,7 @@ Direct frontend dependencies and development tools are declared in [apps/web/pac
 | TanStack Vue Query | Server state and request caching |
 | ECharts | Ranking and valuation charts |
 | KaTeX | Valuation formula rendering |
+| markdown-it | Markdown rendering for Ask AI answers |
 | Vite, TypeScript, vue-tsc | Development server, builds, and type checking |
 | Vitest, Playwright | Unit tests and end-to-end tests |
 
@@ -87,11 +89,12 @@ These dependencies are not bundled by this repository and cannot be pinned throu
 |---|---|---|
 | Tencent quote API at `qt.gtimg.cn` | A/H quotes and network prechecks before Codex execution | No application key; outbound HTTPS must be allowed |
 | Codex model service | New AI valuations, online evidence gathering, and structured-card generation | Provided by the Codex CLI login state or runtime credentials |
+| Official DeepSeek API | Streaming Ask AI answers, deep thinking, and server-side web search | Configure in the Update Center or through `DEEPSEEK_API_KEY` |
 | Public quotes, annual reports, and issuer websites | Online valuation evidence gathered by the Skill | Users must verify access and data terms |
 
 Codex login state is usually stored under `$CODEX_HOME` (default: `~/.codex`). It is not a project dependency and must never be copied into the repository or logs. The worker inherits the development account that starts it, so a local `codex login` is sufficient.
 
-If you only use imported valuation cards, rankings, details, and market refreshes, Codex CLI is optional. Market refresh still requires access to the Tencent quote API.
+If you only use imported valuation cards, rankings, details, and market refreshes, Codex CLI is optional. The Ask AI DeepSeek token is independent of the Codex login; without it, the panel can fall back only to the Codex conversation path. Market refresh still requires access to the Tencent quote API.
 
 ## 5. Filesystem and state
 
@@ -101,6 +104,7 @@ If you only use imported valuation cards, rankings, details, and market refreshe
 | `storage/app.db-wal` and `storage/app.db-shm` | SQLite WAL state files | Managed by SQLite at runtime |
 | `storage/common/` | Shared Skill data cache | Safe to rebuild |
 | `storage/staging/` | Isolated job directories, Codex logs, and intermediate artifacts | Inspect when debugging jobs |
+| `storage/private/` | DeepSeek token saved by the Update Center | Git-ignored; never copy it into logs or the repository |
 | `storage/backups/` | Manual backups | Optional |
 | `storage/logs/` | Reserved log directory | Terminal output is currently the primary log channel |
 

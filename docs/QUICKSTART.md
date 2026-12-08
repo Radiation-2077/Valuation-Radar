@@ -115,7 +115,18 @@ codex login status
 
 Codex CLI 的安装方式以官方文档为准：<https://developers.openai.com/codex/>。项目 Skill 的详细说明见 [Codex Skill 安装](CODEX_SKILLS.md)。
 
-## 5. 启动开发服务
+## 5. 配置问 AI 直连（可选）
+
+问 AI 与估值任务相互独立：估值仍可使用 Codex CLI，问 AI 则直接调用 DeepSeek 官方 API。启动服务后进入“更新中心”，在“DeepSeek API 直连”面板粘贴 Token 并保存即可。
+
+- 支持 `deepseek-flash` 和 `deepseek-v4-pro`。
+- Token 写入被 Git 忽略的 `storage/private/`，接口只返回脱敏尾号。
+- 也可以在启动前设置 `DEEPSEEK_API_KEY`，但面板配置会覆盖环境变量。
+- 面板还支持深度思考和联网搜索。联网搜索由 DeepSeek 服务端执行，具体可用性受账户权限和服务条款约束。
+
+未配置 Token 时，问 AI 面板会回退到原有 Codex 对话链路。
+
+## 6. 启动开发服务
 
 ```bash
 pnpm dev

@@ -66,6 +66,22 @@ storage/source_snapshots/
 
 腾讯不可用时，worker 只会为缺失标的尝试新浪价格备用源。备用源不补齐未取得的 PE/PB。任务详情中的 `attempt_ids` 可用于定位每次重试和换源。
 
+## 问 AI 配置
+
+进入“更新中心”的“DeepSeek API 直连”面板配置 Token。保存后无需重启 API；下一次问 AI 请求会读取最新配置。
+
+```bash
+curl -s http://127.0.0.1:8000/api/v1/ai-settings/deepseek
+```
+
+响应只包含 `configured`、`token_hint`、模型和更新时间，不会返回完整 Token。文件保存在：
+
+```text
+storage/private/deepseek.json
+```
+
+问 AI 支持流式 Markdown、深度思考、联网搜索、按需上下文、跨标的查询、历史对话和节点修改重问。每次新回答会记录输入/输出 Token、首字等待和输出速度。未配置 Token 时回退到 Codex 对话链路。
+
 ## Codex 重新估值
 
 在估值详情点击“请求 Codex 重新估值”。任务完成后，如果数据、模型、卡片和发布包全部通过校验，估值会直接发布并重建排名；失败时保留上一版排名。

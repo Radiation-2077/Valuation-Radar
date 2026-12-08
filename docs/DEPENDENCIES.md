@@ -6,7 +6,7 @@
 
 # 依赖说明
 
-本文说明开发估值雷达所需的软件、版本来源、外部服务与许可证边界。版本以仓库文件为准，最后按 2026-10-27 的代码路径核对。从零安装步骤见 [Quick Start](QUICKSTART.md)。
+本文说明开发估值雷达所需的软件、版本来源、外部服务与许可证边界。版本以仓库文件为准，最后按 2026-12-08 的代码路径核对。从零安装步骤见 [Quick Start](QUICKSTART.md)。
 
 > **适用范围：** 当前主要开发和验证目标是 A 股市场与 Linux。AI 估值逻辑本身不挑市场；非 A 股市场及非 Linux 环境尚未经过测试，请自行验证并承担风险。项目基于长线价值投资逻辑，强调以合理或便宜的价格买入好公司并长期持有，不适合短线投机使用。
 
@@ -21,6 +21,7 @@
 | SQLite | Python 内置 SQLite 3 | 运行时数据库 | 是 |
 | `sqlite3` CLI | 发行版提供的近期版本 | 人工查看或备份本地数据库 | 可选 |
 | Codex CLI | 支持当前 `codex exec` 参数集的版本 | 发起新的 AI 估值 | AI 估值必需 |
+| DeepSeek API Token | 官方 Chat Completions API 凭证 | 问 AI 直连、深度思考和联网搜索 | 问 AI 直连必需 |
 
 当前开发基线已验证 Python 3.12.3、Node.js 24.14.0、pnpm 11.10.0 和 `codex-cli 0.164.0`。Codex CLI 迭代较快，项目真正依赖的是以下 `codex exec` 能力，而不是某个固定版本号：
 
@@ -68,6 +69,7 @@ Python 依赖目前使用兼容范围，没有提交全量锁文件。若需要�
 | TanStack Vue Query | 服务端状态与请求缓存 |
 | ECharts | 排名与估值图表 |
 | KaTeX | 估值公式渲染 |
+| markdown-it | 问 AI 回复的 Markdown 渲染 |
 | Vite、TypeScript、vue-tsc | 开发服务器、构建和类型检查 |
 | Vitest、Playwright | 单元与端到端测试 |
 
@@ -87,11 +89,12 @@ pnpm install --frozen-lockfile
 |---|---|---|
 | 腾讯行情接口 `qt.gtimg.cn` | A/H 行情与 Codex 执行前网络预检 | 无应用密钥；需允许出站 HTTPS |
 | Codex 模型服务 | 新的 AI 估值、联网取证和结构化卡片生成 | 由 Codex CLI 登录态或运行环境凭证提供 |
+| DeepSeek 官方 API | 问 AI 流式回答、深度思考和服务器端联网搜索 | 在更新中心配置，或使用 `DEEPSEEK_API_KEY` |
 | 公共行情、年报、证券官网等 | Skill 联网补充估值证据 | 由使用者确认可访问性与数据使用条款 |
 
 Codex 登录信息通常位于 `$CODEX_HOME`（默认 `~/.codex`）中。它不是项目依赖文件，禁止复制进仓库或日志。worker 继承启动它的开发账户，因此本机执行 `codex login` 后即可使用。
 
-如果只使用导入后的数据卡、排名、详情和行情刷新，不发起 AI 估值，可以不安装 Codex CLI。行情刷新仍需要访问腾讯行情接口。
+如果只使用导入后的数据卡、排名、详情和行情刷新，不发起 AI 估值，可以不安装 Codex CLI。问 AI 的 DeepSeek Token 与 Codex 登录态相互独立；未配置 Token 时只能回退到 Codex 对话链路。行情刷新仍需要访问腾讯行情接口。
 
 ## 5. 文件系统与状态
 
@@ -101,6 +104,7 @@ Codex 登录信息通常位于 `$CODEX_HOME`（默认 `~/.codex`）中。它不�
 | `storage/app.db-wal` / `app.db-shm` | SQLite WAL 状态文件 | 运行时由 SQLite 管理 |
 | `storage/common/` | Skill 公共数据缓存 | 可安全重建 |
 | `storage/staging/` | 任务隔离目录、Codex 日志和中间产物 | 调试任务时查看 |
+| `storage/private/` | 更新中心保存的 DeepSeek Token | 已被 Git 忽略，不得复制进日志或仓库 |
 | `storage/backups/` | 手动备份 | 可选 |
 | `storage/logs/` | 预留日志目录 | 当前主要由终端输出 |
 

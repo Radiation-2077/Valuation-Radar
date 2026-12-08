@@ -179,11 +179,11 @@ job_runs.status=blocked
 4. 校验快照文件和引用完整；
 5. 校验 card 与 model results 一致。
 
-### 10. Ask Codex 是后续独立能力
+### 10. 问 AI 是发布链外的独立能力
 
-Ask Codex 使用独立 `valuation-explain` skill，只读已发布 run。
+早期设计使用独立 `valuation-explain` skill；当前实现已改为 DeepSeek Chat Completions API 直连。两种方式都只读已发布 run。
 
-它不属于 publication bundle，不能修改估值，也不能作为 fact 或 model result。每个对话和消息按标的隔离，并绑定当时 run 和 skill version。
+问 AI 对话不属于 publication bundle，不能修改估值，也不能作为 fact 或 model result。对话按标的持久化并让 A/H 共享，可跨标的按需检索只读摘要；节点修改重问会先截断该节点后的消息，再生成新回答。
 
 ## 状态转换
 
@@ -219,7 +219,7 @@ WP0 冻结契约和样本
 -> WP6 card/bundle
 -> WP7 replay/blocked diagnosis
 -> WP8 audit UI/backtest
--> WP9 valuation-explain and Ask Codex
+-> WP9 valuation explanation and Ask AI
 ```
 
 ## 边界
@@ -235,5 +235,5 @@ WP0 冻结契约和样本
 1. 当前仓库缺少金融、周期、ETF 的真实黄金数据卡，WP0 使用显式 `fixture_provenance=synthetic` 的合成 fixture。
 2. 招商银行数据探测显示部分东方财富季报行缺少扣非 EPS，WP2 前必须决定可选字段或替代来源。
 3. 当前只确认东方财富一个 ROE 来源；若某个 metric policy 要求双源，必须补充独立核验来源或显式阻塞。
-4. Ask Codex 的语义正确性不能只靠 JSON Schema 保证，WP9 需要固定问题集和人工评估。
-5. `valuation-explain` 的 skill 隔离需要在 WP9 开工前做独立运行时验证。
+4. 问 AI 的语义正确性不能只靠 Markdown 或 prompt 保证，仍需要固定问题集和人工评估。
+5. 直连模式的上下文预算、跨标的引用边界和网页来源质量需要持续回归。

@@ -115,7 +115,18 @@ codex login status
 
 See the official Codex CLI documentation for installation instructions: <https://developers.openai.com/codex/>. For project-specific Skill details, see [Codex Skill setup](CODEX_SKILLS.md).
 
-## 5. Start the development services
+## 5. Configure direct Ask AI (optional)
+
+Ask AI and valuation jobs are independent: valuations can continue to use the Codex CLI, while Ask AI calls the official DeepSeek API directly. After starting the services, open **Update Center**, paste a token into **DeepSeek API direct connection**, and save it.
+
+- Both `deepseek-flash` and `deepseek-v4-pro` are supported.
+- The token is written under the Git-ignored `storage/private/` directory; API responses expose only a masked suffix.
+- `DEEPSEEK_API_KEY` can be set before startup, but a token saved in the panel takes precedence.
+- The panel also supports deep thinking and web search. Web search runs server-side at DeepSeek and depends on account access and service terms.
+
+Without a configured token, Ask AI falls back to the original Codex conversation path.
+
+## 6. Start the development services
 
 ```bash
 pnpm dev

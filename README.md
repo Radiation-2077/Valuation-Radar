@@ -6,7 +6,7 @@
 
 # 估值雷达
 
-估值雷达是一个以 AI 估值能力为核心、带完整 Web 界面的价值投资研究工作台。项目通过 Codex 驱动的估值流程，对个股与 ETF 进行系统化研究与估值，并结合市场行情、风险偏好和预期收益生成多套排名；估值过程、数据依据、发布结果与历史版本均可在 Web 应用中查询和追溯。
+估值雷达是一个以 AI 估值能力为核心、带完整 Web 界面的价值投资研究工作台。项目通过 Codex 驱动的估值流程，对个股与 ETF 进行系统化研究与估值，并结合市场行情、风险偏好和预期收益生成多套排名；估值过程、数据依据、发布结果与历史版本均可在 Web 应用中查询和追溯。页面内的“问 AI”通过 DeepSeek 官方 API 直连，支持流式回答、深度思考、联网搜索和标的历史对话。
 
 本机优先的估值分析工作台。项目把估值数据卡、三套风险偏好排名和估值报告升级为可查询、可追溯、按交易日更新的 Web 应用。
 
@@ -24,9 +24,9 @@
 
 ![性价比排名首页](docs/screenshots/dashboard.png)
 
-### 估值详情
+### 估值详情与问 AI
 
-![标的估值详情](docs/screenshots/valuation-detail.png)
+![标的估值详情与问 AI](docs/screenshots/valuation-detail.png)
 
 ### 数据更新与运行状态
 
@@ -46,7 +46,9 @@
 - 离线审计能力：支持 run replay、trace 输入引用校验、两次 run 的 fact/假设/模型/文字差异、chapter 复用原因、token 预算和 blocked 证据链诊断。
 - Run 审计视图：任务列表可打开证据链/计算链，查看事实、指标、快照、假设、公式版本、模型节点和产物哈希。
 - 投资回测边界：使用显式历史证券池和 point-in-time packet，禁止未来事实进入决策，只用后续价格评估固定持有期结果和交易成本。
-- 问 Codex：独立 `valuation-explain` skill 只读解释已发布 run 的事实、公式、假设和风险，支持按标的保存对话、引用、上下文哈希和版本关系。
+- 问 AI 直连：通过 DeepSeek 官方 Chat Completions API 流式解释已发布 run 的事实、公式、假设、质量评分和风险；Token 可在更新中心配置，并保存为后端私有运行时配置。
+- 按需上下文：根据问题检索财务事实、假设、模型公式和质量分项；支持跨标的检索、可选深度思考和联网搜索，网页来源会随回答保留。
+- 对话管理：历史对话按标的保存并让 A/H 共享；支持新对话、节点修改重问、轮次定位、自动滚动、Markdown 渲染，以及 Token、首字等待和输出速度统计。
 - 单一估值链路：`python -m app.cli valuation run --instrument-id <id> [--supplemental]` 依次生成 packet、judgment、模型、卡片和可重放 bundle；全部校验通过后直接发布并重建排名。
 - 多资产路径：银行、周期、稳定、券商和保险均已接入确定性质量评分、路径模型、A/H 卡片与自动发布；ETF 仍明确阻塞等待成分估值链。
 - A/H 市场级模型：同一模型可按 `A/H` 分别计算，使用当地价格、汇率、EPS、BPS、DPS 和税率，不会跨市场复用数值。
@@ -69,7 +71,8 @@
 - 后端：FastAPI、Pydantic v2、SQLAlchemy 2、Alembic
 - 数据库：SQLite（WAL）
 - 调度：独立 scheduler + 单实例 worker + 数据库任务表
-- 模型（可选）：Codex CLI `exec`，工作目录沙箱，不直接写生产数据库
+- 估值模型（可选）：Codex CLI `exec`，工作目录沙箱，不直接写生产数据库
+- 问 AI 模型：DeepSeek 官方 API，支持深度思考和服务器端联网搜索
 
 架构细节见 [docs/architecture.md](docs/architecture.md)，数据卡契约见
 `.codex/skills/value-investing/references/card-v1.2.schema.json`。
@@ -94,7 +97,7 @@
 
 ## Quick Start
 
-基础界面、数据导入、排名和行情刷新需要 Python 3.12、Node.js 22+、pnpm 11.10 和 SQLite。只有在 Web 中发起 Codex 估值时才需要已安装并登录的 Codex CLI。
+基础界面、数据导入、排名和行情刷新需要 Python 3.12、Node.js 22+、pnpm 11.10 和 SQLite。只有在 Web 中发起 Codex 估值时才需要已安装并登录的 Codex CLI；问 AI 需要在更新中心配置 DeepSeek API Token。
 
 ```bash
 pnpm run bootstrap
@@ -136,6 +139,11 @@ SQLite 历史估值版本
                                   │                   ├─ 中断后续接
                                   │                   └─ 终止并删除
                                   └─ 发布校验 → 原子发布并重算排名
+
+估值详情 → 问 AI → DeepSeek 官方 API
+                         ├─ 按需检索当前/跨标的上下文
+                         ├─ 可选深度思考与联网搜索
+                         └─ 流式 Markdown 与来源回写
 ```
 
 最新行情只改变“当前安全边际”和排名，不改写历史合理中枢。Codex 结果只有在完整性校验全部通过后才会原子发布；校验失败不会进入当前排名。暂停、中断和恢复不会重置累计执行时间；只有当前工作目录或持久会话不可用时，才会回退为新的 Codex 会话。
@@ -145,6 +153,7 @@ SQLite 历史估值版本
 - Web 开发服务器监听 `0.0.0.0`，允许同一局域网内访问；API 仍仅监听 `127.0.0.1`，浏览器请求通过 Vite 的 `/api` 代理转发。
 - 数据库、日志、归档、原始响应快照和暂存目录均被 Git 忽略。
 - 模型在 `storage/staging/` 隔离目录执行，使用 `workspace-write` 沙箱。
+- 问 AI Token 保存在被 Git 忽略的 `storage/private/` 私有文件中，接口只返回脱敏尾号。
 - Codex 会话由本机 Codex CLI 持久化；任务删除会终止对应进程组并清理任务暂存目录。
 - 新估值的必需数据或完整性校验缺失时立即终止，不发布卡片，也不修改排名。
 - 取数程序会记录每次请求、重试、换源和失败原因；超过配置体积的响应不会进入解析。

@@ -7,7 +7,7 @@
 | Process | Responsibility |
 |---|---|
 | `web` | Vue 3 ranking, valuation detail, jobs, and publication status |
-| `api` | FastAPI queries, job submission, and Ask Codex conversations |
+| `api` | FastAPI queries, job submission, and direct Ask AI conversations |
 | `scheduler` | Creates idempotent update jobs from the trading calendar |
 | `worker` | Runs quote refreshes, evidence refreshes, and valuations |
 
@@ -18,7 +18,8 @@ storage/app.db                 SQLite runtime database
 storage/source_snapshots/      content-addressed source responses
 storage/runs/                  verified publication bundles
 storage/valuation_work/       temporary valuation artifacts
-storage/explanations/          Ask Codex context and output
+storage/explain_runs/          Ask AI context, stream metrics, and output
+storage/private/               DeepSeek API token saved from the Update Center
 ```
 
 A `published` report and run are created only after packet, judgment, model, trace, card, and source snapshots pass publication verification; instrument metadata and rankings update in the same transaction.
@@ -41,13 +42,19 @@ A `published` report and run are created only after packet, judgment, model, tra
 
 Only `required_return_a`, `h_share_premium`, and `required_return_h` are used. The A-share baseline is 11.5% for banks and 9.0% for non-bank financials, stable businesses, and cyclicals; the H-share premium is 1.0%; the H-share required return is their sum. The old `required_return` assumption is ignored everywhere.
 
-These required returns are explicit market assumptions. They are not financial facts or fully itemized CAPM results. Ask Codex must say whether a value is calculated or assumed, its recorded basis, whether it is merely a policy baseline, and how it affects the result.
+These required returns are explicit market assumptions. They are not financial facts or fully itemized CAPM results. Ask AI must say whether a value is calculated or assumed, its recorded basis, whether it is merely a policy baseline, and how it affects the result.
 
-## Ask Codex
+## Ask AI
 
-Ask Codex uses the read-only `valuation-explain` skill with network disabled. It expands selected models to their `input_refs`, expands assumptions to their `evidence_refs`, and resolves macro and quote references into readable names and values.
+Ask AI connects directly to the official DeepSeek Chat Completions API without the Codex harness. Valuation jobs continue to use the Codex CLI and `value-investing` skill; the two paths are independent.
 
-Visible prose must not contain internal references or implementation field names. References remain in hidden audit fields only. Simple questions receive concise direct answers; reasonableness checks are reserved for explicit reliability questions.
+The token is saved by the Update Center into a backend-private file, and the API exposes only a masked suffix. Conversations are persisted per instrument and shared by A/H pages. Users can start a new chat, continue history, regenerate from any user node, or delete the whole conversation.
+
+Context is retrieved per question instead of injecting the full valuation package every time. Retrieval covers current-run financial facts, assumptions, model formulas, calculation outputs, quality dimensions, and scoring rules. When a question names another instrument or code, the server may attach that instrument's latest published summary.
+
+Deep thinking uses DeepSeek reasoning mode. Web search declares the server-side `deepseek_web_search` tool and lets the model decide when to search; combined deep-thinking and web-search requests use deep search. Sources remain with the answer.
+
+Answers stream as Markdown with raw HTML disabled. Visible prose must not contain internal references or implementation field names. The backend persists input/output tokens, first-token latency, and stream duration, which the UI uses for output-speed and conversation metadata.
 
 ## Runtime reset
 

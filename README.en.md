@@ -6,7 +6,7 @@
 
 # Valuation Radar
 
-Valuation Radar is a local-first value-investing research workspace centered on AI-assisted valuation, with a complete web interface. Codex-driven valuation workflows research and value individual stocks and ETFs systematically, then combine market data, risk preferences, and expected returns into multiple rankings. Valuation reasoning, supporting data, published results, and historical versions can all be inspected and traced in the web application.
+Valuation Radar is a local-first value-investing research workspace centered on AI-assisted valuation, with a complete web interface. Codex-driven valuation workflows research and value individual stocks and ETFs systematically, then combine market data, risk preferences, and expected returns into multiple rankings. Valuation reasoning, supporting data, published results, and historical versions can all be inspected and traced in the web application. The in-page **Ask AI** experience connects directly to the official DeepSeek API and supports streaming answers, deep thinking, web search, and per-instrument conversation history.
 
 The project turns valuation cards, three risk-preference rankings, and valuation reports into a queryable, auditable web application that can be refreshed on trading days.
 
@@ -24,9 +24,9 @@ Valuation Radar is built around long-term value investing: buy good companies at
 
 ![Risk-adjusted value rankings](docs/screenshots/dashboard.png)
 
-### In-page valuation details
+### In-page valuation details and Ask AI
 
-![Valuation details](docs/screenshots/valuation-detail.png)
+![Valuation details and Ask AI](docs/screenshots/valuation-detail.png)
 
 ### Data updates and runtime status
 
@@ -46,7 +46,9 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Offline audit support: run replay, trace-reference verification, fact/assumption/model/text diffs, section reuse reasons, token budgets, and blocked-run evidence-chain diagnosis.
 - Run audit views: valuation details and jobs open evidence/calculation drawers with facts, metrics, snapshots, assumptions, formula versions, model nodes, and artifact hashes.
 - Investment-backtest boundary: explicit historical universes and point-in-time packets prevent future facts from entering decisions; later prices are used only for fixed-horizon returns and costs.
-- Ask Codex: the isolated `valuation-explain` skill explains published-run facts, formulas, assumptions, and risks, with per-instrument conversation history, citations, context hashes, and version relationships.
+- Direct Ask AI: the official DeepSeek Chat Completions API streams explanations of published-run facts, formulas, assumptions, quality scores, and risks. The API token is configured in the Update Center and stored as backend-private runtime configuration.
+- On-demand context: the server retrieves financial facts, assumptions, model formulas, and quality dimensions relevant to each question, with optional cross-instrument lookup, deep thinking, and web search. Web sources are retained with the answer.
+- Conversation management: histories are stored per instrument and shared across A/H, with new chats, node-level regeneration, round navigation, auto-scroll, Markdown rendering, and token, first-token, and output-speed metrics.
 - Single valuation chain: `python -m app.cli valuation run --instrument-id <id> [--supplemental]` creates the packet, judgment, models, card, and replayable bundle, then publishes the verified result and rebuilds rankings.
 - Automatic atomic publication: report, run, instrument metadata, and rankings update in one transaction after schema, lineage, trace, and bundle verification; any failure rolls back and marks the bundle orphaned.
 - Market-scoped A/H models: the same model can compute A and H separately from local price, FX, EPS, BPS, DPS, and tax assumptions without cross-market value reuse.
@@ -70,7 +72,8 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Backend: FastAPI, Pydantic v2, SQLAlchemy 2, and Alembic
 - Database: SQLite with WAL mode
 - Scheduling: a standalone scheduler, a single-instance worker, and database-backed job tables
-- Model integration (optional): the Codex CLI `exec` command in a working-directory sandbox, with no direct writes to the production database
+- Valuation model integration (optional): the Codex CLI `exec` command in a working-directory sandbox, with no direct writes to the production database
+- Ask AI model: the official DeepSeek API, with optional deep thinking and server-side web search
 
 See [docs/en/architecture.md](docs/en/architecture.md) for architecture details and
 `.codex/skills/value-investing/references/card-v1.2.schema.json` for the
@@ -95,7 +98,7 @@ Visual styling is centralized in `apps/web/src/theme.ts` and `apps/web/src/style
 
 ## Quick Start
 
-The base UI, data import, rankings, and quote refresh require Python 3.12, Node.js 22+, pnpm 11.10, and SQLite. The Codex CLI is required only when starting a Codex valuation from the web interface.
+The base UI, data import, rankings, and quote refresh require Python 3.12, Node.js 22+, pnpm 11.10, and SQLite. The Codex CLI is required only when starting a Codex valuation from the web interface. Ask AI requires a DeepSeek API token configured in the Update Center.
 
 ```bash
 pnpm run bootstrap
@@ -137,6 +140,11 @@ after market close → scheduler → job_runs → worker
                                              │                            ├─ resume after interruption
                                              │                            └─ terminate and delete
                                              └─ publication validation → atomic publish and ranking rebuild
+
+valuation detail → Ask AI → official DeepSeek API
+                              ├─ on-demand current/cross-instrument context
+                              ├─ optional deep thinking and web search
+                              └─ streaming Markdown with retained sources
 ```
 
 Latest quotes only update the current margin of safety and rankings; they never rewrite historical fair-value anchors. Codex results enter rankings only after every integrity check passes and publication commits atomically. Pausing, interrupting, and resuming do not reset cumulative runtime; a new Codex session is used only when the working directory or persistent session is unavailable.
@@ -147,6 +155,7 @@ Latest quotes only update the current margin of safety and rankings; they never 
 - Databases, logs, archives, raw response snapshots, and staging directories are excluded from Git.
 - Model runs execute in the isolated `storage/staging/` directory with the `workspace-write` sandbox.
 - Codex sessions are persisted by the local Codex CLI. Deleting a job terminates its process group and removes the job's staging directory.
+- The Ask AI token is stored in the Git-ignored `storage/private/` directory; API responses expose only a masked suffix.
 - A new valuation stops immediately when required data or integrity checks fail; no card is published and rankings remain unchanged.
 - Collection records every request, retry, fallback, and failure. Responses above the configured byte limit are rejected before parsing.
 - The application has no built-in authentication and should be used only in a local development environment. Do not expose it to the public internet.

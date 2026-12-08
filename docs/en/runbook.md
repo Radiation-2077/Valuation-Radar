@@ -66,6 +66,22 @@ storage/source_snapshots/
 
 If Tencent is unavailable, the worker tries the approved Sina price fallback only for missing listings. The fallback does not invent PE/PB fields. Use `attempt_ids` in the job details to trace retries and fallback decisions.
 
+## Configure Ask AI
+
+Open **Update Center** and configure the token in **DeepSeek API direct connection**. Changes apply to the next Ask AI request without restarting the API.
+
+```bash
+curl -s http://127.0.0.1:8000/api/v1/ai-settings/deepseek
+```
+
+The response exposes only `configured`, `token_hint`, the model, and timestamps; it never returns the full token. The token file is stored at:
+
+```text
+storage/private/deepseek.json
+```
+
+Ask AI supports streaming Markdown, deep thinking, web search, on-demand context, cross-instrument lookup, history, and node-level regeneration. New answers record input/output tokens, first-token latency, and output speed. Without a token, the panel falls back to the Codex conversation path.
+
 ## Re-value with Codex
 
 Select **Request Codex re-valuation** in the valuation details. When data, models, the card, and the publication bundle all pass validation, the valuation is published directly and rankings are rebuilt; failures leave the previous ranking intact.

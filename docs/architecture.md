@@ -7,7 +7,7 @@
 | 进程 | 职责 |
 |---|---|
 | `web` | Vue 3 单页应用，展示排名、估值详情、任务和发布状态 |
-| `api` | FastAPI，负责查询、任务投递和问 Codex 对话 |
+| `api` | FastAPI，负责查询、任务投递和问 AI 直连对话 |
 | `scheduler` | 按交易日历创建幂等更新任务 |
 | `worker` | 执行行情刷新、资料更新和估值任务 |
 
@@ -23,7 +23,8 @@
   storage/source_snapshots/   原始响应，按 SHA-256 寻址
   storage/runs/               publication bundle
   storage/valuation_work/     估值过程中的临时产物
-  storage/explanations/       问 Codex 上下文和输出
+  storage/explain_runs/       问 AI 上下文、流式指标和输出
+  storage/private/            更新中心保存的 DeepSeek API Token
 ```
 
 数据库是查询事实源。估值结果只有在完整 publication bundle 校验通过后，才会原子创建 `published` 报告和 run，并同步更新标的资料与排名。
@@ -33,9 +34,9 @@
 `instrument_data_refresh` 只采集和写入数据，不创建估值候选：
 
 1. 更新行情。
-2. 更新财务报表、分红、估值历史、港股 PB 历史和银行公告。
+2. 按 A/H 市场更新财务报表、业务资料、分红、估值历史、港股 PB 历史和银行公告，并执行财务事实交叉校验。
 3. 更新宏观利率与汇率。
-4. 记录 attempt、原始 snapshot、错误码和来源状态。
+4. 记录 attempt、原始 snapshot、错误码和来源状态；数据不足时可自动创建有次数上限的重试任务。
 5. 不运行 judgment、模型、卡片或排名。
 
 ## 估值任务
@@ -75,15 +76,19 @@ ETF 仍由 worker 明确阻塞为 `unsupported_path`。
 
 市场必要回报率只使用 `required_return_a`、`h_share_premium` 和 `required_return_h`。A 股基线按资产类型区分：银行为 11.5%，非银金融、稳定型和周期型为 9.0%；H 股市场溢价为 1.0%，H 股必要回报率必须等于两者之和。旧字段 `required_return` 不参与模型、校验或解释。
 
-上述必要回报率是显式市场假设，不是财报事实，也不是逐项 CAPM 精算结果。问 Codex 必须说明它是计算值还是假设、记录的选择依据、是否只是保守基线或行业典型值，以及它作为 PB-ROE 中的 `r` 如何影响结果。
+上述必要回报率是显式市场假设，不是财报事实，也不是逐项 CAPM 精算结果。问 AI 必须说明它是计算值还是假设、记录的选择依据、是否只是保守基线或行业典型值，以及它作为 PB-ROE 中的 `r` 如何影响结果。
 
-## 问 Codex
+## 问 AI
 
-问 Codex 使用 `.codex/skills/valuation-explain`，只读取当前已发布 run 的冻结证据。执行环境禁用网络。
+问 AI 使用 DeepSeek 官方 Chat Completions API 直连，不经过 Codex harness。估值任务仍使用 Codex CLI 和 `value-investing` skill，两条链路相互独立。
 
-上下文会默认选择主模型及其节点，自动展开模型 `input_refs`、assumption 的 `evidence_refs`，并把 macro/quote 引用解析成可读指标和值。审计引用仍保留，但正文不得出现内部 ID。
+Token 通过更新中心保存到后端私有文件，接口只返回脱敏尾号。对话按标的持久化，同一标的的 A/H 页面共享历史；用户可新建对话、继续历史、从任一用户节点修改重问，并删除整组对话。
 
-回答必须先直接回答问题，再给必要依据。简单问题使用短段回答；只有用户询问“合理吗/可靠吗”时才输出合理性检查。`refs` 只作为隐藏审计字段，正文禁止出现 `fact:`、`model:`、`assumption:`、`context` 等实现名称。无确定性 simulation 的 what-if 计算不受支持。
+上下文按问题检索，而不是每次注入整份估值包。检索范围包括当前 run 的财务事实、假设、模型公式、计算结果、质量分项和评分规则；问题提到其他标的名称或代码时，会按需附加对方最新已发布估值摘要。最终聊天上下文有独立 token 上限。
+
+深度思考开启时使用 DeepSeek reasoning 模式；联网搜索开启时声明 `deepseek_web_search` 服务端工具，模型自行决定是否搜索，来源随回答保留。两者同时开启时使用深度搜索。
+
+回答采用流式 Markdown，禁止原始 HTML。正文不得出现 `fact:`、`model:`、`assumption:` 等内部引用。服务端持久化输入/输出 Token、首字等待和流式输出时长，前端据此显示输出速度，并提供自动滚动、轮次导航和节点重问。
 
 ## 运行时重置
 
