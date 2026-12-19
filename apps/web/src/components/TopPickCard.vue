@@ -32,7 +32,7 @@ const bandType = (band: string): "success" | "info" | "warning" | "error" => {
   >
     <span class="top-rank">0{{ position }}</span>
     <NTag
-      class="top-band"
+      :class="['top-band', `top-band--${bandType(item.score.band)}`]"
       :type="bandType(item.score.band)"
       size="small"
       :bordered="false"

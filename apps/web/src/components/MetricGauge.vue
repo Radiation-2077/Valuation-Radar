@@ -5,6 +5,7 @@ import { init, use, type ECharts } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
+import { CHART_COLORS } from "@/lib/chart-colors";
 import { chartThemeColors, observeChartTheme } from "@/lib/chart-theme";
 
 use([GaugeChart, TooltipComponent, CanvasRenderer]);
@@ -26,16 +27,15 @@ let stopThemeObserver: (() => void) | undefined;
 
 function render() {
   const theme = chartThemeColors();
-  const progressColor =
-    props.color === "#57d6b1"
-      ? theme.accent
-      : props.color === "#e8b86d"
-        ? theme.warm
-        : props.color === "#ee8c78"
-          ? theme.red
-          : props.color === "#80c7ff"
-            ? theme.blue
-            : props.color ?? theme.accent;
+  const themeColorByChartColor: Record<string, string> = {
+    [CHART_COLORS.green]: theme.green,
+    [CHART_COLORS.gold]: theme.warm,
+    [CHART_COLORS.red]: theme.red,
+    [CHART_COLORS.blue]: theme.blue,
+  };
+  const progressColor = props.color
+    ? themeColorByChartColor[props.color] ?? props.color
+    : theme.accent;
   chart?.setOption({
     series: [
       {

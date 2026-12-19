@@ -35,7 +35,7 @@ function render() {
           value: item.height,
           itemStyle: {
             color: theme.blue,
-            opacity: item.highlight ? 1 : 0.38,
+            opacity: item.highlight ? 1 : 0.56,
             borderRadius: [6, 6, 0, 0],
           },
         })),

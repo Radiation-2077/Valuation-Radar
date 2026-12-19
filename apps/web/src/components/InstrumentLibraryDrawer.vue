@@ -16,7 +16,12 @@ import {
   NText,
   useMessage,
 } from "naive-ui";
-import { ArchiveOutline, RefreshOutline, TrashOutline } from "@vicons/ionicons5";
+import {
+  ArchiveOutline,
+  RefreshOutline,
+  SearchOutline,
+  TrashOutline,
+} from "@vicons/ionicons5";
 import { computed, ref, watch } from "vue";
 
 import {
@@ -45,19 +50,52 @@ const message = useMessage();
 const queryClient = useQueryClient();
 const purgeTarget = ref<Instrument | null>(null);
 const purgeConfirmation = ref("");
+const searchQuery = ref("");
 const query = useQuery<InstrumentList>({
   queryKey: ["instruments"],
   queryFn: fetchInstruments,
   enabled: computed(() => props.show),
   staleTime: 5_000,
 });
-const instruments = computed(() =>
+const allInstruments = computed(() =>
   [...(query.data.value?.items ?? [])].sort(
     (left, right) =>
       Number(Boolean(left.archived_at)) - Number(Boolean(right.archived_at)) ||
       left.name.localeCompare(right.name, "zh-CN"),
   ),
 );
+const searchTerms = computed(() =>
+  searchQuery.value
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean),
+);
+const instruments = computed(() => {
+  const terms = searchTerms.value;
+  if (!terms.length) return allInstruments.value;
+  return allInstruments.value.filter((instrument) => {
+    const haystack = [
+      instrument.name,
+      instrument.asset_type === "etf" ? "ETF" : "股票",
+      instrument.path,
+      pathLabels[instrument.path] ?? instrument.path,
+      instrument.industry,
+      instrument.archived_at ? "已归档" : "当前",
+      instrument.archive_reason,
+      ...instrument.markets,
+      ...instrument.listings.flatMap((listing) => [
+        listing.market,
+        marketLabels[listing.market] ?? listing.market,
+        listing.code,
+      ]),
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+});
 const activeCount = computed(
   () => instruments.value.filter((instrument) => !instrument.archived_at).length,
 );
@@ -106,7 +144,10 @@ const purgeMutation = useMutation({
 watch(
   () => props.show,
   (show) => {
-    if (show) void query.refetch();
+    if (show) {
+      searchQuery.value = "";
+      void query.refetch();
+    }
   },
 );
 
@@ -147,6 +188,18 @@ function confirmPurge() {
           “删除”会将标的移出榜单并停止后续更新，历史估值仍可恢复。彻底删除不可恢复。
         </NAlert>
 
+        <NInput
+          v-model:value="searchQuery"
+          class="instrument-library-search"
+          clearable
+          placeholder="搜索名称、代码、市场、行业或路径"
+          :input-props="{ 'aria-label': '搜索标的' }"
+        >
+          <template #prefix>
+            <NIcon :component="SearchOutline" />
+          </template>
+        </NInput>
+
         <NSpace align="center" :size="8">
           <NTag size="small" :bordered="false">当前 {{ activeCount }}</NTag>
           <NTag size="small" :bordered="false" type="warning">已归档 {{ archivedCount }}</NTag>
@@ -164,7 +217,10 @@ function confirmPurge() {
         <NAlert v-else-if="query.isError.value" type="error" :bordered="false">
           {{ query.error.value?.message }}
         </NAlert>
-        <NEmpty v-else-if="!instruments.length" description="标的库还是空的" />
+        <NEmpty
+          v-else-if="!instruments.length"
+          :description="searchTerms.length ? '没有找到匹配的标的' : '标的库还是空的'"
+        />
 
         <div v-else class="instrument-library-list">
           <article

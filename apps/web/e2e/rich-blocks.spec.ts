@@ -323,7 +323,7 @@ test("renders cyclical position and cross-market premium decomposition", async (
   );
   await expect(page.locator(".premium-donut-chart")).toHaveAttribute(
     "data-border-color",
-    "rgba(255, 255, 255, 0.88)",
+    "#faf9f5",
   );
   await expect(page.getByText("历史结构性区间", { exact: true }).last()).toBeVisible();
   await expect(

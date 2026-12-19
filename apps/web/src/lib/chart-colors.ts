@@ -1,23 +1,32 @@
 export const CHART_COLORS = {
-  green: "#57d6b1",
-  blue: "#80c7ff",
-  purple: "#b8a1ff",
-  gold: "#e8b86d",
-  red: "#ee8c78",
+  green: "#78c7a8",
+  blue: "#73b0e2",
+  purple: "#a994e0",
+  gold: "#e3b75f",
+  red: "#e97f6d",
 } as const;
 
 export const POSITION_TIER_COLORS = [
-  CHART_COLORS.green,
+  "#d97757",
   CHART_COLORS.blue,
   CHART_COLORS.gold,
+  CHART_COLORS.green,
 ] as const;
+
+export const RETURN_SOURCE_COLORS = {
+  dividend: "#78c7a8",
+  growth: "#e7a86c",
+  valuation: "#e3b75f",
+  fx: "#a994e0",
+  negative: "#e97f6d",
+} as const;
 
 export function segmentTooltip() {
   return {
     trigger: "item" as const,
-    backgroundColor: "#0c1c2a",
-    borderColor: "rgba(158,190,210,.25)",
-    textStyle: { color: "#dce7ef" },
+    backgroundColor: "#1f1e1d",
+    borderColor: "rgba(250,249,245,.18)",
+    textStyle: { color: "#faf9f5" },
   };
 }
 
@@ -25,10 +34,10 @@ export function segmentEmphasis() {
   return {
     focus: "series" as const,
     itemStyle: {
-      borderColor: "#dce7ef",
+      borderColor: "#faf9f5",
       borderWidth: 2,
       shadowBlur: 14,
-      shadowColor: "rgba(220, 231, 239, 0.42)",
+      shadowColor: "rgba(250, 249, 245, 0.32)",
     },
   };
 }
@@ -40,10 +49,12 @@ export function segmentBlur() {
 }
 
 export function returnSourceColor(label: string, fallback: string): string {
-  if (label.includes("股息")) return CHART_COLORS.green;
-  if (label.includes("增长")) return CHART_COLORS.blue;
+  if (label.includes("股息")) return RETURN_SOURCE_COLORS.dividend;
+  if (label.includes("增长")) return RETURN_SOURCE_COLORS.growth;
   if (label.includes("估值")) {
-    return /[−-]/.test(label) ? CHART_COLORS.red : CHART_COLORS.gold;
+    return /[−-]/.test(label)
+      ? RETURN_SOURCE_COLORS.negative
+      : RETURN_SOURCE_COLORS.valuation;
   }
   return fallback;
 }

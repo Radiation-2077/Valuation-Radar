@@ -356,93 +356,118 @@ function rowProps(row: RankingItem) {
 
 <template>
   <NSpace vertical class="dashboard-stack" :size="24">
-    <NSpace vertical :size="8">
-      <NTag
-        v-if="query.data.value?.freshness.stale_units"
-        class="dashboard-stale-tag"
-        type="warning"
-        :bordered="false"
-      >
-        {{ query.data.value.freshness.stale_units }} 条估值超过
-        {{ query.data.value.freshness.stale_after_days }} 天
-      </NTag>
-      <NH1 class="dashboard-title">风险调整后的性价比</NH1>
-    </NSpace>
-
-    <NSpace class="toolbar" align="center" justify="space-between" :wrap="true" :size="8">
-      <ProfileSwitcher :model-value="profile" @update:model-value="selectProfile" />
-      <NSpace :size="8">
-        <NButton size="medium" secondary @click="addInstrumentOpen = true">
-          <template #icon>
-            <NIcon :component="AddOutline" />
-          </template>
-          添加标的
-        </NButton>
-        <NButton size="medium" secondary @click="instrumentLibraryOpen = true">
-          <template #icon>
-            <NIcon :component="LibraryOutline" />
-          </template>
-          标的库
-        </NButton>
-        <NPopover
-          v-model:show="filtersOpen"
-          trigger="click"
-          placement="bottom-end"
-          :width="340"
+    <div class="dashboard-hero">
+      <div class="dashboard-hero-main">
+        <div class="dashboard-title-row">
+          <NH1 class="dashboard-title">性价比 Top3</NH1>
+          <NTag
+            v-if="query.data.value?.freshness.stale_units"
+            class="dashboard-stale-tag"
+            type="warning"
+            :bordered="false"
+          >
+            {{ query.data.value.freshness.stale_units }} 条估值超过
+            {{ query.data.value.freshness.stale_after_days }} 天
+          </NTag>
+        </div>
+        <NSpace
+          v-if="query.data.value"
+          class="dashboard-meta"
+          align="center"
+          :size="8"
+          :wrap="true"
         >
-          <template #trigger>
-            <NButton
-              size="medium"
-              secondary
-              :aria-expanded="filtersOpen"
-            >
-              <template #icon>
-                <NIcon :component="FunnelOutline" />
-              </template>
-              筛选
-              <NTag v-if="activeFilterCount" size="tiny" :bordered="false">
-                {{ activeFilterCount }}
-              </NTag>
-            </NButton>
-          </template>
-          <NSpace class="filter-popover" vertical :size="12">
-            <NFormItem label="市场" :show-feedback="false">
-              <NSelect
-                v-model:value="market"
-                :options="marketOptions"
-                clearable
-                placeholder="全部市场"
-              />
-            </NFormItem>
-            <NFormItem label="估值路径" :show-feedback="false">
-              <NSelect
-                v-model:value="path"
-                :options="pathOptions"
-                clearable
-                placeholder="全部路径"
-              />
-            </NFormItem>
-            <NFormItem label="行业" :show-feedback="false">
-              <NSelect
-                v-model:value="industry"
-                :options="industryOptions"
-                clearable
-                filterable
-                placeholder="全部行业"
-              />
-            </NFormItem>
-            <NButton
-              v-if="activeFilterCount"
-              block
-              tertiary
-              @click="clearFilters"
-            >
-              清除筛选
-            </NButton>
-          </NSpace>
-        </NPopover>
+          <NTag :bordered="false">
+            {{ query.data.value.profile_label }} ·
+            {{ query.data.value.profile_description }}
+          </NTag>
+          <NTag :bordered="false">
+            边际 {{ formatPercent(query.data.value.profile_weights.margin * 100, 0) }}
+            · 收益 {{ formatPercent(query.data.value.profile_weights.base * 100, 0) }}
+            · 抗跌 {{ formatPercent(query.data.value.profile_weights.risk * 100, 0) }}
+            · 稳定 {{ formatPercent(query.data.value.profile_weights.stability * 100, 0) }}
+          </NTag>
+          <NTag :bordered="false">
+            算法 {{ query.data.value.algorithm_version }}
+          </NTag>
+        </NSpace>
+      </div>
+
+      <NSpace class="toolbar" align="center" :wrap="true" :size="8">
+        <ProfileSwitcher :model-value="profile" @update:model-value="selectProfile" />
+        <NSpace :size="8" :wrap="true">
+          <NButton size="medium" secondary @click="addInstrumentOpen = true">
+            <template #icon>
+              <NIcon :component="AddOutline" />
+            </template>
+            添加标的
+          </NButton>
+          <NButton size="medium" secondary @click="instrumentLibraryOpen = true">
+            <template #icon>
+              <NIcon :component="LibraryOutline" />
+            </template>
+            标的库
+          </NButton>
+          <NPopover
+            v-model:show="filtersOpen"
+            trigger="click"
+            placement="bottom-end"
+            :width="340"
+          >
+            <template #trigger>
+              <NButton
+                size="medium"
+                secondary
+                :aria-expanded="filtersOpen"
+              >
+                <template #icon>
+                  <NIcon :component="FunnelOutline" />
+                </template>
+                筛选
+                <NTag v-if="activeFilterCount" size="tiny" :bordered="false">
+                  {{ activeFilterCount }}
+                </NTag>
+              </NButton>
+            </template>
+            <NSpace class="filter-popover" vertical :size="12">
+              <NFormItem label="市场" :show-feedback="false">
+                <NSelect
+                  v-model:value="market"
+                  :options="marketOptions"
+                  clearable
+                  placeholder="全部市场"
+                />
+              </NFormItem>
+              <NFormItem label="估值路径" :show-feedback="false">
+                <NSelect
+                  v-model:value="path"
+                  :options="pathOptions"
+                  clearable
+                  placeholder="全部路径"
+                />
+              </NFormItem>
+              <NFormItem label="行业" :show-feedback="false">
+                <NSelect
+                  v-model:value="industry"
+                  :options="industryOptions"
+                  clearable
+                  filterable
+                  placeholder="全部行业"
+                />
+              </NFormItem>
+              <NButton
+                v-if="activeFilterCount"
+                block
+                tertiary
+                @click="clearFilters"
+              >
+                清除筛选
+              </NButton>
+            </NSpace>
+          </NPopover>
+        </NSpace>
       </NSpace>
-    </NSpace>
+    </div>
 
     <NSpin v-if="query.isPending.value" size="large" />
     <NAlert v-else-if="query.isError.value" type="error" title="排名暂时不可用">
@@ -462,40 +487,20 @@ function rowProps(row: RankingItem) {
           vertical
           :size="20"
         >
-      <NCard class="top3-card">
-        <NSpace vertical :size="20">
-          <NSpace class="card-heading" align="center" justify="space-between" :wrap="true">
-            <NH2>性价比Top3</NH2>
-            <NSpace align="center" :size="8" :wrap="true">
-              <NTag :bordered="false">
-                {{ query.data.value.profile_label }} ·
-                {{ query.data.value.profile_description }}
-              </NTag>
-              <NTag :bordered="false">
-                边际 {{ formatPercent(query.data.value.profile_weights.margin * 100, 0) }}
-                · 收益 {{ formatPercent(query.data.value.profile_weights.base * 100, 0) }}
-                · 抗跌 {{ formatPercent(query.data.value.profile_weights.risk * 100, 0) }}
-                · 稳定 {{ formatPercent(query.data.value.profile_weights.stability * 100, 0) }}
-              </NTag>
-              <NTag :bordered="false">
-                算法 {{ query.data.value.algorithm_version }}
-              </NTag>
-            </NSpace>
-          </NSpace>
-          <NEmpty
-            v-if="!query.data.value.top_three.length"
-            description="当前市场没有主榜标的，请查看下方 ETF 独立观察"
-          />
-          <NGrid v-else responsive="screen" class="top-picks-grid" cols="1 m:3">
-            <NGridItem
-              v-for="(item, index) in query.data.value.top_three"
-              :key="item.valuation_market_id"
-            >
-              <TopPickCard :item="item" :position="index + 1" @select="openValuation" />
-            </NGridItem>
-          </NGrid>
-        </NSpace>
-      </NCard>
+      <section class="top3-card">
+        <NEmpty
+          v-if="!query.data.value.top_three.length"
+          description="当前市场没有主榜标的，请查看下方 ETF 独立观察"
+        />
+        <NGrid v-else responsive="screen" class="top-picks-grid" cols="1 m:3">
+          <NGridItem
+            v-for="(item, index) in query.data.value.top_three"
+            :key="item.valuation_market_id"
+          >
+            <TopPickCard :item="item" :position="index + 1" @select="openValuation" />
+          </NGridItem>
+        </NGrid>
+      </section>
 
       <NCard class="analysis-card">
         <NSpace vertical :size="20">

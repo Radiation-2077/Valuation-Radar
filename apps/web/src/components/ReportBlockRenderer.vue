@@ -49,6 +49,7 @@ import {
   tableHeaders,
   tableRows,
 } from "@/lib/report-detail";
+import { CHART_COLORS, RETURN_SOURCE_COLORS } from "@/lib/chart-colors";
 import { triggerTypeLabel } from "@/lib/position-tiers";
 import { formatPercent } from "@/lib/format";
 import type {
@@ -123,10 +124,10 @@ function gaugeDisplay(item: Record<string, unknown>): string {
 }
 
 function gaugeColor(tone: string): string {
-  if (tone === "acc") return "#57d6b1";
-  if (tone === "warn") return "#e8b86d";
-  if (tone === "neg") return "#ee8c78";
-  return "#80c7ff";
+  if (tone === "acc") return CHART_COLORS.green;
+  if (tone === "warn") return CHART_COLORS.gold;
+  if (tone === "neg") return CHART_COLORS.red;
+  return CHART_COLORS.blue;
 }
 
 function gridPairsScoresWithTable(block: ReportDetailBlock): boolean {
@@ -250,17 +251,17 @@ function returnStackProps(block: ReportDetailBlock): Array<{
     0,
   ) || 1;
   const colors: Record<string, string> = {
-    dividend: "#57d6b1",
-    growth: "#80c7ff",
-    valuation: "#e8b86d",
-    fx: "#b8a1ff",
+    dividend: RETURN_SOURCE_COLORS.dividend,
+    growth: RETURN_SOURCE_COLORS.growth,
+    valuation: RETURN_SOURCE_COLORS.valuation,
+    fx: RETURN_SOURCE_COLORS.fx,
   };
   return items.map((item) => {
     const value = numberValue(item.value_pct) ?? 0;
     return {
       label: `${itemString(item, "label")} ${value >= 0 ? "+" : ""}${formatPercent(value)}`,
       width: (Math.abs(value) / absoluteTotal) * 100,
-      color: colors[itemString(item, "source")] ?? "#80c7ff",
+      color: colors[itemString(item, "source")] ?? RETURN_SOURCE_COLORS.growth,
       valuePct: value,
     };
   });
@@ -276,16 +277,16 @@ function premiumDonutProps(block: ReportDetailBlock): {
 } {
   const items = blockObjects(block, "items");
   const colors: Record<string, string> = {
-    blue: "#80c7ff",
-    gold: "#e8b86d",
-    green: "#57d6b1",
-    red: "#ee8c78",
+    blue: CHART_COLORS.blue,
+    gold: CHART_COLORS.gold,
+    green: CHART_COLORS.green,
+    red: CHART_COLORS.red,
   };
   let start = 0;
   const stops = items.map((item) => {
     const share = numberValue(item.share_pct) ?? 0;
     const end = Math.min(100, start + share);
-    const stop = `${colors[itemString(item, "tone")] ?? "#80c7ff"} ${start}% ${end}%`;
+    const stop = `${colors[itemString(item, "tone")] ?? CHART_COLORS.blue} ${start}% ${end}%`;
     start = end;
     return stop;
   });
@@ -358,6 +359,7 @@ function arrayValue<T>(value: unknown): T[] {
     <NAlert
       v-else-if="block.type === 'callout'"
       :type="calloutType(blockText(block, 'tone'))"
+      :class="`report-callout report-callout--${calloutType(blockText(block, 'tone'))}`"
       :bordered="false"
     >
       <template #header>
@@ -442,7 +444,7 @@ function arrayValue<T>(value: unknown): T[] {
           :percentage="scoreWidth(item)"
           :height="7"
           :show-indicator="false"
-          :color="itemString(item, 'tone') === 'negative' ? '#e8b86d' : '#57d6b1'"
+          :color="itemString(item, 'tone') === 'negative' ? CHART_COLORS.gold : CHART_COLORS.green"
         />
         <strong>{{ scoreText(item) }}</strong>
       </div>

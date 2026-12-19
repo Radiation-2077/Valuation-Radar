@@ -33,7 +33,7 @@ function render() {
     A: theme.blue,
     B: theme.warm,
     C: theme.red,
-    D: "#9a7880",
+    D: theme.purple,
   };
   chart.setOption({
     animationDuration: 500,
@@ -82,17 +82,17 @@ function render() {
         symbolSize: (value: ScatterDatum) =>
           11 + Math.max(0, Math.min(9, (value[2].safety_margin_pct ?? 0) / 5)),
         itemStyle: {
-          opacity: 0.88,
+          opacity: 1,
           borderColor: theme.labelBackground,
           borderWidth: 2,
           color: (params: { data: ScatterDatum }) =>
-            bandColors[params.data[2].score.band] ?? "#80c7ff",
+            bandColors[params.data[2].score.band] ?? theme.blue,
         },
         label: {
           show: true,
           position: "top",
           distance: 6,
-          color: theme.text,
+          color: theme.muted,
           fontSize: 11,
           formatter: (params: { data: ScatterDatum }) =>
             `${params.data[2].name}${params.data[2].market}`,

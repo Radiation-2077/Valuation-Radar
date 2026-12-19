@@ -66,7 +66,7 @@ function render() {
       blur: segmentBlur(),
       label: {
         show: item.width >= 12,
-        color: "#07131f",
+        color: "#141413",
         fontSize: 12,
         fontWeight: 600,
         lineHeight: 16,

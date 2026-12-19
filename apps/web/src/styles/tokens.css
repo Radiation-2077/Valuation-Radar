@@ -1,36 +1,72 @@
 :root {
   color-scheme: dark;
   font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --ui-bg: #07131f;
-  --ui-surface: rgba(13, 32, 48, 0.84);
-  --ui-line: rgba(158, 190, 210, 0.16);
-  --ui-muted: #8296a5;
-  --ui-accent: #57d6b1;
-  --ui-warm: #e8b86d;
-  --ui-red: #ee8c78;
-  --ui-overlay: #0a1824;
-  --ui-on-overlay: #f3f8fb;
-  --ui-text-strong: #e0eef6;
-  --ui-chart-muted: #a9bac6;
-  --ui-chart-label-bg: rgba(7, 19, 31, 0.92);
-  --ui-chart-label-text: #dce7ef;
-  --ui-gauge-track: rgba(158, 190, 210, 0.14);
-  --ui-chart-track: rgba(158, 190, 210, 0.14);
-  --cycle-peak: #ee8c78;
-  --cycle-trough: #57d6b1;
-  --cycle-peak-text: #ee8c78;
-  --cycle-trough-text: #57d6b1;
-  --cycle-point: #57d6b1;
-  --cycle-guide: rgba(220, 238, 255, 0.5);
-  --ui-table-surface: rgba(255, 255, 255, 0.012);
-  --ui-glow-a: rgba(87, 214, 177, 0.09);
-  --ui-glow-b: rgba(128, 199, 255, 0.05);
+  --font-editorial-serif:
+    "Noto Serif Display", "Noto Serif CJK SC", "Noto Serif SC",
+    "Source Han Serif SC", "Songti SC", Georgia, serif;
+  --ui-bg: #141413;
+  --ui-surface: #1a1918;
+  --ui-surface-raised: #1f1e1d;
+  --ui-surface-overlay: #262624;
+  --ui-card-header: #2a2926;
+  --ui-card-border: rgba(250, 249, 245, 0.24);
+  --ui-input-surface: #1f1e1d;
+  --ui-line: rgba(250, 249, 245, 0.15);
+  --ui-line-strong: rgba(250, 249, 245, 0.24);
+  --ui-line-subtle: rgba(250, 249, 245, 0.09);
+  --ui-muted: #b0aea5;
+  --ui-subtle: #87867f;
+  --ui-accent: #d97757;
+  --ui-accent-hover: #e28a6b;
+  --ui-accent-pressed: #c6613f;
+  --ui-on-accent: #141413;
+  --ui-success: #70cfa7;
+  --ui-info: #8caecb;
+  --ui-warm: #d3ae78;
+  --ui-red: #df8172;
+  --ui-purple: #b1aac6;
+  --ui-overlay: #262624;
+  --ui-on-overlay: #faf9f5;
+  --ui-text-strong: #faf9f5;
+  --ui-chart-accent: #d97757;
+  --ui-chart-green: #78c7a8;
+  --ui-chart-blue: #73b0e2;
+  --ui-chart-purple: #a994e0;
+  --ui-chart-gold: #e3b75f;
+  --ui-chart-red: #e97f6d;
+  --ui-chart-neutral: #8e8c85;
+  --lifecycle-decline: #d17a96;
+  --lifecycle-decline-text: #dd91a8;
+  --ui-chart-muted: #b0aea5;
+  --ui-chart-label-bg: rgba(31, 30, 29, 0.96);
+  --ui-chart-label-text: #faf9f5;
+  --ui-gauge-track: rgba(250, 249, 245, 0.12);
+  --ui-chart-track: rgba(250, 249, 245, 0.11);
+  --cycle-peak: var(--ui-chart-red);
+  --cycle-trough: var(--ui-chart-green);
+  --cycle-peak-text: var(--ui-chart-red);
+  --cycle-trough-text: var(--ui-chart-green);
+  --cycle-point: var(--ui-chart-accent);
+  --cycle-guide: rgba(250, 249, 245, 0.42);
+  --ui-table-surface: rgba(250, 249, 245, 0.025);
+  --ui-glow-a: rgba(217, 119, 87, 0.045);
+  --ui-glow-b: rgba(235, 201, 183, 0.018);
+  --brand-logo-surface-start: #262624;
+  --brand-logo-surface-end: #191817;
+  --brand-logo-border: rgba(217, 119, 87, 0.54);
+  --brand-logo-radar: rgba(235, 201, 183, 0.36);
+  --brand-logo-sweep: rgba(217, 119, 87, 0.13);
+  --brand-logo-value-start: #d97757;
+  --brand-logo-value-end: #ebc9b7;
+  --brand-logo-signal: #f5f4ed;
+  --brand-logo-signal-stroke: #faf9f5;
+  --brand-logo-signal-glow: rgba(235, 201, 183, 0.24);
   --radius-xs: 6px;
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 18px;
   --radius-pill: 999px;
-  --shadow-card: 0 22px 70px rgba(0, 0, 0, 0.18);
+  --shadow-card: none;
   --content-width: 1380px;
   --space-page: 24px;
   --space-section: 20px;
@@ -39,31 +75,64 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --ui-bg: #eef4f7;
-  --ui-surface: rgba(255, 255, 255, 0.88);
-  --ui-line: rgba(38, 73, 91, 0.16);
-  --ui-muted: #728692;
-  --ui-accent: #0e9f7d;
-  --ui-warm: #b77a1f;
-  --ui-red: #c45645;
-  --ui-overlay: #ffffff;
-  --ui-on-overlay: #172833;
-  --ui-text-strong: #20343f;
-  --ui-chart-muted: #3f5966;
-  --ui-chart-label-bg: rgba(255, 255, 255, 0.96);
-  --ui-chart-label-text: #172833;
-  --ui-gauge-track: rgba(38, 73, 91, 0.12);
-  --ui-chart-track: rgba(38, 73, 91, 0.12);
-  --cycle-peak: #ed9a8b;
-  --cycle-trough: #79d1ad;
-  --cycle-peak-text: #bf5b49;
-  --cycle-trough-text: #168264;
-  --cycle-point: #0e9f7d;
-  --cycle-guide: rgba(38, 73, 91, 0.34);
-  --ui-table-surface: rgba(255, 255, 255, 0.62);
-  --ui-glow-a: rgba(14, 159, 125, 0.1);
-  --ui-glow-b: rgba(52, 120, 200, 0.08);
-  --shadow-card: 0 18px 48px rgba(44, 76, 92, 0.1);
+  --ui-bg: #f1efe8;
+  --ui-surface: #faf9f5;
+  --ui-surface-raised: #fffefa;
+  --ui-surface-overlay: #fffefa;
+  --ui-card-header: #ebe4d7;
+  --ui-card-border: rgba(70, 60, 48, 0.28);
+  --ui-input-surface: #fffefa;
+  --ui-line: rgba(70, 60, 48, 0.13);
+  --ui-line-strong: rgba(70, 60, 48, 0.22);
+  --ui-line-subtle: rgba(70, 60, 48, 0.075);
+  --ui-muted: #67625b;
+  --ui-subtle: #938e85;
+  --ui-accent: #a94d31;
+  --ui-accent-hover: #b85f3f;
+  --ui-accent-pressed: #913f27;
+  --ui-on-accent: #ffffff;
+  --ui-success: #137e60;
+  --ui-info: #3677b5;
+  --ui-warm: #9b6a20;
+  --ui-red: #b95042;
+  --ui-purple: #7568b8;
+  --ui-overlay: #fffefa;
+  --ui-on-overlay: #2b2824;
+  --ui-text-strong: #2b2824;
+  --ui-chart-accent: #d97757;
+  --ui-chart-green: #5db99c;
+  --ui-chart-blue: #5e9ed8;
+  --ui-chart-purple: #8f83d4;
+  --ui-chart-gold: #d1a451;
+  --ui-chart-red: #dd7967;
+  --ui-chart-neutral: #98938b;
+  --lifecycle-decline: #b65f7d;
+  --lifecycle-decline-text: #9e4e69;
+  --ui-chart-muted: #67625b;
+  --ui-chart-label-bg: rgba(255, 253, 249, 0.97);
+  --ui-chart-label-text: #2b2824;
+  --ui-gauge-track: rgba(70, 60, 48, 0.10);
+  --ui-chart-track: rgba(70, 60, 48, 0.10);
+  --cycle-peak: var(--ui-chart-red);
+  --cycle-trough: var(--ui-chart-green);
+  --cycle-peak-text: #a54839;
+  --cycle-trough-text: #0f7058;
+  --cycle-point: var(--ui-chart-accent);
+  --cycle-guide: rgba(70, 60, 48, 0.30);
+  --ui-table-surface: rgba(255, 253, 249, 0.7);
+  --ui-glow-a: rgba(169, 77, 49, 0.07);
+  --ui-glow-b: rgba(235, 201, 183, 0.18);
+  --shadow-card: none;
+  --brand-logo-surface-start: #fffefa;
+  --brand-logo-surface-end: #f0eee6;
+  --brand-logo-border: rgba(169, 77, 49, 0.52);
+  --brand-logo-radar: rgba(94, 93, 89, 0.38);
+  --brand-logo-sweep: rgba(169, 77, 49, 0.12);
+  --brand-logo-value-start: #a94d31;
+  --brand-logo-value-end: #d97757;
+  --brand-logo-signal: #b9842f;
+  --brand-logo-signal-stroke: #fffefa;
+  --brand-logo-signal-glow: rgba(185, 132, 47, 0.22);
 }
 
 html,
@@ -76,10 +145,16 @@ body,
 body {
   min-width: 320px;
   overflow: hidden;
+  color: var(--ui-muted);
   background:
     radial-gradient(circle at 82% 4%, var(--ui-glow-a), transparent 28rem),
     radial-gradient(circle at 4% 46%, var(--ui-glow-b), transparent 32rem),
     var(--ui-bg);
+}
+
+::selection {
+  color: var(--ui-on-overlay);
+  background: color-mix(in srgb, var(--ui-accent) 42%, transparent);
 }
 
 a {

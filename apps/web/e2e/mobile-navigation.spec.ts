@@ -40,5 +40,5 @@ test("exposes both primary routes through the mobile navigation menu", async ({ 
   await page.getByRole("menuitem", { name: "性价比排名" }).click();
 
   await expect(page).toHaveURL("/");
-  await expect(page.getByRole("heading", { name: "风险调整后的性价比" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "性价比 Top3" })).toBeVisible();
 });

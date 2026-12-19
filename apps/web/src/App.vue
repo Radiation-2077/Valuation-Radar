@@ -110,9 +110,32 @@ onBeforeUnmount(() => {
   prefersDark.removeEventListener("change", handleSystemThemeChange);
 });
 
+let themeSwitchToken = 0;
+
+function suppressThemeTransitions() {
+  const root = document.documentElement;
+  const token = ++themeSwitchToken;
+  root.dataset.themeSwitching = "true";
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (token === themeSwitchToken) delete root.dataset.themeSwitching;
+    });
+  });
+}
+
 watchEffect(() => {
-  document.documentElement.dataset.theme = isDark.value ? "dark" : "light";
-  document.documentElement.style.colorScheme = isDark.value ? "dark" : "light";
+  const nextTheme = isDark.value ? "dark" : "light";
+  if (
+    document.documentElement.dataset.theme
+    && document.documentElement.dataset.theme !== nextTheme
+  ) {
+    suppressThemeTransitions();
+  }
+  document.documentElement.dataset.theme = nextTheme;
+  document.documentElement.style.colorScheme = nextTheme;
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", isDark.value ? "#141413" : "#f1efe8");
 });
 
 function handleSystemThemeChange(event: MediaQueryListEvent) {

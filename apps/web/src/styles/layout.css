@@ -2,6 +2,12 @@
   box-sizing: border-box;
 }
 
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
+
 .app-layout {
   height: 100vh;
   height: 100dvh;
@@ -56,10 +62,6 @@
 
 .dashboard-stack {
   gap: 12px !important;
-}
-
-.dashboard-stack .toolbar {
-  margin-top: -8px;
 }
 
 .updates-grid > div {

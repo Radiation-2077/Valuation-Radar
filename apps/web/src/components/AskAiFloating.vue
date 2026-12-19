@@ -60,6 +60,11 @@ const props = defineProps<{
   runId: string | null;
 }>();
 
+const BUBBLE_SIZE = 54;
+const PANEL_PREFERRED_WIDTH = 600;
+const PANEL_PREFERRED_HEIGHT = 680;
+const HEADER_HEIGHT = 64;
+
 const queryClient = useQueryClient();
 const message = useMessage();
 const expanded = ref(false);
@@ -73,10 +78,15 @@ let scrollFrame: number | undefined;
 const geometry = reactive({
   x: 0,
   y: 0,
-  width: 600,
-  height: 680,
+  width: PANEL_PREFERRED_WIDTH,
+  height: PANEL_PREFERRED_HEIGHT,
 });
+const bubble = reactive(initialBubblePosition());
+const openTransform = ref("translate(0, 0) scale(1, 1)");
 const collapseTransform = ref("translate(0, 0) scale(1, 1)");
+let suppressTriggerClick = false;
+let restorePanelBounds = false;
+let focusTriggerAfterCollapse = false;
 let dragState:
   | {
       pointerX: number;
@@ -94,6 +104,16 @@ let resizeState:
       width: number;
       height: number;
       direction: ResizeDirection;
+    }
+  | null = null;
+let bubbleDragState:
+  | {
+      pointerId: number;
+      pointerX: number;
+      pointerY: number;
+      x: number;
+      y: number;
+      moved: boolean;
     }
   | null = null;
 type ResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -125,13 +145,18 @@ const demoQuestions = [
   "主要风险是什么？",
   "A 股和 H 股有什么差异？",
 ];
-const showTrigger = computed(() => !expanded.value);
+const showTrigger = computed(() => !expanded.value && !panelLeaving.value);
 const panelStyle = computed(() => ({
   left: `${geometry.x}px`,
   top: `${geometry.y}px`,
   width: `${geometry.width}px`,
   height: `${geometry.height}px`,
+  "--ask-enter-transform": openTransform.value,
   "--ask-collapse-transform": collapseTransform.value,
+}));
+const triggerStyle = computed(() => ({
+  left: `${bubble.x}px`,
+  top: `${bubble.y}px`,
 }));
 
 const conversationsQuery = useQuery({
@@ -301,13 +326,102 @@ const deleteMutation = useMutation({
   },
 });
 
+function viewportMargin(): number {
+  return window.innerWidth <= 720 ? 12 : 24;
+}
+
+function viewportTop(): number {
+  return HEADER_HEIGHT + viewportMargin();
+}
+
+function initialBubblePosition() {
+  const margin = viewportMargin();
+  return {
+    x: Math.max(margin, window.innerWidth - margin - BUBBLE_SIZE),
+    y: Math.max(margin, window.innerHeight - margin - BUBBLE_SIZE),
+  };
+}
+
+function clampBubbleToViewport() {
+  const margin = viewportMargin();
+  const top = viewportTop();
+  bubble.x = clamp(
+    bubble.x,
+    margin,
+    Math.max(margin, window.innerWidth - margin - BUBBLE_SIZE),
+  );
+  bubble.y = clamp(
+    bubble.y,
+    top,
+    Math.max(margin, window.innerHeight - margin - BUBBLE_SIZE),
+  );
+}
+
+function panelMorphTransform(
+  panelX: number,
+  panelY: number,
+  width: number,
+  height: number,
+  bubbleX: number,
+  bubbleY: number,
+): string {
+  return [
+    `translate(${bubbleX - panelX}px, ${bubbleY - panelY}px)`,
+    `scale(${BUBBLE_SIZE / width}, ${BUBBLE_SIZE / height})`,
+  ].join(" ");
+}
+
 function expand() {
+  if (expanded.value || panelLeaving.value) return;
   panelLeaving.value = false;
-  const margin = window.innerWidth <= 720 ? 12 : 24;
-  geometry.width = Math.min(600, window.innerWidth - margin * 2);
-  geometry.height = Math.min(680, window.innerHeight - 88);
-  geometry.x = window.innerWidth - geometry.width - margin;
-  geometry.y = window.innerHeight - geometry.height - margin;
+  clampBubbleToViewport();
+  const margin = viewportMargin();
+  const top = viewportTop();
+  const availableWidth = Math.max(1, window.innerWidth - margin * 2);
+  const availableHeight = Math.max(1, window.innerHeight - top - margin);
+  const width = Math.min(geometry.width, availableWidth);
+  const height = Math.min(geometry.height, availableHeight);
+  let x: number;
+  let y: number;
+  if (restorePanelBounds) {
+    x = clamp(
+      geometry.x,
+      margin,
+      Math.max(margin, window.innerWidth - margin - width),
+    );
+    y = clamp(
+      geometry.y,
+      top,
+      Math.max(top, window.innerHeight - margin - height),
+    );
+  } else {
+    const growRight =
+      window.innerWidth - margin - bubble.x >= bubble.x + BUBBLE_SIZE - margin;
+    const growDown =
+      window.innerHeight - margin - bubble.y >= bubble.y + BUBBLE_SIZE - top;
+    x = clamp(
+      growRight ? bubble.x : bubble.x + BUBBLE_SIZE - width,
+      margin,
+      Math.max(margin, window.innerWidth - margin - width),
+    );
+    y = clamp(
+      growDown ? bubble.y : bubble.y + BUBBLE_SIZE - height,
+      top,
+      Math.max(top, window.innerHeight - margin - height),
+    );
+  }
+  geometry.width = width;
+  geometry.height = height;
+  geometry.x = x;
+  geometry.y = y;
+  openTransform.value = panelMorphTransform(
+    x,
+    y,
+    width,
+    height,
+    bubble.x,
+    bubble.y,
+  );
   expanded.value = true;
   void conversationsQuery.refetch();
 }
@@ -394,39 +508,77 @@ function handleComposerKeydown(event: KeyboardEvent) {
   submitQuestion();
 }
 
-function collapse() {
+function collapse(restoreFocus = false) {
+  if (!expanded.value || panelLeaving.value) return;
   const rect = panel.value?.getBoundingClientRect();
-  const margin = window.innerWidth <= 720 ? 12 : 24;
-  const targetSize = 54;
   if (rect) {
-    const targetX =
-      window.innerWidth - margin - targetSize / 2;
-    const targetY =
-      window.innerHeight - margin - targetSize / 2;
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    collapseTransform.value = [
-      `translate(${targetX - centerX}px, ${targetY - centerY}px)`,
-      `scale(${targetSize / rect.width}, ${targetSize / rect.height})`,
-    ].join(" ");
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const corners: Array<{ x: number; y: number; distance: number }> = [
+      {
+        x: rect.left,
+        y: rect.top,
+        distance: rect.left + rect.top,
+      },
+      {
+        x: rect.right - BUBBLE_SIZE,
+        y: rect.top,
+        distance: viewportWidth - rect.right + rect.top,
+      },
+      {
+        x: rect.left,
+        y: rect.bottom - BUBBLE_SIZE,
+        distance: rect.left + viewportHeight - rect.bottom,
+      },
+      {
+        x: rect.right - BUBBLE_SIZE,
+        y: rect.bottom - BUBBLE_SIZE,
+        distance:
+          viewportWidth - rect.right + viewportHeight - rect.bottom,
+      },
+    ];
+    const target = corners.reduce((closest, corner) =>
+      corner.distance < closest.distance ? corner : closest,
+    );
+    bubble.x = target.x;
+    bubble.y = target.y;
+    clampBubbleToViewport();
+    collapseTransform.value = panelMorphTransform(
+      rect.left,
+      rect.top,
+      rect.width,
+      rect.height,
+      target.x,
+      target.y,
+    );
+    restorePanelBounds = true;
   }
+  focusTriggerAfterCollapse = restoreFocus;
   panelLeaving.value = true;
   expanded.value = false;
 }
 
 function handlePanelAfterLeave() {
   panelLeaving.value = false;
+  if (focusTriggerAfterCollapse) {
+    focusTriggerAfterCollapse = false;
+    void nextTick(() => trigger.value?.$el?.focus?.());
+  }
 }
 
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === "Escape" && expanded.value) {
-    collapse();
-    trigger.value?.$el?.focus?.();
+    collapse(true);
   }
 }
 
 function startDrag(event: PointerEvent) {
-  if (!expanded.value || (event.target as Element | null)?.closest("button")) {
+  if (
+    !expanded.value
+    || panelLeaving.value
+    || (event.pointerType === "mouse" && event.button !== 0)
+    || (event.target as Element | null)?.closest("button")
+  ) {
     return;
   }
   event.preventDefault();
@@ -438,25 +590,35 @@ function startDrag(event: PointerEvent) {
   };
   window.addEventListener("pointermove", moveDrag);
   window.addEventListener("pointerup", endInteraction, { once: true });
+  window.addEventListener("pointercancel", endInteraction, { once: true });
 }
 
 function moveDrag(event: PointerEvent) {
   if (!dragState) return;
-  const maxX = Math.max(12, window.innerWidth - Math.min(geometry.width, 180));
-  const maxY = Math.max(72, window.innerHeight - 80);
+  const margin = viewportMargin();
+  const top = viewportTop();
+  const maxX = Math.max(margin, window.innerWidth - margin - geometry.width);
+  const maxY = Math.max(top, window.innerHeight - margin - geometry.height);
   geometry.x = clamp(
     dragState.x + event.clientX - dragState.pointerX,
-    12,
+    margin,
     maxX,
   );
   geometry.y = clamp(
     dragState.y + event.clientY - dragState.pointerY,
-    72,
+    top,
     maxY,
   );
 }
 
 function startResize(event: PointerEvent, direction: ResizeDirection) {
+  if (
+    !expanded.value
+    || panelLeaving.value
+    || (event.pointerType === "mouse" && event.button !== 0)
+  ) {
+    return;
+  }
   event.preventDefault();
   event.stopPropagation();
   resizeState = {
@@ -470,38 +632,55 @@ function startResize(event: PointerEvent, direction: ResizeDirection) {
   };
   window.addEventListener("pointermove", moveResize);
   window.addEventListener("pointerup", endInteraction, { once: true });
+  window.addEventListener("pointercancel", endInteraction, { once: true });
 }
 
 function moveResize(event: PointerEvent) {
   if (!resizeState) return;
   const dx = event.clientX - resizeState.pointerX;
   const dy = event.clientY - resizeState.pointerY;
-  const minWidth = window.innerWidth <= 720 ? 280 : 420;
-  const minHeight = 320;
+  const margin = viewportMargin();
+  const top = viewportTop();
+  const preferredMinWidth = window.innerWidth <= 720 ? 280 : 420;
+  const preferredMinHeight = 320;
   const direction = resizeState.direction;
   if (direction.includes("e")) {
+    const maxWidth = Math.max(1, window.innerWidth - margin - geometry.x);
     geometry.width = clamp(
       resizeState.width + dx,
-      minWidth,
-      window.innerWidth - geometry.x - 12,
+      Math.min(preferredMinWidth, maxWidth),
+      maxWidth,
     );
   }
   if (direction.includes("w")) {
-    const maxX = resizeState.x + resizeState.width - minWidth;
-    geometry.x = clamp(resizeState.x + dx, 12, maxX);
-    geometry.width = resizeState.width + resizeState.x - geometry.x;
+    const right = resizeState.x + resizeState.width;
+    const maxWidth = Math.max(1, right - margin);
+    const minWidth = Math.min(preferredMinWidth, maxWidth);
+    geometry.x = clamp(
+      resizeState.x + dx,
+      margin,
+      Math.max(margin, right - minWidth),
+    );
+    geometry.width = right - geometry.x;
   }
   if (direction.includes("s")) {
+    const maxHeight = Math.max(1, window.innerHeight - margin - geometry.y);
     geometry.height = clamp(
       resizeState.height + dy,
-      minHeight,
-      window.innerHeight - geometry.y - 12,
+      Math.min(preferredMinHeight, maxHeight),
+      maxHeight,
     );
   }
   if (direction.includes("n")) {
-    const maxY = resizeState.y + resizeState.height - minHeight;
-    geometry.y = clamp(resizeState.y + dy, 72, maxY);
-    geometry.height = resizeState.height + resizeState.y - geometry.y;
+    const bottom = resizeState.y + resizeState.height;
+    const maxHeight = Math.max(1, bottom - top);
+    const minHeight = Math.min(preferredMinHeight, maxHeight);
+    geometry.y = clamp(
+      resizeState.y + dy,
+      top,
+      Math.max(top, bottom - minHeight),
+    );
+    geometry.height = bottom - geometry.y;
   }
 }
 
@@ -510,6 +689,73 @@ function endInteraction() {
   resizeState = null;
   window.removeEventListener("pointermove", moveDrag);
   window.removeEventListener("pointermove", moveResize);
+  window.removeEventListener("pointerup", endInteraction);
+  window.removeEventListener("pointercancel", endInteraction);
+}
+
+function startBubbleDrag(event: PointerEvent) {
+  if (
+    expanded.value
+    || panelLeaving.value
+    || (event.pointerType === "mouse" && event.button !== 0)
+  ) {
+    return;
+  }
+  suppressTriggerClick = false;
+  bubbleDragState = {
+    pointerId: event.pointerId,
+    pointerX: event.clientX,
+    pointerY: event.clientY,
+    x: bubble.x,
+    y: bubble.y,
+    moved: false,
+  };
+  window.addEventListener("pointermove", moveBubbleDrag);
+  window.addEventListener("pointerup", endBubbleDrag, { once: true });
+  window.addEventListener("pointercancel", endBubbleDrag, { once: true });
+}
+
+function moveBubbleDrag(event: PointerEvent) {
+  if (!bubbleDragState || event.pointerId !== bubbleDragState.pointerId) {
+    return;
+  }
+  const dx = event.clientX - bubbleDragState.pointerX;
+  const dy = event.clientY - bubbleDragState.pointerY;
+  if (!bubbleDragState.moved && Math.hypot(dx, dy) > 4) {
+    bubbleDragState.moved = true;
+  }
+  if (!bubbleDragState.moved) return;
+  restorePanelBounds = false;
+  event.preventDefault();
+  const margin = viewportMargin();
+  bubble.x = clamp(
+    bubbleDragState.x + dx,
+    margin,
+    Math.max(margin, window.innerWidth - margin - BUBBLE_SIZE),
+  );
+  bubble.y = clamp(
+    bubbleDragState.y + dy,
+    margin,
+    Math.max(margin, window.innerHeight - margin - BUBBLE_SIZE),
+  );
+}
+
+function endBubbleDrag() {
+  if (bubbleDragState?.moved) {
+    suppressTriggerClick = true;
+  }
+  bubbleDragState = null;
+  window.removeEventListener("pointermove", moveBubbleDrag);
+  window.removeEventListener("pointerup", endBubbleDrag);
+  window.removeEventListener("pointercancel", endBubbleDrag);
+}
+
+function handleTriggerClick() {
+  if (suppressTriggerClick) {
+    suppressTriggerClick = false;
+    return;
+  }
+  expand();
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {
@@ -517,28 +763,35 @@ function clamp(value: number, minimum: number, maximum: number): number {
 }
 
 function handleResize() {
+  clampBubbleToViewport();
   if (!expanded.value) return;
-  geometry.x = clamp(geometry.x, 12, window.innerWidth - 180);
-  geometry.y = clamp(geometry.y, 72, window.innerHeight - 80);
-  geometry.width = clamp(
-    geometry.width,
-    280,
-    window.innerWidth - geometry.x - 12,
+  const margin = viewportMargin();
+  const top = viewportTop();
+  const maxWidth = Math.max(1, window.innerWidth - margin * 2);
+  const maxHeight = Math.max(1, window.innerHeight - top - margin);
+  geometry.width = Math.min(geometry.width, maxWidth);
+  geometry.height = Math.min(geometry.height, maxHeight);
+  geometry.x = clamp(
+    geometry.x,
+    margin,
+    Math.max(margin, window.innerWidth - margin - geometry.width),
   );
-  geometry.height = clamp(
-    geometry.height,
-    320,
-    window.innerHeight - geometry.y - 12,
+  geometry.y = clamp(
+    geometry.y,
+    top,
+    Math.max(top, window.innerHeight - margin - geometry.height),
   );
 }
 
 onMounted(() => {
+  clampBubbleToViewport();
   window.addEventListener("keydown", handleKeydown);
   window.addEventListener("resize", handleResize);
 });
 
 onBeforeUnmount(() => {
   endInteraction();
+  endBubbleDrag();
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   window.removeEventListener("keydown", handleKeydown);
   window.removeEventListener("resize", handleResize);
@@ -669,7 +922,7 @@ function hasTokenUsage(item: AskAiMessage): boolean {
       @after-leave="handlePanelAfterLeave"
     >
       <section
-        v-if="expanded"
+        v-show="expanded"
         ref="panel"
         :class="['ask-float-panel', { 'ask-float-panel--collapsing': panelLeaving }]"
         :style="panelStyle"
@@ -686,7 +939,7 @@ function hasTokenUsage(item: AskAiMessage): boolean {
             circle
             size="small"
             aria-label="收起问 AI"
-            @click="collapse"
+            @click="collapse()"
           >
             <template #icon>
               <NIcon :component="ChevronDownOutline" />
@@ -1138,8 +1391,11 @@ function hasTokenUsage(item: AskAiMessage): boolean {
         circle
         type="primary"
         class="ask-float-trigger"
+        :style="triggerStyle"
         aria-label="展开问 AI"
-        @click="expand"
+        @pointerdown="startBubbleDrag"
+        @click="handleTriggerClick"
+        @keydown="suppressTriggerClick = false"
       >
         <template #icon>
           <NIcon :component="ChatbubblesOutline" :size="24" />

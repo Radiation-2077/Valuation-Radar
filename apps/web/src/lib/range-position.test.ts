@@ -14,8 +14,8 @@ describe("range position helpers", () => {
   });
 
   it("uses green for undervaluation and red for overvaluation", () => {
-    expect(pricePositionColor("low")).toBe("#57d6b1");
-    expect(pricePositionColor("high")).toBe("#ee8c78");
+    expect(pricePositionColor("low")).toBe("#78c7a8");
+    expect(pricePositionColor("high")).toBe("#e97f6d");
   });
 
   it("assigns distinct colors to scenario markers", () => {

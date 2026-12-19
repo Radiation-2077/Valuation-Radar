@@ -6,6 +6,8 @@ import { CanvasRenderer } from "echarts/renderers";
 import { NTag, NText } from "naive-ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
+import { chartThemeColors, observeChartTheme } from "@/lib/chart-theme";
+
 interface QualityDimension {
   key: string;
   label: string;
@@ -36,6 +38,7 @@ use([RadarChart, TooltipComponent, CanvasRenderer]);
 const element = ref<HTMLDivElement>();
 let chart: ECharts | undefined;
 let observer: ResizeObserver | undefined;
+let stopThemeObserver: (() => void) | undefined;
 
 const dimensions = computed(() =>
   props.dimensions.map((item) => ({
@@ -45,10 +48,16 @@ const dimensions = computed(() =>
 );
 
 function render() {
+  const theme = chartThemeColors();
+  const rated = props.status === "rated";
+  const seriesColor = rated ? theme.green : theme.neutral;
   chart?.setOption(
     {
       tooltip: {
         trigger: "item",
+        backgroundColor: theme.labelBackground,
+        borderColor: theme.border,
+        textStyle: { color: theme.labelText },
         formatter: () =>
           dimensions.value
             .map((item) =>
@@ -65,22 +74,19 @@ function render() {
           max: 10,
         })),
         axisName: {
-          color: "#8395a4",
+          color: theme.muted,
           fontSize: 12,
         },
         splitLine: {
-          lineStyle: { color: "rgba(132, 159, 174, 0.22)" },
+          lineStyle: { color: theme.border },
         },
         splitArea: {
           areaStyle: {
-            color: [
-              "rgba(128, 199, 255, 0.02)",
-              "rgba(128, 199, 255, 0.04)",
-            ],
+            color: ["transparent", theme.track],
           },
         },
         axisLine: {
-          lineStyle: { color: "rgba(132, 159, 174, 0.22)" },
+          lineStyle: { color: theme.border },
         },
       },
       series: [
@@ -93,16 +99,14 @@ function render() {
               symbol: "circle",
               symbolSize: 5,
               lineStyle: {
-                color: props.status === "rated" ? "#57d6b1" : "#78909d",
+                color: seriesColor,
               },
               areaStyle: {
-                color:
-                  props.status === "rated"
-                    ? "rgba(87, 214, 177, 0.24)"
-                    : "rgba(120, 144, 157, 0.1)",
+                color: seriesColor,
+                opacity: rated ? 0.22 : 0.1,
               },
               itemStyle: {
-                color: props.status === "rated" ? "#57d6b1" : "#78909d",
+                color: seriesColor,
               },
             },
           ],
@@ -118,11 +122,13 @@ onMounted(() => {
   chart = init(element.value);
   observer = new ResizeObserver(() => chart?.resize());
   observer.observe(element.value);
+  stopThemeObserver = observeChartTheme(render);
   render();
 });
 watch(() => [props.dimensions, props.status], render, { deep: true });
 onBeforeUnmount(() => {
   observer?.disconnect();
+  stopThemeObserver?.();
   chart?.dispose();
 });
 </script>

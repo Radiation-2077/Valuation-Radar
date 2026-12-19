@@ -26,7 +26,7 @@ test("constrains thesis hover tooltip width", async ({ page }) => {
 test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { name: "风险调整后的性价比" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "性价比 Top3" })).toBeVisible();
   await expect(page.getByText("DECISION SYSTEM / LIVE RANK")).toHaveCount(0);
   await expect(page.getByText("把估值结论，压缩成可执行的排序。")).toHaveCount(0);
   await expect(page.locator(".dashboard-stale-tag")).toBeVisible();
@@ -34,7 +34,7 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await expect(page.getByText("最新估值")).toHaveCount(0);
   await expect(page.getByText("最新行情")).toHaveCount(0);
   await expect(page.getByText("排序单元")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "性价比Top3" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "性价比 Top3" })).toHaveCount(1);
   await expect(page.locator(".top-card")).toHaveCount(3);
   await expect(page.locator(".top-card.rank-1")).toHaveCount(1);
   await expect(page.locator(".top-card.rank-2")).toHaveCount(1);
@@ -57,10 +57,10 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   await expect(page).toHaveURL(/profile=aggressive/);
   await expect(aggressiveButton).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.locator(".top3-card .n-tag").filter({ hasText: "以预期收益为主" }),
+    page.locator(".dashboard-meta .n-tag").filter({ hasText: "以预期收益为主" }),
   ).toBeVisible();
   await expect(
-    page.locator(".top3-card .n-tag").filter({ hasText: "收益 40%" }),
+    page.locator(".dashboard-meta .n-tag").filter({ hasText: "收益 40%" }),
   ).toBeVisible();
 
   const firstCard = page.locator(".top-card").first();
@@ -236,7 +236,9 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
     .locator("[data-marker-role='current']")
     .getAttribute("data-marker-color");
   const accentColor = await page.evaluate(() =>
-    getComputedStyle(document.documentElement).getPropertyValue("--ui-accent").trim(),
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--ui-chart-accent")
+      .trim(),
   );
   expect(currentMarkerColor).toBe(accentColor);
   const markerBoxes = await markerLabels.evaluateAll((labels) =>
@@ -322,7 +324,7 @@ test("switches risk profile and opens a valuation detail", async ({ page }) => {
   expect(backBarBox!.height).toBeCloseTo(initialBackBarBox!.height, 0);
   await backButton.click();
   await expect(page).toHaveURL(/\/(?:\?|$)/);
-  await expect(page.getByRole("heading", { name: "风险调整后的性价比" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "性价比 Top3" })).toBeVisible();
 });
 
 test("renders unavailable gauges with an explicit missing value", async ({ page }) => {
@@ -346,6 +348,7 @@ test("keeps Ask AI open while the page scrolls and supports drag and resize", as
   await trigger.click();
   const panel = page.getByRole("dialog", { name: "问 AI" });
   await expect(panel).toBeVisible();
+  await page.waitForTimeout(480);
   const initial = await panel.boundingBox();
   expect(initial).not.toBeNull();
   const initialStyle = await panel.evaluate((element) => ({
@@ -370,12 +373,15 @@ test("keeps Ask AI open while the page scrolls and supports drag and resize", as
   expect(headerBox).not.toBeNull();
   await page.mouse.move(headerBox!.x + 80, headerBox!.y + 18);
   await page.mouse.down();
-  await page.mouse.move(headerBox!.x + 80, headerBox!.y - 60, { steps: 6 });
+  await page.mouse.move(headerBox!.x - 120, headerBox!.y + 18, { steps: 6 });
   await page.mouse.up();
   const afterDrag = await panel.boundingBox();
   expect(afterDrag).not.toBeNull();
-  expect(afterDrag!.y).toBeLessThan(initial!.y);
-  expect(afterDrag!.y).toBeGreaterThanOrEqual(72);
+  expect(afterDrag!.x).toBeLessThan(initial!.x - 100);
+  expect(afterDrag!.x).toBeGreaterThanOrEqual(24);
+  expect(afterDrag!.x + afterDrag!.width).toBeLessThanOrEqual(
+    (page.viewportSize()?.width ?? 1280) - 24,
+  );
 
   const westEdge = panel.locator(".ask-float-resize-edge--w");
   const northEdge = panel.locator(".ask-float-resize-edge--n");
@@ -413,10 +419,112 @@ test("keeps Ask AI open while the page scrolls and supports drag and resize", as
   }));
   const collapseTransform = collapseState.transform;
   expect(collapseTransform).toContain("scale(");
-  expect(collapseState.transition).toContain("0.24s");
+  expect(collapseState.transition).toContain("0.34s");
   await expect(trigger).toBeVisible();
   await expect(panel).toHaveCount(0);
   await expect(trigger).toBeVisible();
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await page.waitForTimeout(480);
+  const restored = await panel.boundingBox();
+  expect(restored).not.toBeNull();
+  expect(restored!.x).toBeCloseTo(afterHeightResize!.x, 0);
+  expect(restored!.y).toBeCloseTo(afterHeightResize!.y, 0);
+  expect(restored!.width).toBeCloseTo(afterHeightResize!.width, 0);
+  expect(restored!.height).toBeCloseTo(afterHeightResize!.height, 0);
+});
+
+test("drags the Ask AI bubble and returns the panel to its nearest corner", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/valuations/14?profile=balanced");
+
+  const trigger = page.getByRole("button", { name: "展开问 AI" });
+  await expect(trigger).toBeVisible();
+  const triggerBox = await trigger.boundingBox();
+  expect(triggerBox).not.toBeNull();
+
+  await page.mouse.move(triggerBox!.x + 27, triggerBox!.y + 27);
+  await page.mouse.down();
+  await page.mouse.move(127, 127, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.getByRole("dialog", { name: "问 AI" })).toHaveCount(0);
+
+  const draggedTrigger = await trigger.boundingBox();
+  expect(draggedTrigger).not.toBeNull();
+  expect(draggedTrigger!.x).toBeCloseTo(100, 0);
+  expect(draggedTrigger!.y).toBeCloseTo(100, 0);
+
+  await trigger.click();
+  const panel = page.getByRole("dialog", { name: "问 AI" });
+  await expect(panel).toBeVisible();
+  await page.waitForTimeout(480);
+  const openedFromTopLeft = await panel.boundingBox();
+  expect(openedFromTopLeft).not.toBeNull();
+  expect(openedFromTopLeft!.x).toBeCloseTo(draggedTrigger!.x, 0);
+  expect(openedFromTopLeft!.y).toBeCloseTo(draggedTrigger!.y, 0);
+  expect(openedFromTopLeft!.x + openedFromTopLeft!.width).toBeLessThanOrEqual(1416);
+  expect(openedFromTopLeft!.y + openedFromTopLeft!.height).toBeLessThanOrEqual(876);
+
+  const header = await panel.locator(".ask-float-header").boundingBox();
+  expect(header).not.toBeNull();
+  await page.mouse.move(header!.x + 80, header!.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(header!.x + 696, header!.y + 98, { steps: 10 });
+  await page.mouse.up();
+  const draggedPanel = await panel.boundingBox();
+  expect(draggedPanel).not.toBeNull();
+
+  await panel.getByRole("button", { name: "收起问 AI" }).click();
+  const collapseTransform = await page
+    .locator(".ask-float-panel")
+    .evaluate((element) =>
+      element.style.getPropertyValue("--ask-collapse-transform"),
+    );
+  const collapseGeometry = collapseTransform.match(
+    /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+), ([\d.]+)\)$/,
+  );
+  expect(collapseGeometry).not.toBeNull();
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeVisible();
+  const cornerTrigger = await trigger.boundingBox();
+  expect(cornerTrigger).not.toBeNull();
+  expect(cornerTrigger!.x).toBeCloseTo(
+    draggedPanel!.x + draggedPanel!.width - 54,
+    0,
+  );
+  expect(cornerTrigger!.y).toBeCloseTo(
+    draggedPanel!.y + draggedPanel!.height - 54,
+    0,
+  );
+  expect(Number(collapseGeometry![1])).toBeCloseTo(
+    cornerTrigger!.x - draggedPanel!.x,
+    2,
+  );
+  expect(Number(collapseGeometry![2])).toBeCloseTo(
+    cornerTrigger!.y - draggedPanel!.y,
+    2,
+  );
+  expect(Number(collapseGeometry![3])).toBeCloseTo(
+    54 / draggedPanel!.width,
+    4,
+  );
+  expect(Number(collapseGeometry![4])).toBeCloseTo(
+    54 / draggedPanel!.height,
+    4,
+  );
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await page.waitForTimeout(480);
+  const reopened = await panel.boundingBox();
+  expect(reopened).not.toBeNull();
+  expect(reopened!.x).toBeCloseTo(draggedPanel!.x, 0);
+  expect(reopened!.y).toBeCloseTo(draggedPanel!.y, 0);
+  expect(reopened!.width).toBeCloseTo(draggedPanel!.width, 0);
+  expect(reopened!.height).toBeCloseTo(draggedPanel!.height, 0);
 });
 
 test("keeps the ranking usable on a narrow screen", async ({ page }) => {
@@ -463,23 +571,39 @@ test("dashboard and update cards keep consistent spacing and heights", async ({ 
   const analysisCard = page.locator(".analysis-card");
   const staleTag = await page.locator(".dashboard-stale-tag").boundingBox();
   const titleBox = await page.locator(".dashboard-title").boundingBox();
+  const titleRowBox = await page.locator(".dashboard-title-row").boundingBox();
+  const metaBox = await page.locator(".dashboard-meta").boundingBox();
+  const heroBox = await page.locator(".dashboard-hero").boundingBox();
   const toolbarBox = await page.locator(".toolbar").boundingBox();
   const topThreeBox = await page.locator(".top3-card").boundingBox();
   expect(staleTag).not.toBeNull();
   expect(titleBox).not.toBeNull();
+  expect(titleRowBox).not.toBeNull();
+  expect(metaBox).not.toBeNull();
+  expect(heroBox).not.toBeNull();
   expect(toolbarBox).not.toBeNull();
   expect(topThreeBox).not.toBeNull();
-  expect(titleBox!.y - (staleTag!.y + staleTag!.height)).toBeCloseTo(8, 0);
-  expect(toolbarBox!.y - (titleBox!.y + titleBox!.height)).toBeCloseTo(4, 0);
-  expect(topThreeBox!.y - (toolbarBox!.y + toolbarBox!.height)).toBeCloseTo(12, 0);
+  expect(staleTag!.x).toBeGreaterThanOrEqual(titleBox!.x + titleBox!.width);
+  expect(
+    Math.abs(
+      staleTag!.y + staleTag!.height / 2
+        - (titleBox!.y + titleBox!.height / 2),
+    ),
+  ).toBeLessThanOrEqual(1);
+  expect(metaBox!.y - (titleRowBox!.y + titleRowBox!.height)).toBeCloseTo(10, 0);
+  expect(topThreeBox!.y - (toolbarBox!.y + toolbarBox!.height)).toBeCloseTo(20, 0);
+  expect(topThreeBox!.y - (heroBox!.y + heroBox!.height)).toBeCloseTo(12, 0);
   const profileSwitcherBox = await page.locator(".profile-switcher").boundingBox();
+  const addButtonBox = await page.getByRole("button", { name: "添加标的" }).boundingBox();
   const filterButtonBox = await page.getByRole("button", { name: "筛选" }).boundingBox();
   expect(profileSwitcherBox).not.toBeNull();
+  expect(addButtonBox).not.toBeNull();
   expect(filterButtonBox).not.toBeNull();
   expect(profileSwitcherBox!.height).toBeCloseTo(filterButtonBox!.height, 0);
-  expect(profileSwitcherBox!.x).toBeCloseTo(toolbarBox!.x, 0);
+  expect(addButtonBox!.x - (profileSwitcherBox!.x + profileSwitcherBox!.width)).toBeCloseTo(8, 0);
+  expect(profileSwitcherBox!.x).toBeGreaterThan(heroBox!.x + heroBox!.width / 2);
   expect(filterButtonBox!.x + filterButtonBox!.width).toBeCloseTo(
-    toolbarBox!.x + toolbarBox!.width,
+    heroBox!.x + heroBox!.width,
     0,
   );
   await expect(analysisCard).toBeVisible();

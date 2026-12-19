@@ -25,12 +25,12 @@ const element = ref<HTMLDivElement>();
 let chart: ECharts | undefined;
 let observer: ResizeObserver | undefined;
 let stopThemeObserver: (() => void) | undefined;
-const borderColor = ref("#0b1c29");
+const borderColor = ref("#1a1918");
 const borderWidth = ref(3);
 
 const segments = computed(() => {
   const parsed = parseConicGradient(props.background);
-  return parsed.length ? parsed : [{ color: "#435466", value: 100 }];
+  return parsed.length ? parsed : [{ color: "#87867f", value: 100 }];
 });
 const segmentLabels = computed(() =>
   segments.value.map(
@@ -47,7 +47,7 @@ const legendLabels = computed(() =>
 function render() {
   const light = document.documentElement.dataset.theme === "light";
   const theme = chartThemeColors();
-  borderColor.value = light ? "rgba(255, 255, 255, 0.88)" : "#0b1c29";
+  borderColor.value = theme.surface;
   borderWidth.value = light ? 1 : 3;
   chart?.setOption(
     {
