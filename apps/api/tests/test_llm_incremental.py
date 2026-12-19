@@ -817,6 +817,44 @@ def test_judgment_validation_checks_path_models_ranges_and_refs() -> None:
         )
 
 
+def test_high_roe_judgment_assumption_is_allowed() -> None:
+    packet_summary = summarize_packet(load_fixture("financial_packet"))
+    allowed_registry = {
+        "pb_roe": {
+            "version": "1.0.0",
+            "paths": ["financial"],
+            "required_inputs": ["roe"],
+            "output_keys": ["fair_pb"],
+            "formula_id": "pb_roe.v1",
+            "latex": "$PB=ROE/r$",
+        }
+    }
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    judgment["assumptions"].append(
+        {
+            "key": "normalized_roe",
+            "value": 30.09,
+            "unit": "%",
+            "reason": "test high-ROE company",
+            "evidence_refs": judgment["assumptions"][0]["evidence_refs"],
+        }
+    )
+
+    validate_judgment(
+        judgment,
+        packet_summary=packet_summary,
+        allowed_model_registry=allowed_registry,
+    )
+
+    judgment["assumptions"][-1]["value"] = 100.01
+    with pytest.raises(Exception, match="outside"):
+        validate_judgment(
+            judgment,
+            packet_summary=packet_summary,
+            allowed_model_registry=allowed_registry,
+        )
+
+
 class FakeJudgmentExecutor:
     def __init__(
         self,
