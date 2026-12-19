@@ -29,7 +29,8 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "如果 ROE 低于必要回报率，合理 PB 会被压低。"
         ),
         input_labels={
-            "roe": "可持续 ROE",
+            "roe": "三年平均 ROE",
+            "roe_ttm": "最新 TTM ROE",
             "growth": "长期增长",
             "required_return": "必要回报率",
             "book_value_per_share": "每股净资产",
@@ -44,7 +45,9 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "再用合理 PB 乘以每股净资产，得到每股合理价值。"
         ),
         formula_legend={
-            "ROE": "可持续 ROE",
+            "ROE_{3y}": "三年平均 ROE",
+            "ROE_{TTM}": "最新 TTM ROE",
+            "ROE_s": "估值采用 ROE",
             "g": "长期增长",
             "r": "必要回报率",
             "PB_{fair}": "合理 PB",
@@ -52,9 +55,10 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
         },
         input_explanations={
             "roe": (
-                "这里优先使用最近三年年度 ROE 的均值作为正常化 ROE，"
-                "避免单一年份的投资波动或会计口径改变扭曲估值；"
-                "历史缺失时才退回最近报告期 ROE。"
+                "这里展示最近三年年度 ROE 的均值。"
+                "非周期公司若最新 TTM ROE 为正且低于三年均值，"
+                "估值取两者较低值，避免把历史高 ROE 机械外推；"
+                "周期公司保留跨周期正常化口径。"
             ),
             "book_value_per_share": (
                 "每股净资产是归母净资产除以总股本，"
@@ -173,6 +177,78 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "g": "盈利增速",
             "V": "合理股价",
             "EPS": "每股收益",
+        },
+    ),
+    "growth_scenario": ModelGuide(
+        display_name="成长情景估值",
+        approach=(
+            "尚未形成稳定利润的高成长公司，"
+            "适合用收入、股数和情景销售倍数估算价值。"
+        ),
+        explanation=(
+            "该模型把公司收入换算为每股收入，并通过低中高三档销售倍数"
+            "表达行业景气、竞争格局和盈利兑现的分歧。"
+        ),
+        input_labels={
+            "revenue": "近四季收入",
+            "equity_parent": "归母净资产",
+            "book_value_per_share": "每股净资产",
+            "fair_ps_low": "保守销售倍数",
+            "fair_ps_mid": "中性销售倍数",
+            "fair_ps_high": "乐观销售倍数",
+        },
+        result_labels={
+            "fair_price_low": "保守价值",
+            "fair_price_mid": "中性价值",
+            "fair_price_high": "乐观价值",
+        },
+        formula_explanation=(
+            "先用归母净资产除以每股净资产得到总股本，"
+            "再把收入换算成每股收入，最后乘以对应销售倍数。"
+        ),
+        formula_legend={
+            "SPS": "每股收入",
+            "R": "近四季收入",
+            "E": "归母净资产",
+            "BPS": "每股净资产",
+            "PS_i": "第 i 档销售倍数",
+            "P_i": "第 i 档每股价值",
+        },
+    ),
+    "distress_recovery": ModelGuide(
+        display_name="困境回收估值",
+        approach=(
+            "存在持续经营或退市风险的公司，需要同时考虑继续经营与清算回收。"
+        ),
+        explanation=(
+            "该模型按持续经营概率对账面净资产的经营价值和清算回收价值加权，"
+            "结果对存活概率与回收率高度敏感。"
+        ),
+        input_labels={
+            "book_value_per_share": "每股净资产",
+            "survival_probability_low": "保守存活概率",
+            "survival_probability_mid": "中性存活概率",
+            "survival_probability_high": "乐观存活概率",
+            "going_concern_pb": "持续经营 PB",
+            "liquidation_recovery_pct": "清算回收率",
+            "market_discount": "市场折价",
+        },
+        result_labels={
+            "fair_price_low": "悲观回收价值",
+            "fair_price_mid": "中性回收价值",
+            "fair_price_high": "乐观回收价值",
+        },
+        formula_explanation=(
+            "以存活概率加权持续经营价值与清算回收价值，"
+            "再乘市场折价得到不同情景区间。"
+        ),
+        formula_legend={
+            "V_i": "第 i 档回收价值",
+            "BPS": "每股净资产",
+            "p_i": "第 i 档存活概率",
+            "PB_{going}": "持续经营市净率",
+            "R": "清算回收率",
+            "d": "市场折价",
         },
     ),
     "constituent_pb_harmonic": ModelGuide(

@@ -4,7 +4,10 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from app.domain.asset_classification import classify_asset_profile
 from app.valuation.contracts import ModelDefinition, ModelInputs
+from app.valuation.models.financial import pb_roe_scenarios
+from app.valuation.models.stable import gordon_scenarios
 from app.valuation.registry import get_model
 from app.valuation.tax_policy import (
     INDIVIDUAL_DIVIDEND_TAX_RATE_A,
@@ -131,66 +134,41 @@ def plan_market_card_models(
                     "selected primary model produced no result",
                 )
             ]
-        )
+    )
     primary_outputs = primary_result.get("outputs", {})
-    if {
-        "fair_price_low",
-        "fair_price_mid",
-        "fair_price_high",
-    }.issubset(primary_outputs):
+    for output_prefix in ("fair_price", "fair_value"):
+        if {
+            f"{output_prefix}_low",
+            f"{output_prefix}_mid",
+            f"{output_prefix}_high",
+        }.issubset(primary_outputs):
+            break
+    else:
+        output_prefix = ""
+    if output_prefix:
         range_id = str(primary_result["model_id"])
         range_refs = {
-            key: f"model:{range_id}.outputs.{key}"
-            for key in (
-                "fair_price_low",
-                "fair_price_mid",
-                "fair_price_high",
+            f"fair_price_{level}": (
+                f"model:{range_id}.outputs.{output_prefix}_{level}"
             )
+            for level in ("low", "mid", "high")
         }
         range_values = {
-            key: float(primary_outputs[key])
-            for key in range_refs
+            f"fair_price_{level}": float(
+                primary_outputs[f"{output_prefix}_{level}"]
+            )
+            for level in ("low", "mid", "high")
         }
     else:
-        if isinstance(primary_outputs.get("fair_price"), (int, float)):
-            output_key = "fair_price"
-        elif isinstance(primary_outputs.get("fair_value"), (int, float)):
-            output_key = "fair_value"
-        else:
-            raise ModelPlanningError(
-                [
-                    _error(
-                        primary_model_id,
-                        "fair_value",
-                        "selected primary model produced no fair value",
-                    )
-                ]
-            )
-        fair_value = float(primary_outputs[output_key])
-        fair_ref = f"model:{primary_model_id}.outputs.{output_key}"
-        planned.append(
-            PlannedModel(
-                definition=get_model("fair_value_range"),
-                inputs=ModelInputs(
-                    values={"fair_value": fair_value},
-                    refs={"fair_value": fair_ref},
-                ),
-            )
+        raise ModelPlanningError(
+            [
+                _error(
+                    primary_model_id,
+                    "fair_price_range",
+                    "selected primary model produced no native price range",
+                )
+            ]
         )
-        range_id = "fair_value_range"
-        range_refs = {
-            key: f"model:{range_id}.outputs.{key}"
-            for key in (
-                "fair_price_low",
-                "fair_price_mid",
-                "fair_price_high",
-            )
-        }
-        range_values = {
-            "fair_price_low": fair_value * 0.85,
-            "fair_price_mid": fair_value,
-            "fair_price_high": fair_value * 1.15,
-        }
     bps = _first_fact(facts, ("book_value_per_share",))
     eps = _newest_fact(
         facts,
@@ -216,13 +194,7 @@ def plan_market_card_models(
     )
     a_tax_rate = INDIVIDUAL_DIVIDEND_TAX_RATE_A
     h_tax_rate = INDIVIDUAL_DIVIDEND_TAX_RATE_H
-    roe = _newest_fact(
-        facts,
-        ("normalized_roe_3y",),
-    ) or _newest_fact(
-        facts,
-        ("roe_ttm",),
-    ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
+    roe, roe_ttm, use_ttm_cap = _pb_roe_facts(packet, facts)
     growth = _assumption(
         assumptions,
         "long_term_growth",
@@ -245,6 +217,8 @@ def plan_market_card_models(
             ev_per_share=ev_per_share,
             dividend=dividend,
             roe=roe,
+            roe_ttm=roe_ttm,
+            use_ttm_cap=use_ttm_cap,
             bps=bps,
             growth=growth,
         )
@@ -259,10 +233,7 @@ def plan_market_card_models(
                     "H market requires an independently planned valuation model",
                 )
             )
-    for label, fact in (
-        ("book_value_per_share", bps),
-        ("eps", eps),
-    ):
+    for label, fact in (("book_value_per_share", bps),):
         if fact is None:
             errors.append(
                 _error(
@@ -296,7 +267,7 @@ def plan_market_card_models(
         else:
             fx_value = 1.0
             fx_ref = "parameter:fx_to_cny"
-        if bps is None or eps is None:
+        if bps is None:
             continue
         market_tax_rate = (
             h_tax_rate if market == "H" else a_tax_rate
@@ -313,17 +284,18 @@ def plan_market_card_models(
         metric_values = {
             "price_local": float(price["value"]),
             "fx_to_cny": fx_value,
-            "eps": float(eps["value"]),
             "book_value_per_share": float(bps["value"]),
             "tax_rate": market_tax_rate / 100,
         }
         metric_refs = {
             "price_local": str(price["fact_id"]),
             "fx_to_cny": fx_ref,
-            "eps": str(eps["fact_id"]),
             "book_value_per_share": str(bps["fact_id"]),
             "tax_rate": market_tax_ref,
         }
+        if eps is not None:
+            metric_values["eps"] = float(eps["value"])
+            metric_refs["eps"] = str(eps["fact_id"])
         if dividend is not None:
             metric_values["dividend_per_share"] = float(dividend["value"])
             metric_refs["dividend_per_share"] = str(dividend["fact_id"])
@@ -404,37 +376,33 @@ def plan_market_card_models(
             if dividend is not None
             else 0.0
         )
-        risk_free = _first_fact(facts, ("macro.rf_cny",))
+        risk_free = (
+            _first_fact(facts, ("macro.rf_usd", "macro.rf_cny"))
+            if market == "H"
+            else _first_fact(facts, ("macro.rf_cny",))
+        )
         payout_ratio = (
             float(dividend["value"]) / float(eps["value"]) * 100
-            if dividend is not None and float(eps["value"]) > 0
+            if dividend is not None
+            and eps is not None
+            and float(eps["value"]) > 0
             else 0.0
         )
         operating_cash = _first_fact(
             facts,
-            (
-                "cash_flow.operating_ttm",
-                "cash_flow.operating_cash_flow_ttm",
-            ),
+            ("operating_cash_flow_ttm",),
+        ) or _latest_fact_for_period_types(
+            packet,
+            "operating_cash_flow",
+            ("annual",),
         )
-        cash_dividends = _first_fact(
-            facts,
-            ("dividend.cash_total_ttm", "dividend.total_cash_paid_ttm"),
-        )
-        funding_score: float | None
-        if dividend is None:
-            funding_score = None
-        elif payout_ratio > 100:
-            funding_score = 0.0
-        elif operating_cash is not None and cash_dividends is not None:
-            coverage = float(operating_cash["value"]) / max(
-                float(cash_dividends["value"]),
-                1e-9,
-            )
-            funding_score = min(max(coverage / 1.5 * 100, 0.0), 100.0)
-        else:
-            funding_score = None
-        if risk_free is not None and funding_score is not None:
+        equity_parent = _first_fact(facts, ("equity_parent",))
+        if (
+            risk_free is not None
+            and dividend is not None
+            and operating_cash is not None
+            and equity_parent is not None
+        ):
             planned.append(
                 PlannedModel(
                     definition=get_model("dividend_attractiveness"),
@@ -443,7 +411,12 @@ def plan_market_card_models(
                             "dividend_yield": market_dividend_yield,
                             "risk_free_rate": float(risk_free["value"]),
                             "payout_ratio": payout_ratio,
-                            "funding_score": funding_score,
+                            "dividend_per_share": float(dividend["value"]),
+                            "equity_parent": float(equity_parent["value"]),
+                            "book_value_per_share": float(bps["value"]),
+                            "operating_cash_flow": float(
+                                operating_cash["value"]
+                            ),
                         },
                         refs={
                             "dividend_yield": (
@@ -455,9 +428,13 @@ def plan_market_card_models(
                                 f"model:market_valuation_metrics@{market}"
                                 ".outputs.payout_ratio"
                             ),
-                            "funding_score": "parameter:funding_score",
+                            "dividend_per_share": str(dividend["fact_id"]),
+                            "equity_parent": str(equity_parent["fact_id"]),
+                            "book_value_per_share": str(bps["fact_id"]),
+                            "operating_cash_flow": str(
+                                operating_cash["fact_id"]
+                            ),
                         },
-                        parameters={"funding_score": funding_score},
                         market=market,
                     ),
                 )
@@ -602,6 +579,8 @@ def _plan_h_analysis(
     ev_per_share: dict[str, Any] | None,
     dividend: dict[str, Any] | None,
     roe: dict[str, Any] | None,
+    roe_ttm: dict[str, Any] | None,
+    use_ttm_cap: bool,
     bps: dict[str, Any] | None,
     growth: float | None,
 ) -> tuple[
@@ -612,6 +591,8 @@ def _plan_h_analysis(
         "pb_roe",
         "pev_sensitivity",
         "normalized_earnings_pe",
+        "growth_scenario",
+        "distress_recovery",
         "gordon_reverse",
         "peg",
     }:
@@ -647,10 +628,15 @@ def _plan_h_analysis(
         )
     required_h = _required_return_for_market(assumptions, "H")
     if primary_model_id == "pb_roe":
-        if roe is None or bps is None or growth is None:
+        if roe is None or roe_ttm is None or bps is None or growth is None:
             return planned, None
-        fair_h = _financial_fair_value(
-            roe=float(roe["value"]),
+        effective_roe = (
+            min(float(roe["value"]), float(roe_ttm["value"]))
+            if use_ttm_cap and float(roe_ttm["value"]) > 0
+            else float(roe["value"])
+        )
+        scenarios = pb_roe_scenarios(
+            roe=effective_roe,
             growth=growth,
             required_return=required_h,
             book_value_per_share=float(bps["value"]),
@@ -661,26 +647,30 @@ def _plan_h_analysis(
                 inputs=ModelInputs(
                     values={
                         "roe": float(roe["value"]),
+                        "roe_ttm": float(roe_ttm["value"]),
                         "growth": growth,
                         "required_return": required_h,
                         "book_value_per_share": float(bps["value"]),
                     },
                     refs={
                         "roe": str(roe["fact_id"]),
+                        "roe_ttm": str(roe_ttm["fact_id"]),
                         "growth": "assumption:long_term_growth",
                         "required_return": _required_return_ref("H"),
                         "book_value_per_share": str(bps["fact_id"]),
                     },
+                    parameters={"use_ttm_cap": 1.0 if use_ttm_cap else 0.0},
                     market="H",
                 ),
             )
         )
-        fair_range_model, fair_range = _h_fair_range(
-            fair_h,
-            "model:pb_roe@H.outputs.fair_price",
+        return planned, _h_model_range(
+            "pb_roe",
+            {
+                level: scenarios[f"fair_price_{level}"]
+                for level in ("low", "mid", "high")
+            },
         )
-        planned.append(fair_range_model)
-        return planned, fair_range
     if primary_model_id == "gordon_reverse":
         if (
             price_cny is None
@@ -691,8 +681,10 @@ def _plan_h_analysis(
             return planned, None
         tax_rate = INDIVIDUAL_DIVIDEND_TAX_RATE_H / 100
         after_tax_dividend = float(dividend["value"]) * (1 - tax_rate)
-        fair_h = after_tax_dividend * (1 + growth / 100) / (
-            (required_h - growth) / 100
+        scenarios = gordon_scenarios(
+            dividend_current=after_tax_dividend,
+            required_return=required_h / 100,
+            growth=growth / 100,
         )
         planned.append(
             PlannedModel(
@@ -716,12 +708,14 @@ def _plan_h_analysis(
                 ),
             )
         )
-        fair_range_model, fair_range = _h_fair_range(
-            fair_h,
-            "model:gordon_reverse@H.outputs.fair_value",
+        return planned, _h_model_range(
+            "gordon_reverse",
+            {
+                level: scenarios[f"fair_value_{level}"]
+                for level in ("low", "mid", "high")
+            },
+            key_prefix="fair_value",
         )
-        planned.append(fair_range_model)
-        return planned, fair_range
     if primary_model_id == "pev_sensitivity":
         if ev_per_share is None:
             return planned, None
@@ -808,6 +802,148 @@ def _plan_h_analysis(
                 for level, value in multiples.items()
             },
         )
+    if primary_model_id == "growth_scenario":
+        revenue = _first_fact(facts, ("revenue_ttm",))
+        equity = _first_fact(facts, ("equity_parent",))
+        if (
+            revenue is None
+            or equity is None
+            or bps is None
+            or float(equity["value"]) <= 0
+            or float(bps["value"]) <= 0
+        ):
+            return planned, None
+        raw_multiples = {
+            level: _optional_assumption(assumptions, f"fair_ps_h_{level}")
+            for level in ("low", "mid", "high")
+        }
+        if any(value is None for value in raw_multiples.values()):
+            return planned, None
+        multiples = {
+            level: float(value)
+            for level, value in raw_multiples.items()
+            if value is not None
+        }
+        sales_per_share = float(revenue["value"]) / (
+            float(equity["value"]) / float(bps["value"])
+        )
+        planned.append(
+            PlannedModel(
+                definition=get_model("growth_scenario"),
+                inputs=ModelInputs(
+                    values={
+                        "revenue": float(revenue["value"]),
+                        "equity_parent": float(equity["value"]),
+                        "book_value_per_share": float(bps["value"]),
+                        **{
+                            f"fair_ps_{level}": value
+                            for level, value in multiples.items()
+                        },
+                    },
+                    refs={
+                        "revenue": str(revenue["fact_id"]),
+                        "equity_parent": str(equity["fact_id"]),
+                        "book_value_per_share": str(bps["fact_id"]),
+                        **{
+                            f"fair_ps_{level}": f"assumption:fair_ps_h_{level}"
+                            for level in multiples
+                        },
+                    },
+                    market="H",
+                ),
+            )
+        )
+        return planned, _h_model_range(
+            "growth_scenario",
+            {
+                level: sales_per_share * value
+                for level, value in multiples.items()
+            },
+        )
+    if primary_model_id == "distress_recovery":
+        if bps is None:
+            return planned, None
+        probabilities = {
+            level: _optional_assumption(
+                assumptions,
+                f"survival_probability_{level}",
+            )
+            for level in ("low", "mid", "high")
+        }
+        going_concern_pb = _optional_assumption(
+            assumptions,
+            "going_concern_pb",
+        )
+        liquidation_recovery = _optional_assumption(
+            assumptions,
+            "liquidation_recovery_pct",
+        )
+        discount = _optional_assumption(
+            assumptions,
+            "distress_discount_h",
+        )
+        if (
+            any(value is None for value in probabilities.values())
+            or going_concern_pb is None
+            or liquidation_recovery is None
+            or discount is None
+        ):
+            return planned, None
+        typed_probabilities = {
+            level: float(value)
+            for level, value in probabilities.items()
+            if value is not None
+        }
+        discount_ratio = float(discount) / 100
+        planned.append(
+            PlannedModel(
+                definition=get_model("distress_recovery"),
+                inputs=ModelInputs(
+                    values={
+                        "book_value_per_share": float(bps["value"]),
+                        "going_concern_pb": float(going_concern_pb),
+                        "liquidation_recovery_pct": float(
+                            liquidation_recovery
+                        ),
+                        "market_discount": discount_ratio,
+                        **{
+                            f"survival_probability_{level}": value
+                            for level, value in typed_probabilities.items()
+                        },
+                    },
+                    refs={
+                        "book_value_per_share": str(bps["fact_id"]),
+                        "going_concern_pb": "assumption:going_concern_pb",
+                        "liquidation_recovery_pct": (
+                            "assumption:liquidation_recovery_pct"
+                        ),
+                        "market_discount": "assumption:distress_discount_h",
+                        **{
+                            f"survival_probability_{level}": (
+                                f"assumption:survival_probability_{level}"
+                            )
+                            for level in typed_probabilities
+                        },
+                    },
+                    market="H",
+                ),
+            )
+        )
+        return planned, _h_model_range(
+            "distress_recovery",
+            {
+                level: max(
+                    0.0,
+                    float(bps["value"])
+                    * (
+                        probability * float(going_concern_pb)
+                        + (1 - probability) * float(liquidation_recovery)
+                    )
+                    * (1 - discount_ratio),
+                )
+                for level, probability in typed_probabilities.items()
+            },
+        )
     growth_pct = _assumption(
         assumptions,
         "growth_pct",
@@ -821,7 +957,6 @@ def _plan_h_analysis(
         and growth_pct is not None
         and target_peg_h is not None
     ):
-        fair_h = float(eps["value"]) * growth_pct * target_peg_h
         planned.append(
             PlannedModel(
                 definition=get_model("peg"),
@@ -842,67 +977,34 @@ def _plan_h_analysis(
                 ),
             )
         )
-        fair_range_model, fair_range = _h_fair_range(
-            fair_h,
-            "model:peg@H.outputs.fair_price",
+        fair_h = float(eps["value"]) * growth_pct * target_peg_h
+        return planned, _h_model_range(
+            "peg",
+            {
+                "low": fair_h * 0.8,
+                "mid": fair_h,
+                "high": fair_h * 1.2,
+            },
         )
-        planned.append(fair_range_model)
-        return planned, fair_range
     return planned, None
-
-
-def _h_fair_range(
-    fair_value_cny: float,
-    source_ref: str,
-) -> tuple[
-    PlannedModel,
-    tuple[dict[str, str], dict[str, float]],
-]:
-    planned = PlannedModel(
-        definition=get_model("fair_value_range"),
-        inputs=ModelInputs(
-            values={"fair_value": fair_value_cny},
-            refs={"fair_value": source_ref},
-            market="H",
-        ),
-    )
-    return (
-        planned,
-        (
-            {
-                key: f"model:fair_value_range@H.outputs.{key}"
-                for key in (
-                    "fair_price_low",
-                    "fair_price_mid",
-                    "fair_price_high",
-                )
-            },
-            {
-                "fair_price_low": fair_value_cny * 0.85,
-                "fair_price_mid": fair_value_cny,
-                "fair_price_high": fair_value_cny * 1.15,
-            },
-        ),
-    )
 
 
 def _h_model_range(
     model_id: str,
     values: dict[str, float],
+    *,
+    key_prefix: str = "fair_price",
 ) -> tuple[dict[str, str], dict[str, float]]:
     return (
         {
-            key: f"model:{model_id}@H.outputs.{key}"
-            for key in (
-                "fair_price_low",
-                "fair_price_mid",
-                "fair_price_high",
+            f"fair_price_{level}": (
+                f"model:{model_id}@H.outputs.{key_prefix}_{level}"
             )
+            for level in ("low", "mid", "high")
         },
         {
-            "fair_price_low": values["low"],
-            "fair_price_mid": values["mid"],
-            "fair_price_high": values["high"],
+            f"fair_price_{level}": values[level]
+            for level in ("low", "mid", "high")
         },
     )
 
@@ -916,18 +1018,12 @@ def _build_pb_roe(
 ) -> tuple[ModelInputs, list[dict[str, str]]]:
     del current_price
     errors: list[dict[str, str]] = []
-    roe = _newest_fact(
-        facts,
-        ("normalized_roe_3y",),
-    ) or _newest_fact(
-        facts,
-        ("roe_ttm",),
-    ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
+    roe, roe_ttm, use_ttm_cap = _pb_roe_facts(packet, facts)
     bps = _first_fact(facts, ("book_value_per_share",))
     growth = _assumption(assumptions, "long_term_growth", errors, "pb_roe")
     analysis_market = _analysis_market(packet)
     required = _required_return_for_market(assumptions, analysis_market)
-    if roe is None:
+    if roe is None or roe_ttm is None:
         errors.append(
             _error("pb_roe", "roe", "missing ROE fact in packet")
         )
@@ -941,17 +1037,28 @@ def _build_pb_roe(
         )
     values = {
         "roe": roe["value"] if roe is not None else None,
+        "roe_ttm": roe_ttm["value"] if roe_ttm is not None else None,
         "growth": growth,
         "required_return": required,
         "book_value_per_share": bps["value"] if bps is not None else None,
     }
     refs = {
         "roe": roe["fact_id"] if roe is not None else "",
+        "roe_ttm": roe_ttm["fact_id"] if roe_ttm is not None else "",
         "growth": "assumption:long_term_growth",
         "required_return": _required_return_ref(analysis_market),
         "book_value_per_share": bps["fact_id"] if bps is not None else "",
     }
-    return _inputs(values, refs, errors, "pb_roe"), errors
+    return (
+        _inputs(
+            values,
+            refs,
+            errors,
+            "pb_roe",
+            parameters={"use_ttm_cap": 1.0 if use_ttm_cap else 0.0},
+        ),
+        errors,
+    )
 
 
 def _build_pev(
@@ -1034,6 +1141,143 @@ def _build_normalized_pe(
         errors,
         "normalized_earnings_pe",
     ), errors
+
+
+def _build_growth_scenario(
+    *,
+    packet: dict[str, Any],
+    facts: dict[str, dict[str, Any]],
+    assumptions: dict[str, dict[str, Any]],
+    current_price: dict[str, Any] | None,
+) -> tuple[ModelInputs, list[dict[str, str]]]:
+    del packet, current_price
+    errors: list[dict[str, str]] = []
+    revenue = _first_fact(facts, ("revenue_ttm",))
+    equity = _first_fact(facts, ("equity_parent",))
+    bps = _first_fact(facts, ("book_value_per_share",))
+    for label, fact in (
+        ("revenue", revenue),
+        ("equity_parent", equity),
+        ("book_value_per_share", bps),
+    ):
+        if fact is None:
+            errors.append(
+                _error(
+                    "growth_scenario",
+                    label,
+                    f"missing {label} fact",
+                )
+            )
+    multiples = {
+        level: _assumption(
+            assumptions,
+            f"fair_ps_{level}",
+            errors,
+            "growth_scenario",
+        )
+        for level in ("low", "mid", "high")
+    }
+    values = {
+        "revenue": revenue["value"] if revenue is not None else None,
+        "equity_parent": equity["value"] if equity is not None else None,
+        "book_value_per_share": bps["value"] if bps is not None else None,
+        **{
+            f"fair_ps_{level}": value
+            for level, value in multiples.items()
+        },
+    }
+    refs = {
+        "revenue": revenue["fact_id"] if revenue is not None else "",
+        "equity_parent": equity["fact_id"] if equity is not None else "",
+        "book_value_per_share": bps["fact_id"] if bps is not None else "",
+        **{
+            f"fair_ps_{level}": f"assumption:fair_ps_{level}"
+            for level in multiples
+        },
+    }
+    return _inputs(values, refs, errors, "growth_scenario"), errors
+
+
+def _build_distress_recovery(
+    *,
+    packet: dict[str, Any],
+    facts: dict[str, dict[str, Any]],
+    assumptions: dict[str, dict[str, Any]],
+    current_price: dict[str, Any] | None,
+) -> tuple[ModelInputs, list[dict[str, str]]]:
+    del current_price
+    errors: list[dict[str, str]] = []
+    bps = _first_fact(facts, ("book_value_per_share",))
+    if bps is None:
+        errors.append(
+            _error(
+                "distress_recovery",
+                "book_value_per_share",
+                "missing book_value_per_share fact",
+            )
+        )
+    probabilities = {
+        level: _assumption(
+            assumptions,
+            f"survival_probability_{level}",
+            errors,
+            "distress_recovery",
+        )
+        for level in ("low", "mid", "high")
+    }
+    going_concern_pb = _assumption(
+        assumptions,
+        "going_concern_pb",
+        errors,
+        "distress_recovery",
+    )
+    liquidation_recovery = _assumption(
+        assumptions,
+        "liquidation_recovery_pct",
+        errors,
+        "distress_recovery",
+    )
+    analysis_market = _analysis_market(packet)
+    if analysis_market == "H":
+        market_discount = _assumption(
+            assumptions,
+            "distress_discount_h",
+            errors,
+            "distress_recovery",
+        )
+        discount_value = (
+            market_discount / 100 if market_discount is not None else None
+        )
+        discount_ref = "assumption:distress_discount_h"
+    else:
+        discount_value = 0.0
+        discount_ref = "parameter:market_discount"
+    values = {
+        "book_value_per_share": bps["value"] if bps is not None else None,
+        "going_concern_pb": going_concern_pb,
+        "liquidation_recovery_pct": liquidation_recovery,
+        "market_discount": discount_value,
+        **{
+            f"survival_probability_{level}": value
+            for level, value in probabilities.items()
+        },
+    }
+    refs = {
+        "book_value_per_share": bps["fact_id"] if bps is not None else "",
+        "going_concern_pb": "assumption:going_concern_pb",
+        "liquidation_recovery_pct": "assumption:liquidation_recovery_pct",
+        "market_discount": discount_ref,
+        **{
+            f"survival_probability_{level}": (
+                f"assumption:survival_probability_{level}"
+            )
+            for level in probabilities
+        },
+    }
+    return (
+        _inputs(values, refs, errors, "distress_recovery"),
+        errors,
+    )
 
 
 def _build_gordon(
@@ -1174,6 +1418,65 @@ def _latest_facts(packet: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if current is None or _fact_freshness(fact) > _fact_freshness(current):
             latest[code] = fact
     return latest
+
+
+def _latest_fact_for_period_types(
+    packet: dict[str, Any],
+    metric_code: str,
+    period_types: tuple[str, ...],
+) -> dict[str, Any] | None:
+    candidates = [
+        fact
+        for fact in packet.get("facts", [])
+        if str(fact.get("metric_code") or "") == metric_code
+        and str(fact.get("period_type") or "") in period_types
+        and isinstance(fact.get("value"), (int, float))
+    ]
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda fact: (
+            str(fact.get("period_end") or ""),
+            str(fact.get("available_at") or ""),
+            _reference_number(fact.get("fact_id")),
+        ),
+    )
+
+
+def _pb_roe_facts(
+    packet: dict[str, Any],
+    facts: dict[str, dict[str, Any]],
+) -> tuple[
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+    bool,
+]:
+    normalized_roe = _newest_fact(facts, ("normalized_roe_3y",))
+    ttm_roe = _newest_fact(facts, ("roe_ttm",))
+    selected = normalized_roe or ttm_roe or _newest_fact(
+        facts,
+        ("roe_weighted_ytd", "roe_weighted"),
+    )
+    selected_ttm = ttm_roe or selected
+    instrument = packet.get("instrument")
+    instrument = instrument if isinstance(instrument, dict) else {}
+    candidate_path = (
+        packet.get("path_candidates") or [{}]
+    )[0].get("path")
+    profile = classify_asset_profile(
+        path=str(instrument.get("path") or candidate_path or ""),
+        industry=str(instrument.get("industry") or ""),
+        name=str(instrument.get("name") or ""),
+    )
+    use_ttm_cap = (
+        profile in {"bank", "stable"}
+        and normalized_roe is not None
+        and ttm_roe is not None
+        and float(ttm_roe["value"]) > 0
+        and float(normalized_roe["value"]) > float(ttm_roe["value"])
+    )
+    return selected, selected_ttm, use_ttm_cap
 
 
 def _fact_freshness(fact: dict[str, Any]) -> tuple[str, int, int]:
@@ -1354,27 +1657,6 @@ def _required_return_ref(market: str) -> str:
     )
 
 
-def _financial_fair_value(
-    *,
-    roe: float,
-    growth: float,
-    required_return: float,
-    book_value_per_share: float,
-) -> float:
-    if required_return <= growth:
-        raise ModelPlanningError(
-            [
-                _error(
-                    "pb_roe",
-                    "required_return",
-                    "required return must exceed growth",
-                )
-            ]
-        )
-    fair_pb = (roe - growth) / (required_return - growth)
-    return fair_pb * book_value_per_share
-
-
 def _assumption_or_fact(
     assumptions: dict[str, dict[str, Any]],
     facts: dict[str, dict[str, Any]],
@@ -1417,6 +1699,8 @@ def _inputs(
     refs: dict[str, str],
     errors: list[dict[str, str]],
     model_id: str,
+    *,
+    parameters: dict[str, Any] | None = None,
 ) -> ModelInputs:
     missing = [
         key
@@ -1440,6 +1724,7 @@ def _inputs(
             for key, ref in refs.items()
             if ref
         },
+        parameters=dict(parameters or {}),
     )
 
 
@@ -1455,6 +1740,8 @@ _BUILDERS = {
     "pb_roe": _build_pb_roe,
     "pev_sensitivity": _build_pev,
     "normalized_earnings_pe": _build_normalized_pe,
+    "growth_scenario": _build_growth_scenario,
+    "distress_recovery": _build_distress_recovery,
     "gordon_reverse": _build_gordon,
     "peg": _build_peg,
 }

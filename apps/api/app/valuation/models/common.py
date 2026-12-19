@@ -25,14 +25,19 @@ def _formula(
 SAFETY_MARGIN_FORMULA = _formula(
     "safety_margin.v1",
     r"$SM = \frac{FV - P}{FV}$",
-    "安全边际等于合理价值减当前价格后除以合理价值。",
+    "安全边际等于合理价值减当前价格后除以合理价值；合理价值为零时记为 -100%。",
 )
 
 
 def _safety_margin(inputs: ModelInputs) -> ModelCalculation:
-    fair_value = _positive(inputs, "fair_value")
+    fair_value = _number(inputs, "fair_value")
     current_price = _number(inputs, "current_price")
-    margin = (fair_value - current_price) / fair_value
+    if fair_value < 0:
+        raise ValueError("fair_value cannot be negative")
+    if fair_value == 0:
+        margin = -1.0 if current_price > 0 else 0.0
+    else:
+        margin = (fair_value - current_price) / fair_value
     return ModelCalculation(
         outputs={"safety_margin": margin},
         nodes=(
@@ -51,7 +56,7 @@ def _safety_margin(inputs: ModelInputs) -> ModelCalculation:
 
 SAFETY_MARGIN_DEFINITION = ModelDefinition(
     model_id="safety_margin",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable", "cyclical", "financial", "etf"}),
     required_inputs=("fair_value", "current_price"),
     output_keys=("safety_margin",),
@@ -213,10 +218,11 @@ POSITION_PRICE_LADDER_FORMULA = _formula(
 
 
 def _position_price_ladder(inputs: ModelInputs) -> ModelCalculation:
-    first = min(
-        _positive(inputs, "current_price"),
-        _positive(inputs, "fair_low"),
-    )
+    current_price = _positive(inputs, "current_price")
+    fair_low = _number(inputs, "fair_low")
+    if fair_low < 0:
+        raise ValueError("fair_low cannot be negative")
+    first = min(current_price, fair_low)
     outputs = {
         f"tranche_price_{level}": first
         * (1 - float(inputs.parameters.get(f"step_{level}", 0)))
@@ -242,7 +248,7 @@ def _position_price_ladder(inputs: ModelInputs) -> ModelCalculation:
 
 POSITION_PRICE_LADDER_DEFINITION = ModelDefinition(
     model_id="position_price_ladder",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable", "cyclical", "financial", "etf"}),
     required_inputs=("current_price", "fair_low"),
     output_keys=(
@@ -259,57 +265,6 @@ POSITION_PRICE_LADDER_DEFINITION = ModelDefinition(
         "step_3": 0.14,
         "step_4": 0.20,
     },
-)
-
-
-FAIR_RANGE_FORMULA = _formula(
-    "fair_value_range.v1",
-    r"$FV_{low}=FV(1-d_{low}),\quad FV_{high}=FV(1+d_{high})$",
-    "当分析方法只给出单一合理价值时，按版本化场景间距生成低中高展示区间。",
-)
-
-
-def _fair_value_range(inputs: ModelInputs) -> ModelCalculation:
-    fair_value = _positive(inputs, "fair_value")
-    low_factor = float(inputs.parameters["low_factor"])
-    high_factor = float(inputs.parameters["high_factor"])
-    if not 0 < low_factor <= 1 <= high_factor:
-        raise ValueError("fair range factors must satisfy 0 < low <= 1 <= high")
-    outputs = {
-        "fair_price_low": fair_value * low_factor,
-        "fair_price_mid": fair_value,
-        "fair_price_high": fair_value * high_factor,
-    }
-    return ModelCalculation(
-        outputs=outputs,
-        nodes=tuple(
-            make_node(
-                FAIR_VALUE_RANGE_DEFINITION,
-                node_id=f"range.fair_price_{level}",
-                inputs={
-                    "fair_value": _ref(inputs, "fair_value"),
-                    "factor": f"parameter:{level}_factor",
-                },
-                output=outputs[f"fair_price_{level}"],
-            )
-            for level in ("low", "mid", "high")
-        ),
-    )
-
-
-FAIR_VALUE_RANGE_DEFINITION = ModelDefinition(
-    model_id="fair_value_range",
-    version="1.0.0",
-    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
-    required_inputs=("fair_value",),
-    output_keys=(
-        "fair_price_low",
-        "fair_price_mid",
-        "fair_price_high",
-    ),
-    formula=FAIR_RANGE_FORMULA,
-    calculator=_fair_value_range,
-    parameter_defaults={"low_factor": 0.85, "high_factor": 1.15},
 )
 
 
@@ -365,7 +320,7 @@ MARKET_VALUATION_METRICS_FORMULA = _formula(
 def _market_valuation_metrics(inputs: ModelInputs) -> ModelCalculation:
     price_local = _positive(inputs, "price_local")
     fx_to_cny = _positive(inputs, "fx_to_cny")
-    eps = _number(inputs, "eps")
+    eps = _optional_number(inputs, "eps")
     bps = _number(inputs, "book_value_per_share")
     dps = _optional_number(inputs, "dividend_per_share")
     tax_rate = _number(inputs, "tax_rate")
@@ -407,7 +362,6 @@ MARKET_VALUATION_METRICS_DEFINITION = ModelDefinition(
     required_inputs=(
         "price_local",
         "fx_to_cny",
-        "eps",
         "book_value_per_share",
         "tax_rate",
     ),
@@ -418,9 +372,9 @@ MARKET_VALUATION_METRICS_DEFINITION = ModelDefinition(
 
 
 DIVIDEND_ATTRACTIVENESS_FORMULA = _formula(
-    "dividend_attractiveness.v1",
-    r"$S=0.35S_y+0.20S_{rf}+0.25S_p+0.20S_f$",
-    "股息吸引力综合股息收益、利率优势、利润分红比例和分红资金来源。",
+    "dividend_attractiveness.v2",
+    r"$Coverage=\frac{CFO_{TTM}}{Shares\times DPS},\quad S=0.35S_y+0.20S_{rf}+0.25S_p+0.20S_f$",
+    "股息吸引力综合股息收益、利率优势、利润分红比例，以及真实经营现金流对现金分红的覆盖。",
 )
 
 
@@ -428,7 +382,18 @@ def _dividend_attractiveness(inputs: ModelInputs) -> ModelCalculation:
     dividend_yield = _number(inputs, "dividend_yield")
     risk_free_rate = _number(inputs, "risk_free_rate")
     payout_ratio = _number(inputs, "payout_ratio")
-    funding_score = _number(inputs, "funding_score")
+    dividend_per_share = _number(inputs, "dividend_per_share")
+    equity_parent = _positive(inputs, "equity_parent")
+    book_value_per_share = _positive(inputs, "book_value_per_share")
+    operating_cash_flow = _number(inputs, "operating_cash_flow")
+    shares = equity_parent / book_value_per_share
+    cash_dividends = shares * dividend_per_share
+    coverage = (
+        operating_cash_flow / cash_dividends
+        if cash_dividends > 0
+        else 0.0
+    )
+    funding_score = min(max(coverage / 1.5 * 100, 0.0), 100.0)
     yield_score = min(max(dividend_yield / 6.0, 0.0), 1.0) * 100
     spread_score = (
         min(max((dividend_yield - risk_free_rate) / 4.0, 0.0), 1.0) * 100
@@ -452,6 +417,7 @@ def _dividend_attractiveness(inputs: ModelInputs) -> ModelCalculation:
     )
     return ModelCalculation(
         outputs={
+            "cash_dividend_coverage": coverage,
             "score": score,
             "yield_score": yield_score,
             "spread_score": spread_score,
@@ -466,7 +432,19 @@ def _dividend_attractiveness(inputs: ModelInputs) -> ModelCalculation:
                     "dividend_yield": _ref(inputs, "dividend_yield"),
                     "risk_free_rate": _ref(inputs, "risk_free_rate"),
                     "payout_ratio": _ref(inputs, "payout_ratio"),
-                    "funding_score": _ref(inputs, "funding_score"),
+                    "dividend_per_share": _ref(
+                        inputs,
+                        "dividend_per_share",
+                    ),
+                    "equity_parent": _ref(inputs, "equity_parent"),
+                    "book_value_per_share": _ref(
+                        inputs,
+                        "book_value_per_share",
+                    ),
+                    "operating_cash_flow": _ref(
+                        inputs,
+                        "operating_cash_flow",
+                    ),
                 },
                 output=score,
             ),
@@ -476,15 +454,19 @@ def _dividend_attractiveness(inputs: ModelInputs) -> ModelCalculation:
 
 DIVIDEND_ATTRACTIVENESS_DEFINITION = ModelDefinition(
     model_id="dividend_attractiveness",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable", "cyclical", "financial", "etf"}),
     required_inputs=(
         "dividend_yield",
         "risk_free_rate",
         "payout_ratio",
-        "funding_score",
+        "dividend_per_share",
+        "equity_parent",
+        "book_value_per_share",
+        "operating_cash_flow",
     ),
     output_keys=(
+        "cash_dividend_coverage",
         "score",
         "yield_score",
         "spread_score",

@@ -75,6 +75,7 @@ PERCENT_ASSUMPTION_UNITS = {
     "expected_fx": "%/年",
     "expected_valuation": "%/年",
     "growth_pct": "%/年",
+    "distress_discount_h": "%",
     "required_return_a": "%/年",
     "required_return_h": "%/年",
     "normalized_roe": "%",
@@ -109,6 +110,18 @@ DEFAULT_ASSUMPTION_RANGES = {
     "growth_pct": (-100.0, 500.0),
     "target_peg": (0.2, 3.0),
     "target_peg_h": (0.2, 3.0),
+    "fair_ps_low": (0.0, 50.0),
+    "fair_ps_mid": (0.0, 50.0),
+    "fair_ps_high": (0.0, 50.0),
+    "fair_ps_h_low": (0.0, 50.0),
+    "fair_ps_h_mid": (0.0, 50.0),
+    "fair_ps_h_high": (0.0, 50.0),
+    "survival_probability_low": (0.0, 1.0),
+    "survival_probability_mid": (0.0, 1.0),
+    "survival_probability_high": (0.0, 1.0),
+    "going_concern_pb": (0.0, 10.0),
+    "liquidation_recovery_pct": (0.0, 1.0),
+    "distress_discount_h": (0.0, 50.0),
     "stress_value": (0.0, 10_000_000.0),
     "stress_price": (0.0, 10_000_000.0),
     "expected_dividend": (-20.0, 30.0),
@@ -357,6 +370,14 @@ def _validate_h_market_assumptions(
                 "H market assumptions are missing: target_peg_h"
             )
         return
+    elif model_id == "growth_scenario":
+        keys = ("fair_ps_h_low", "fair_ps_h_mid", "fair_ps_h_high")
+    elif model_id == "distress_recovery":
+        if "distress_discount_h" not in assumptions:
+            raise JudgmentValidationError(
+                "H market assumptions are missing: distress_discount_h"
+            )
+        return
     else:
         return
     missing = [key for key in keys if key not in assumptions]
@@ -435,6 +456,36 @@ def _validate_model_assumption_values(
             ("fair_pe_low", "fair_pe_mid", "fair_pe_high"),
             model_id=model_id,
         )
+    elif model_id == "growth_scenario":
+        _validate_ordered_assumptions(
+            assumptions,
+            ("fair_ps_low", "fair_ps_mid", "fair_ps_high"),
+            model_id=model_id,
+        )
+    elif model_id == "distress_recovery":
+        low, mid, high = (
+            assumptions.get(f"survival_probability_{level}")
+            for level in ("low", "mid", "high")
+        )
+        if (
+            low is None
+            or mid is None
+            or high is None
+            or not 0 <= low <= mid <= high <= 1
+        ):
+            raise JudgmentValidationError(
+                "distress_recovery requires ordered survival probabilities in [0, 1]"
+            )
+        recovery = assumptions.get("liquidation_recovery_pct")
+        going = assumptions.get("going_concern_pb")
+        if recovery is None or not 0 <= recovery <= 1:
+            raise JudgmentValidationError(
+                "distress_recovery requires liquidation_recovery_pct in [0, 1]"
+            )
+        if going is None or not 0 <= going <= 10:
+            raise JudgmentValidationError(
+                "distress_recovery requires going_concern_pb in [0, 10]"
+            )
     if model_id in {"pb_roe", "gordon_reverse"}:
         growth = assumptions.get("long_term_growth")
         if growth is not None:

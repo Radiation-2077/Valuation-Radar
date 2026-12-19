@@ -9,6 +9,7 @@ from datetime import date, datetime
 from typing import Any
 
 from app.data.packet.contracts import PacketContractError, validate_contract
+from app.domain.asset_classification import classify_asset_profile
 from app.domain.quality_profiles import score_quality_profile
 from app.services.card_contract import CardContractError, validate_v1_2_card
 from app.valuation.engine import sha256_json
@@ -1122,6 +1123,51 @@ def _assessment_risk(
             "未取得可验证股息数据，预期收益未计入股息",
             "low",
         )
+    normalized_roe = _fact_number(facts, "normalized_roe_3y")
+    ttm_roe = _fact_number(facts, "roe_ttm")
+    selected_model_id = str(
+        (judgment.get("model_selection") or [{}])[0].get("model_id") or ""
+    )
+    if (
+        normalized_roe is not None
+        and ttm_roe is not None
+        and normalized_roe - ttm_roe >= 1.0
+    ):
+        instrument_path = str(instrument.get("path") or "")
+        profile = classify_asset_profile(
+            path=instrument_path,
+            industry=str(instrument.get("industry") or ""),
+            name=name,
+        )
+        if selected_model_id != "pb_roe":
+            add_flag(
+                "normalized_roe_gap",
+                (
+                    f"三年平均 ROE {normalized_roe:.1f}% 高于 TTM "
+                    f"{ttm_roe:.1f}%，当前模型未直接使用 PB-ROE"
+                ),
+                "low",
+            )
+        elif profile in {"bank", "stable"}:
+            add_flag(
+                "normalized_roe_gap",
+                (
+                    f"三年平均 ROE {normalized_roe:.1f}% 高于 TTM "
+                    f"{ttm_roe:.1f}%，估值已采用较低 TTM ROE"
+                ),
+                "high",
+            )
+            cap_confidence("medium")
+        else:
+            add_flag(
+                "normalized_roe_gap",
+                (
+                    f"三年平均 ROE {normalized_roe:.1f}% 高于 TTM "
+                    f"{ttm_roe:.1f}%，{profile} 保留正常化/周期口径"
+                ),
+                "medium",
+            )
+            cap_confidence("medium")
 
     if stage == "导入/爆发期":
         add_flag(
@@ -1171,6 +1217,24 @@ def _assessment_risk(
     primary_id = str(
         (judgment.get("model_selection") or [{}])[0].get("model_id") or ""
     )
+    if primary_id == "growth_scenario":
+        if not any(
+            item["code"] in {"high_growth", "high_growth_unproven"}
+            for item in flags
+        ):
+            add_flag(
+                "high_growth_unproven",
+                "使用成长情景估值，盈利路径仍具不确定性",
+                "high",
+            )
+        cap_confidence("low")
+    elif primary_id == "distress_recovery":
+        add_flag(
+            "distress_valuation",
+            "使用困境回收模型，持续经营和回收价值均高度不确定",
+            "critical",
+        )
+        cap_confidence("low")
     primary_mid = _result_mid(
         next(
             (
@@ -1233,7 +1297,12 @@ def _apply_risk_to_market_verdicts(
 ) -> None:
     flag_codes = {str(item["code"]) for item in risk["flags"]}
     critical = any(
-        item["code"] in {"delisting_warning", "negative_equity"}
+        item["code"]
+        in {
+            "delisting_warning",
+            "negative_equity",
+            "distress_valuation",
+        }
         for item in risk["flags"]
     )
     for market in markets:

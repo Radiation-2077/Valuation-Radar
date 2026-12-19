@@ -124,7 +124,8 @@ CHAT_VALUATION_HINTS = (
 CHAT_DIVIDEND_HINTS = ("股息", "分红", "派息")
 CHAT_MODEL_HINTS = {
     "gordon_reverse": ("gordon", "反推", "隐含增长"),
-    "fair_value_range": ("合理区间", "合理价", "中枢"),
+    "growth_scenario": ("成长情景", "销售倍数", "每股收入"),
+    "distress_recovery": ("困境回收", "退市", "存活概率", "清算"),
     "market_valuation_metrics": ("pb", "pe", "估值倍数"),
     "safety_margin": ("安全边际", "折价"),
     "dividend_attractiveness": ("股息", "分红"),
@@ -148,6 +149,20 @@ ASSUMPTION_LABELS = {
     "fair_pe_mid": "中性合理 PE",
     "fair_pe_high": "乐观合理 PE",
     "growth_pct": "盈利增长率",
+    "target_peg": "目标 PEG",
+    "target_peg_h": "H 股目标 PEG",
+    "fair_ps_low": "保守销售倍数",
+    "fair_ps_mid": "中性销售倍数",
+    "fair_ps_high": "乐观销售倍数",
+    "fair_ps_h_low": "H 股保守销售倍数",
+    "fair_ps_h_mid": "H 股中性销售倍数",
+    "fair_ps_h_high": "H 股乐观销售倍数",
+    "survival_probability_low": "保守存活概率",
+    "survival_probability_mid": "中性存活概率",
+    "survival_probability_high": "乐观存活概率",
+    "going_concern_pb": "持续经营 PB",
+    "liquidation_recovery_pct": "清算回收率",
+    "distress_discount_h": "H 股困境折价",
 }
 
 
@@ -515,7 +530,6 @@ def _retrieval_refs(
     if any(hint in normalized_question for hint in CHAT_VALUATION_HINTS):
         wanted_models.update(
             {
-                "fair_value_range",
                 "gordon_reverse",
                 "market_valuation_metrics",
                 "safety_margin",

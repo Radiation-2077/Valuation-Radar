@@ -197,6 +197,8 @@
             "items": {
               "enum": [
                 "gordon_reverse",
+                "growth_scenario",
+                "distress_recovery",
                 "peg",
                 "pb_roe"
               ]
@@ -221,6 +223,8 @@
           "model_modules": {
             "items": {
               "enum": [
+                "growth_scenario",
+                "distress_recovery",
                 "normalized_earnings",
                 "pb_roe"
               ]
@@ -245,6 +249,7 @@
           "model_modules": {
             "items": {
               "enum": [
+                "distress_recovery",
                 "pb_roe",
                 "pev_sensitivity"
               ]
@@ -310,6 +315,8 @@
         "normalized_earnings",
         "pb_roe",
         "pev_sensitivity",
+        "growth_scenario",
+        "distress_recovery",
         "index_percentile"
       ]
     },
@@ -505,15 +512,15 @@
         },
         "fair_low": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "fair_mid": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "fair_high": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "valuation": {
           "$ref": "#/$defs/valuation"
@@ -761,7 +768,7 @@
         },
         "price": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "trigger_type": {
           "enum": [
@@ -1541,7 +1548,7 @@
         },
         "price": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "multiple": {
           "$ref": "#/$defs/scenarioMultiple"
@@ -1620,7 +1627,7 @@
         },
         "price": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         }
       }
     },
@@ -1651,23 +1658,23 @@
         },
         "min": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "fair_low": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "fair_mid": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "fair_high": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "max": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "current_price": {
           "type": "number",

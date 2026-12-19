@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     deepseek_chat_timeout_seconds: int = Field(default=120, gt=0, le=600)
     deepseek_judgment_timeout_seconds: int = Field(default=300, gt=0, le=1_200)
     deepseek_judgment_max_tokens: int = Field(
-        default=16_384,
+        default=32_768,
         gt=0,
         le=32_768,
     )

@@ -84,6 +84,7 @@ def run_judgment_task(
         context=context,
         incremental=base_judgment is not None,
     )
+    validation_summary = _validation_packet_summary(context)
     usage = execution.usage or TokenUsage(
         input_tokens=int(context.manifest["estimated_input_tokens"]),
         cached_input_tokens=0,
@@ -144,7 +145,7 @@ def run_judgment_task(
         patch = payload
         validate_patch_evidence(
             patch,
-            packet_summary=context.packet_summary,
+            packet_summary=validation_summary,
         )
         judgment, _ = apply_judgment_patch(
             base_judgment,
@@ -156,15 +157,15 @@ def run_judgment_task(
     validate_contract("llm_judgment_v1", judgment)
     judgment = normalize_required_return_assumptions(
         judgment,
-        packet_summary=context.packet_summary,
+        packet_summary=validation_summary,
     )
     judgment = normalize_evidence_refs(
         judgment,
-        packet_summary=context.packet_summary,
+        packet_summary=validation_summary,
     )
     validation = validate_judgment(
         judgment,
-        packet_summary=context.packet_summary,
+        packet_summary=validation_summary,
         allowed_model_registry=context.allowed_model_registry,
         assumption_ranges=(
             DEFAULT_ASSUMPTION_RANGES
@@ -208,6 +209,42 @@ def run_judgment_task(
         files=files,
         token_usage=usage,
     )
+
+
+def _validation_packet_summary(
+    context: ContextBundle,
+) -> dict[str, Any]:
+    summary = dict(context.packet_summary)
+    evidence_index = [
+        dict(item)
+        for item in summary.get("evidence_index", [])
+        if isinstance(item, dict)
+    ]
+    known = {
+        str(item.get("ref") or "")
+        for item in evidence_index
+    }
+    for ref, evidence in context.affected_evidence.items():
+        if ref in known or not isinstance(evidence, dict):
+            continue
+        evidence_index.append(
+            {
+                "ref": ref,
+                "label": str(
+                    evidence.get("metric_code")
+                    or evidence.get("label")
+                    or ""
+                ),
+                "source_id": str(
+                    evidence.get("source_snapshot_id")
+                    or evidence.get("source_id")
+                    or ""
+                ),
+            }
+        )
+        known.add(ref)
+    summary["evidence_index"] = evidence_index
+    return summary
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> Path:

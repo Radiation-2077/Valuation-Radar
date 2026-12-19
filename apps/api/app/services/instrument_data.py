@@ -208,13 +208,16 @@ def refresh_instrument_evidence(
         )
     if h_listing is not None:
         h_code = h_listing.code.split(".", 1)[0]
-        run_source(
-            "financials:H",
-            ingest_hk_financials,
-            market="H",
-            security_code=h_code,
-            limits=settings.financial_snapshot_limits,
-        )
+        if a_listing is None:
+            run_source(
+                "financials:H",
+                ingest_hk_financials,
+                market="H",
+                security_code=h_code,
+                limits=settings.financial_snapshot_limits,
+            )
+        else:
+            _supersede_h_market_fundamentals(session, instrument_id)
         run_source(
             "business:H",
             ingest_hk_business,
@@ -305,6 +308,30 @@ def refresh_instrument_evidence(
             for attempt_id in source["attempt_ids"]
         ],
     }
+
+
+def _supersede_h_market_fundamentals(
+    session: Session,
+    instrument_id: int,
+) -> None:
+    facts = session.scalars(
+        select(FactObservation).where(
+            FactObservation.instrument_id == instrument_id,
+            FactObservation.adapter_id.like("eastmoney.hk_financials.%"),
+            FactObservation.quality_status != "superseded",
+        )
+    ).all()
+    for fact in facts:
+        fact.quality_status = "superseded"
+        fact.metadata_json = {
+            **(fact.metadata_json or {}),
+            "superseded_by_market": "A",
+            "superseded_reason": (
+                "A/H 公司基本面统一采用 A 股披露口径，港股 F10 不作为独立财务来源"
+            ),
+        }
+    if facts:
+        session.flush()
 
 
 def _sync_instrument_profile(

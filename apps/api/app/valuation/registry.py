@@ -7,7 +7,6 @@ from app.valuation.models.common import (
     CURRENCY_CONVERT_RANGE_DEFINITION,
     DIVIDEND_ATTRACTIVENESS_DEFINITION,
     EXPECTED_RETURN_DEFINITION,
-    FAIR_VALUE_RANGE_DEFINITION,
     LOCAL_TO_CNY_DEFINITION,
     MARKET_VALUATION_METRICS_DEFINITION,
     MAX_DRAWDOWN_DEFINITION,
@@ -28,9 +27,13 @@ from app.valuation.models.etf import (
     NAV_PREMIUM_DEFINITION,
 )
 from app.valuation.models.financial import PB_ROE_DEFINITION, PEV_DEFINITION
+from app.valuation.models.scenario import (
+    DISTRESS_RECOVERY_DEFINITION,
+    GROWTH_SCENARIO_DEFINITION,
+)
 from app.valuation.models.stable import GORDON_DEFINITION, PEG_DEFINITION
 
-REGISTRY_VERSION = "1.3.0"
+REGISTRY_VERSION = "1.5.0"
 
 MODEL_REGISTRY: dict[str, ModelDefinition] = {
     definition.model_id: definition
@@ -46,7 +49,6 @@ MODEL_REGISTRY: dict[str, ModelDefinition] = {
         POSITION_TRANCHES_DEFINITION,
         POSITION_PRICE_LADDER_DEFINITION,
         MAX_DRAWDOWN_DEFINITION,
-        FAIR_VALUE_RANGE_DEFINITION,
         PB_ROE_DEFINITION,
         NORMALIZED_PE_DEFINITION,
         HARMONIC_PB_DEFINITION,
@@ -55,6 +57,8 @@ MODEL_REGISTRY: dict[str, ModelDefinition] = {
         GORDON_DEFINITION,
         PEG_DEFINITION,
         PEV_DEFINITION,
+        GROWTH_SCENARIO_DEFINITION,
+        DISTRESS_RECOVERY_DEFINITION,
         AH_PREMIUM_DEFINITION,
         RESIDUAL_PREMIUM_DEFINITION,
     )

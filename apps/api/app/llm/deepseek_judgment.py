@@ -34,7 +34,7 @@ class DeepSeekJudgmentExecutor:
         token: str,
         model: str,
         timeout_seconds: float = 300,
-        max_output_tokens: int = 16_384,
+        max_output_tokens: int = 32_768,
         max_attempts: int = 2,
         retry_backoff_seconds: float = 1.0,
         client: httpx.Client | None = None,
@@ -215,6 +215,11 @@ def _response_content(payload: dict[str, Any]) -> str:
             retryable=True,
         )
     choice = choices[0] if isinstance(choices[0], dict) else {}
+    if choice.get("finish_reason") == "length":
+        raise DeepSeekJudgmentError(
+            "DeepSeek 判断输出达到 token 上限并被截断",
+            retryable=False,
+        )
     message = choice.get("message")
     message = message if isinstance(message, dict) else {}
     content = message.get("content")

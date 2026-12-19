@@ -59,6 +59,7 @@ def evaluate_quality(
             FactObservation.metric_code.in_(fact_codes),
             FactObservation.observed_at <= as_of,
             FactObservation.available_at <= as_of,
+            FactObservation.quality_status != "superseded",
         )
     ).all()
     facts_by_code: dict[str, list[FactObservation]] = {}

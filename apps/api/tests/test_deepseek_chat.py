@@ -148,7 +148,7 @@ def test_chat_messages_inject_formulas_assumptions_and_frozen_data(
     system = messages[0]["content"]
     assert "formula_definitions" in system
     assert MODEL_REGISTRY["pb_roe"].formula.description in system
-    assert "PB_{fair}" in system
+    assert "PB_i" in system
     assert "长期增长" in system
     assert "24.5" in system
     assert "资产负债表" in system

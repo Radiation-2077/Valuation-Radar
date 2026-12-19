@@ -96,7 +96,7 @@ def test_deepseek_judgment_uses_json_mode_and_writes_validated_output(
     assert request_payload["response_format"] == {"type": "json_object"}
     assert request_payload["thinking"] == {"type": "enabled"}
     assert request_payload["reasoning_effort"] == "high"
-    assert request_payload["max_tokens"] == 16_384
+    assert request_payload["max_tokens"] == 32_768
     assert request_payload["stream"] is False
     messages = request_payload["messages"]
     assert isinstance(messages, list)
@@ -185,4 +185,47 @@ def test_deepseek_judgment_does_not_retry_authentication_errors(
     assert result.exit_code == -1
     assert calls == 1
     assert "401" in result.failure
+    client.close()
+
+
+def test_deepseek_judgment_fails_fast_when_output_is_truncated(
+    tmp_path: Path,
+) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        del request
+        calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"content": '{"schema_version": "1.0"'},
+                    }
+                ]
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    executor = DeepSeekJudgmentExecutor(
+        base_url="https://api.deepseek.com",
+        token="sk-test",
+        model="deepseek-flash",
+        max_attempts=2,
+        retry_backoff_seconds=0,
+        client=client,
+    )
+    result = executor.run(
+        cwd=tmp_path,
+        prompt="输出 JSON",
+        output_schema=_schema(tmp_path / "schema.json"),
+        output_path=tmp_path / "result.json",
+    )
+
+    assert result.exit_code == -1
+    assert "token 上限" in result.failure
+    assert calls == 1
     client.close()

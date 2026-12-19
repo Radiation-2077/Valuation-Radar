@@ -11,6 +11,7 @@ from app.valuation.model_planner import (
     _build_peg,
     _forward_peg_eps,
     _newest_fact,
+    _pb_roe_facts,
     _required_return_for_market,
 )
 from app.valuation.type_defaults import apply_type_default_bounds
@@ -104,6 +105,51 @@ def test_expected_growth_is_not_clamped_to_terminal_growth() -> None:
 
     values = {item["key"]: item["value"] for item in assumptions}
     assert values["expected_growth"] == pytest.approx(25.0)
+
+
+def test_sustainable_roe_caps_non_cyclicals_but_not_cyclicals() -> None:
+    facts = {
+        "normalized_roe_3y": {
+            "fact_id": "fact:normalized",
+            "value": 14.72,
+        },
+        "roe_ttm": {
+            "fact_id": "fact:ttm",
+            "value": 11.47,
+        },
+    }
+    bank_packet = {
+        "instrument": {
+            "name": "招商银行",
+            "industry": "银行",
+            "path": "financial",
+        },
+        "path_candidates": [{"path": "financial"}],
+    }
+    cyclical_packet = {
+        "instrument": {
+            "name": "周期公司",
+            "industry": "钢铁",
+            "path": "cyclical",
+        },
+        "path_candidates": [{"path": "cyclical"}],
+    }
+    insurance_packet = {
+        "instrument": {
+            "name": "中国平安",
+            "industry": "保险",
+            "path": "financial",
+        },
+        "path_candidates": [{"path": "financial"}],
+    }
+
+    _, _, bank_caps = _pb_roe_facts(bank_packet, facts)
+    _, _, cyclical_caps = _pb_roe_facts(cyclical_packet, facts)
+    _, _, insurance_caps = _pb_roe_facts(insurance_packet, facts)
+
+    assert bank_caps is True
+    assert cyclical_caps is False
+    assert insurance_caps is False
 
 
 def test_model_candidates_follow_company_profile_not_only_path() -> None:

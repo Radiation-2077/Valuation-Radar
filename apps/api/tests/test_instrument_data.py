@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,8 +10,69 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.base import Base
-from app.models import Instrument, Listing
+from app.models import FactObservation, Instrument, Listing, SourceSnapshot
 from app.services import instrument_data
+
+
+def test_h_market_fundamentals_are_superseded_for_a_plus_h() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        instrument = Instrument(name="A+H 银行", path="financial")
+        session.add(instrument)
+        session.flush()
+        snapshot = SourceSnapshot(
+            provider="eastmoney",
+            adapter_id="eastmoney.hk_financials.indicators",
+            adapter_version="1.0.0",
+            retrieved_at=datetime(2026, 12, 19),
+            observed_at=date(2026, 9, 30),
+            available_at=date(2026, 12, 19),
+            available_at_basis="fetched_at",
+            content_type="application/json",
+            content_encoding="",
+            content_bytes=1,
+            content_sha256="a" * 64,
+            storage_path="snapshot.json",
+            validation_passed=True,
+            parser_version="1.0.0",
+        )
+        session.add(snapshot)
+        session.flush()
+        fact = FactObservation(
+            fact_key="h-financial",
+            instrument_id=instrument.id,
+            provider="eastmoney",
+            adapter_id="eastmoney.hk_financials.indicators",
+            metric_code="revenue",
+            period_start=date(2026, 1, 1),
+            period_end=date(2026, 9, 30),
+            period_type="ytd",
+            frequency="quarterly",
+            basis="consolidated",
+            currency="CNY",
+            unit="CNY",
+            numeric_value=100.0,
+            observed_at=date(2026, 9, 30),
+            available_at=date(2026, 12, 19),
+            available_at_basis="fetched_at",
+            source_snapshot_id=snapshot.id,
+            source_locator="test.revenue",
+            parser_version="1.0.0",
+            quality_status="crosschecked",
+            metadata_json={"market": "H"},
+        )
+        session.add(fact)
+        session.commit()
+
+        instrument_data._supersede_h_market_fundamentals(
+            session,
+            instrument.id,
+        )
+        session.commit()
+
+        assert fact.quality_status == "superseded"
+        assert fact.metadata_json["superseded_by_market"] == "A"
 
 
 def test_instrument_data_refresh_updates_evidence_without_valuation(
@@ -163,7 +224,7 @@ def test_h_only_evidence_uses_h_market_sources(
     assert ("hk_business", "H", "00700") in calls
 
 
-def test_a_plus_h_evidence_queries_both_markets(
+def test_a_plus_h_evidence_uses_a_company_fundamentals_without_h_f10_conflict(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -259,11 +320,11 @@ def test_a_plus_h_evidence_queries_both_markets(
 
     names = {source["source"] for source in result["sources"]}
     assert "financials:A" in names
-    assert "financials:H" in names
+    assert "financials:H" not in names
     assert "business:A" in names
     assert "business:H" in names
     assert ("ingest_eastmoney_financials", "A", "601318") in calls
-    assert ("ingest_hk_financials", "H", "02318") in calls
+    assert ("ingest_hk_financials", "H", "02318") not in calls
     assert crosschecks == [instrument.id]
 
 

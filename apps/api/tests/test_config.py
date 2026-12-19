@@ -17,7 +17,7 @@ def test_valuation_settings_have_no_legacy_mode_switch() -> None:
     assert settings.force_judgment is False
     assert settings.deepseek_judgment_model == "deepseek-flash"
     assert settings.deepseek_judgment_timeout_seconds == 300
-    assert settings.deepseek_judgment_max_tokens == 16_384
+    assert settings.deepseek_judgment_max_tokens == 32_768
     assert not hasattr(settings, "valuation_pipeline_mode")
     assert not hasattr(settings, "shadow_llm_enabled")
 

@@ -31,6 +31,23 @@ BANK_QUALITY_DIMENSIONS = (
     ("franchise", "客户基础与特许经营"),
 )
 
+RISK_FLAG_TITLES = {
+    "delisting_warning": "退市风险警示",
+    "delisting_risk_discussed": "退市风险",
+    "negative_equity": "净资产风险",
+    "dividend_data_missing": "股息数据缺失",
+    "normalized_roe_gap": "ROE 口径差异",
+    "high_growth_unproven": "高成长不确定性",
+    "high_growth": "成长与估值风险",
+    "declining_industry": "行业衰退风险",
+    "quality_low": "质量风险",
+    "quality_below_average": "质量偏弱",
+    "quality_partial": "质量数据不完整",
+    "model_disagreement": "模型分歧",
+    "distress_valuation": "困境回收风险",
+}
+
+
 def build_presentation_v2(
     *,
     card: dict[str, Any],
@@ -554,9 +571,12 @@ def _valuation_section(
     mid = float(market["fair_mid"])
     high = float(market["fair_high"])
     zone = _price_zone(current, low, high)
-    span = high - low
-    chart_min = low - span * 0.10
-    chart_max = high + span * 0.10
+    chart_min, chart_max = _price_chart_bounds(
+        current=current,
+        low=low,
+        mid=mid,
+        high=high,
+    )
     currency = str(market["currency"])
     return {
         "id": f"valuation-{market_name.lower()}",
@@ -615,6 +635,25 @@ def _valuation_section(
             },
         ],
     }
+
+
+def _price_chart_bounds(
+    *,
+    current: float,
+    low: float,
+    mid: float,
+    high: float,
+) -> tuple[float, float]:
+    domain_low = min(current, low)
+    domain_high = max(current, high)
+    domain_span = domain_high - domain_low
+    if domain_span <= 0:
+        domain_span = max(abs(mid), abs(current), 1.0) * 0.10
+    padding = domain_span * 0.10
+    return (
+        max(0.0, domain_low - padding),
+        domain_high + padding,
+    )
 
 
 def _cross_market_section(
@@ -1084,7 +1123,10 @@ def _risk_section(
         {
             "scope": "common",
             "market": None,
-            "title": str(flag["label"]),
+            "title": RISK_FLAG_TITLES.get(
+                str(flag.get("code") or ""),
+                "补充风险",
+            ),
             "severity": (
                 "high"
                 if flag["severity"] == "critical"
@@ -1185,7 +1227,9 @@ def _next_action(
         str(item.get("code") or "")
         for item in risk.get("flags", [])
     }
-    if risk_codes.intersection({"delisting_warning", "negative_equity"}):
+    if risk_codes.intersection(
+        {"delisting_warning", "negative_equity", "distress_valuation"}
+    ):
         return (
             "存在退市、负净资产或持续经营重大风险，仅按困境回收情景评估；"
             "不执行普通分批买入计划。"
@@ -1374,6 +1418,14 @@ def _input_kind(ref: str) -> str:
 def _display_value(value: Any, key: str) -> str:
     if not isinstance(value, (int, float)):
         return str(value)
+    if key in {
+        "liquidation_recovery_pct",
+        "market_discount",
+        "survival_probability_low",
+        "survival_probability_mid",
+        "survival_probability_high",
+    }:
+        return f"{float(value) * 100:.1f}%"
     if any(item in key for item in ("roe", "growth", "required", "pct", "yield")):
         return f"{float(value):.2f}%"
     if "share" in key or "price" in key or "dividend" in key or key in {"eps", "nav"}:
@@ -1423,6 +1475,13 @@ def _output_expression(
             "implied_growth",
         ): "(当前股价 × 必要回报率 - 税后当期股息) / (当前股价 + 税后当期股息)",
         ("peg", "fair_price"): "EPS × 目标 PEG × 盈利增速",
+        ("growth_scenario", "fair_price_mid"): (
+            "近四季收入 / (归母净资产 / 每股净资产) × 中性销售倍数"
+        ),
+        ("distress_recovery", "fair_price_mid"): (
+            "每股净资产 × [存活概率 × 持续经营 PB + (1 - 存活概率) × 清算回收率]"
+            " × (1 - 市场折价)"
+        ),
         ("nav_premium_discount", "premium_discount_pct"): "(市价 - NAV) / NAV",
         ("index_percentile", "percentile"): "低于等于当前值的历史样本占比",
     }

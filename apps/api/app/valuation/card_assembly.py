@@ -60,12 +60,16 @@ def assemble_valuation_card(
         if fact is not None
     }
     macro_refs["as_of"] = macro_refs["rf_cny"]
+    primary_model_id = str(
+        (judgment.get("model_selection") or [{}])[0].get("model_id") or ""
+    )
     market_sources = [
         _market_source(
             market=market,
             code=code,
             facts=facts,
             results=results,
+            primary_model_id=primary_model_id,
         )
         for market, code in sorted(packet["codes"].items())
     ]
@@ -103,6 +107,7 @@ def _market_source(
     code: str,
     facts: dict[str, dict[str, Any]],
     results: dict[str, dict[str, Any]],
+    primary_model_id: str,
 ) -> dict[str, Any]:
     price = _first_fact(facts, (f"quote.price_{market.lower()}",))
     if price is None:
@@ -145,11 +150,14 @@ def _market_source(
             f"{market} card is missing models: "
             + ", ".join(missing_models),
         )
-    range_id = (
-        "currency_convert_range"
-        if market == "H"
-        else _global_range_result_id(results)
-    )
+    if market == "H":
+        range_id = "currency_convert_range"
+        range_field_prefix = "fair_price"
+    else:
+        range_id, range_field_prefix = _global_range_result(
+            results,
+            primary_model_id,
+        )
     range_prefix = _model_prefix(range_id, market if market == "H" else None)
     metrics_prefix = _model_prefix("market_valuation_metrics", market)
     return {
@@ -157,9 +165,15 @@ def _market_source(
         "code": code,
         "currency": _currency_from_price(price),
         "price_ref": str(price["fact_id"]),
-        "fair_low_ref": f"{range_prefix}.outputs.fair_price_low",
-        "fair_mid_ref": f"{range_prefix}.outputs.fair_price_mid",
-        "fair_high_ref": f"{range_prefix}.outputs.fair_price_high",
+        "fair_low_ref": (
+            f"{range_prefix}.outputs.{range_field_prefix}_low"
+        ),
+        "fair_mid_ref": (
+            f"{range_prefix}.outputs.{range_field_prefix}_mid"
+        ),
+        "fair_high_ref": (
+            f"{range_prefix}.outputs.{range_field_prefix}_high"
+        ),
         "pe_ref": f"{metrics_prefix}.outputs.pe",
         "pb_ref": f"{metrics_prefix}.outputs.pb",
         "dividend_yield_after_tax_ref": (
@@ -219,17 +233,28 @@ def _market_source(
     }
 
 
-def _global_range_result_id(
+def _global_range_result(
     results: dict[str, dict[str, Any]],
-) -> str:
-    for model_id in ("fair_value_range", "pev_sensitivity", "normalized_earnings_pe"):
+    primary_model_id: str,
+) -> tuple[str, str]:
+    for model_id in (
+        primary_model_id,
+        "pev_sensitivity",
+        "normalized_earnings_pe",
+        "growth_scenario",
+        "distress_recovery",
+    ):
         result = results.get(model_id)
-        if result is not None and {
-            "fair_price_low",
-            "fair_price_mid",
-            "fair_price_high",
-        }.issubset(result.get("outputs", {})):
-            return model_id
+        if result is None:
+            continue
+        outputs = result.get("outputs", {})
+        for field_prefix in ("fair_price", "fair_value"):
+            if {
+                f"{field_prefix}_low",
+                f"{field_prefix}_mid",
+                f"{field_prefix}_high",
+            }.issubset(outputs):
+                return model_id, field_prefix
     raise CardAssemblyBlocked(
         "card_range_missing",
         "card is missing fair low/mid/high outputs",

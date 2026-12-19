@@ -91,6 +91,36 @@ def test_bank_pb_roe_matches_manual_calculation() -> None:
     )
     assert result["outputs"]["fair_pb"] == pytest.approx(1.5)
     assert result["outputs"]["fair_price"] == pytest.approx(70.305)
+    assert result["outputs"]["fair_price_low"] < result["outputs"]["fair_price"]
+    assert result["outputs"]["fair_price_high"] > result["outputs"]["fair_price"]
+
+
+def test_pb_roe_caps_historical_roe_with_current_ttm_roe() -> None:
+    result = run_model(
+        get_model("pb_roe"),
+        ModelInputs(
+            values={
+                "roe": 14.7166666667,
+                "roe_ttm": 11.4709547787,
+                "growth": 4.0,
+                "required_return": 11.5,
+                "book_value_per_share": 46.87,
+            },
+            refs=refs(
+                "roe",
+                "roe_ttm",
+                "growth",
+                "required_return",
+                "book_value_per_share",
+            ),
+            parameters={"use_ttm_cap": 1.0},
+        ),
+        run_id="run:roe-cap",
+    )
+
+    assert result["outputs"]["effective_roe"] == pytest.approx(11.4709547787)
+    assert result["outputs"]["fair_pb"] == pytest.approx(0.9961273038)
+    assert result["outputs"]["fair_price"] == pytest.approx(46.6884867303)
 
 
 def test_financial_pb_roe_uses_normalized_roe_and_market_return() -> None:
@@ -183,7 +213,11 @@ def test_financial_pb_roe_uses_normalized_roe_and_market_return() -> None:
             {
                 "model_id": "pb_roe",
                 "market": None,
-                "outputs": {"fair_price": 64.459},
+                "outputs": {
+                    "fair_price_low": 54.79,
+                    "fair_price_mid": 64.459,
+                    "fair_price_high": 74.128,
+                },
             }
         ],
     )
@@ -300,7 +334,11 @@ def test_h_only_gordon_uses_h_return_and_converted_price() -> None:
             {
                 "model_id": "gordon_reverse",
                 "market": None,
-                "outputs": {"fair_value": 28.5714285714},
+                "outputs": {
+                    "fair_value_low": 24.0,
+                    "fair_value_mid": 28.5714285714,
+                    "fair_value_high": 34.0,
+                },
             }
         ],
     )
@@ -315,14 +353,14 @@ def test_h_only_gordon_uses_h_return_and_converted_price() -> None:
     assert h_gordon.inputs.refs["current_price"] == (
         "model:local_currency_to_cny@H.outputs.value_cny"
     )
-    h_range = next(
+    h_conversion = next(
         item
         for item in planned
-        if item.definition.model_id == "fair_value_range"
+        if item.definition.model_id == "currency_convert_range"
         and item.inputs.market == "H"
     )
-    assert h_range.inputs.refs["fair_value"] == (
-        "model:gordon_reverse@H.outputs.fair_value"
+    assert h_conversion.inputs.refs["mid"] == (
+        "model:gordon_reverse@H.outputs.fair_value_mid"
     )
 
 
@@ -364,7 +402,11 @@ def test_h_market_peg_uses_converted_current_price() -> None:
             {
                 "model_id": "peg",
                 "market": None,
-                "outputs": {"fair_price": 50.0},
+                "outputs": {
+                    "fair_price_low": 44.0,
+                    "fair_price_mid": 55.0,
+                    "fair_price_high": 66.0,
+                },
             }
         ],
     )
@@ -438,7 +480,11 @@ def test_market_card_without_dividend_does_not_block_pb_roe() -> None:
             {
                 "model_id": "pb_roe",
                 "market": None,
-                "outputs": {"fair_price": 60.0},
+                "outputs": {
+                    "fair_price_low": 50.0,
+                    "fair_price_mid": 60.0,
+                    "fair_price_high": 70.0,
+                },
             }
         ],
     )
@@ -453,6 +499,191 @@ def test_market_card_without_dividend_does_not_block_pb_roe() -> None:
         item.definition.model_id == "dividend_attractiveness"
         for item in planned
     )
+
+
+def test_dividend_attractiveness_uses_actual_cash_coverage() -> None:
+    packet = {
+        "codes": {"A": "600001.SH"},
+        "path_candidates": [{"path": "financial"}],
+        "facts": [
+            {
+                "fact_id": "fact:price",
+                "metric_code": "quote.price_a",
+                "value": 40.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": 5.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 50.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:roe",
+                "metric_code": "roe_ttm",
+                "value": 12.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:equity",
+                "metric_code": "equity_parent",
+                "value": 1_000.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:dividend",
+                "metric_code": "dividend.cash_per_share_ttm",
+                "value": 2.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:cfo",
+                "metric_code": "operating_cash_flow_ttm",
+                "value": 210.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "macro:rf",
+                "metric_code": "macro.rf_cny",
+                "value": 2.0,
+                "period_end": "2026-12-18",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+            {"key": "stress_price", "value": 30.0},
+        ],
+        "model_selection": [{"model_id": "pb_roe"}],
+    }
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "pb_roe",
+                "market": None,
+                "outputs": {
+                    "fair_price_low": 50.0,
+                    "fair_price_mid": 60.0,
+                    "fair_price_high": 70.0,
+                },
+            }
+        ],
+    )
+
+    dividend = next(
+        item
+        for item in planned
+        if item.definition.model_id == "dividend_attractiveness"
+    )
+    assert dividend.inputs.values["operating_cash_flow"] == pytest.approx(210.0)
+    assert dividend.inputs.values["dividend_per_share"] == pytest.approx(2.0)
+
+
+def test_loss_making_growth_company_can_use_growth_scenario() -> None:
+    packet = {
+        "codes": {"A": "688001.SH"},
+        "analysis_date": "2026-12-19",
+        "path_candidates": [{"path": "stable"}],
+        "facts": [
+            {
+                "fact_id": "fact:price",
+                "metric_code": "quote.price_a",
+                "value": 40.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": -1.5,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 20.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:equity",
+                "metric_code": "equity_parent",
+                "value": 1_000.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:revenue-ttm",
+                "metric_code": "revenue_ttm",
+                "value": 2_000.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "macro:rf",
+                "metric_code": "macro.rf_cny",
+                "value": 2.0,
+                "period_end": "2026-12-18",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 12.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "fair_ps_low", "value": 2.0},
+            {"key": "fair_ps_mid", "value": 3.0},
+            {"key": "fair_ps_high", "value": 4.0},
+            {"key": "expected_growth", "value": 18.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+            {"key": "stress_price", "value": 20.0},
+        ],
+        "model_selection": [{"model_id": "growth_scenario"}],
+    }
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "growth_scenario",
+                "market": None,
+                "outputs": {
+                    "fair_price_low": 40.0,
+                    "fair_price_mid": 60.0,
+                    "fair_price_high": 80.0,
+                },
+            }
+        ],
+    )
+
+    safety = next(
+        item
+        for item in planned
+        if item.definition.model_id == "safety_margin"
+    )
+    assert safety.inputs.values["fair_value"] == pytest.approx(60.0)
+    metrics = next(
+        item
+        for item in planned
+        if item.definition.model_id == "market_valuation_metrics"
+    )
+    assert metrics.inputs.values["eps"] == pytest.approx(-1.5)
 
 
 def test_primary_model_controls_range_when_cross_check_also_has_one() -> None:
@@ -510,7 +741,11 @@ def test_primary_model_controls_range_when_cross_check_also_has_one() -> None:
             {
                 "model_id": "pb_roe",
                 "market": None,
-                "outputs": {"fair_price": 100.0},
+                "outputs": {
+                    "fair_price_low": 85.0,
+                    "fair_price_mid": 100.0,
+                    "fair_price_high": 115.0,
+                },
             },
             {
                 "model_id": "pev_sensitivity",
@@ -531,7 +766,7 @@ def test_primary_model_controls_range_when_cross_check_also_has_one() -> None:
     )
     assert safety.inputs.values["fair_value"] == pytest.approx(100.0)
     assert safety.inputs.refs["fair_value"] == (
-        "model:fair_value_range.outputs.fair_price_mid"
+        "model:pb_roe.outputs.fair_price_mid"
     )
 
 
@@ -632,6 +867,96 @@ def test_a_h_pev_uses_independent_h_multiples_and_never_reuses_a_range() -> None
     )
 
 
+def test_a_h_growth_scenario_uses_independent_h_multiples() -> None:
+    packet = {
+        "codes": {"A": "688001.SH", "H": "09988.HK"},
+        "analysis_date": "2026-12-19",
+        "path_candidates": [{"path": "stable"}],
+        "facts": [
+            {
+                "fact_id": "fact:price-a",
+                "metric_code": "quote.price_a",
+                "value": 50.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:price-h",
+                "metric_code": "quote.price_h",
+                "value": 55.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "macro:fx",
+                "metric_code": "macro.hkd_cny",
+                "value": 0.9,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 10.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:equity",
+                "metric_code": "equity_parent",
+                "value": 1_000.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:revenue",
+                "metric_code": "revenue_ttm",
+                "value": 2_000.0,
+                "period_end": "2026-09-30",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 12.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "fair_ps_low", "value": 2.0},
+            {"key": "fair_ps_mid", "value": 3.0},
+            {"key": "fair_ps_high", "value": 4.0},
+            {"key": "fair_ps_h_low", "value": 1.5},
+            {"key": "fair_ps_h_mid", "value": 2.5},
+            {"key": "fair_ps_h_high", "value": 3.5},
+            {"key": "expected_growth", "value": 18.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+            {"key": "stress_price", "value": 20.0},
+        ],
+        "model_selection": [{"model_id": "growth_scenario"}],
+    }
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "growth_scenario",
+                "market": None,
+                "outputs": {
+                    "fair_price_low": 40.0,
+                    "fair_price_mid": 60.0,
+                    "fair_price_high": 80.0,
+                },
+            }
+        ],
+    )
+
+    h_growth = next(
+        item
+        for item in planned
+        if item.definition.model_id == "growth_scenario"
+        and item.inputs.market == "H"
+    )
+    assert h_growth.inputs.values["fair_ps_mid"] == pytest.approx(2.5)
+    assert h_growth.inputs.refs["fair_ps_mid"] == "assumption:fair_ps_h_mid"
+
+
 def test_a_h_model_without_h_assumptions_does_not_copy_a_values() -> None:
     packet = {
         "codes": {"A": "601318.SH", "H": "02318.HK"},
@@ -720,18 +1045,25 @@ def test_dividend_attractiveness_uses_payout_and_funding_quality() -> None:
                 "dividend_yield": 4.0,
                 "risk_free_rate": 2.0,
                 "payout_ratio": 40.0,
-                "funding_score": 70.0,
+                "dividend_per_share": 1.0,
+                "equity_parent": 1000.0,
+                "book_value_per_share": 10.0,
+                "operating_cash_flow": 105.0,
             },
             refs=refs(
                 "dividend_yield",
                 "risk_free_rate",
                 "payout_ratio",
-                "funding_score",
+                "dividend_per_share",
+                "equity_parent",
+                "book_value_per_share",
+                "operating_cash_flow",
             ),
         ),
         run_id="run:dividend-score",
     )
     assert result["outputs"]["payout_score"] == pytest.approx(85.0)
+    assert result["outputs"]["cash_dividend_coverage"] == pytest.approx(1.05)
     assert result["outputs"]["score"] == pytest.approx(68.5833333333)
     validate_contract("model_result_v1", result)
 
@@ -759,6 +1091,8 @@ def test_stable_and_cyclical_models() -> None:
     )
     assert gordon["outputs"]["fair_value"] == pytest.approx(20.6)
     assert gordon["outputs"]["implied_growth"] == pytest.approx(-0.0181818182)
+    assert gordon["outputs"]["fair_value_low"] < 20.6
+    assert gordon["outputs"]["fair_value_high"] > 20.6
 
     peg = run_model(
         get_model("peg"),
@@ -774,6 +1108,8 @@ def test_stable_and_cyclical_models() -> None:
         run_id="run:models",
     )
     assert peg["outputs"]["fair_price"] == pytest.approx(75)
+    assert peg["outputs"]["fair_price_low"] < 75
+    assert peg["outputs"]["fair_price_high"] > 75
 
     normalized = run_model(
         get_model("normalized_earnings_pe"),
@@ -794,6 +1130,74 @@ def test_stable_and_cyclical_models() -> None:
         run_id="run:models",
     )
     assert normalized["outputs"]["fair_price_mid"] == pytest.approx(75)
+
+
+def test_growth_and_distress_scenario_models() -> None:
+    growth = run_model(
+        get_model("growth_scenario"),
+        ModelInputs(
+            values={
+                "revenue": 1000.0,
+                "equity_parent": 500.0,
+                "book_value_per_share": 10.0,
+                "fair_ps_low": 2.0,
+                "fair_ps_mid": 3.0,
+                "fair_ps_high": 4.0,
+            },
+            refs=refs(
+                "revenue",
+                "equity_parent",
+                "book_value_per_share",
+                "fair_ps_low",
+                "fair_ps_mid",
+                "fair_ps_high",
+            ),
+        ),
+        run_id="run:scenario",
+    )
+    assert growth["outputs"]["fair_price_low"] == pytest.approx(40.0)
+    assert growth["outputs"]["fair_price_mid"] == pytest.approx(60.0)
+    assert growth["outputs"]["fair_price_high"] == pytest.approx(80.0)
+
+    distress = run_model(
+        get_model("distress_recovery"),
+        ModelInputs(
+            values={
+                "book_value_per_share": 10.0,
+                "going_concern_pb": 1.0,
+                "liquidation_recovery_pct": 0.2,
+                "market_discount": 0.1,
+                "survival_probability_low": 0.2,
+                "survival_probability_mid": 0.5,
+                "survival_probability_high": 0.8,
+            },
+            refs=refs(
+                "book_value_per_share",
+                "going_concern_pb",
+                "liquidation_recovery_pct",
+                "market_discount",
+                "survival_probability_low",
+                "survival_probability_mid",
+                "survival_probability_high",
+            ),
+        ),
+        run_id="run:scenario",
+    )
+    assert distress["outputs"]["fair_price_low"] == pytest.approx(3.24)
+    assert distress["outputs"]["fair_price_mid"] == pytest.approx(5.4)
+    assert distress["outputs"]["fair_price_high"] == pytest.approx(7.56)
+
+
+def test_zero_recovery_value_produces_full_downside_margin() -> None:
+    result = run_model(
+        get_model("safety_margin"),
+        ModelInputs(
+            values={"fair_value": 0.0, "current_price": 5.0},
+            refs=refs("fair_value", "current_price"),
+        ),
+        run_id="run:distress",
+    )
+    assert result["outputs"]["safety_margin"] == pytest.approx(-1.0)
 
 def test_financial_etf_and_cross_market_models() -> None:
     pev = run_model(

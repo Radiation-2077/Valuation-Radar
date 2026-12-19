@@ -186,6 +186,7 @@ def crosscheck_facts(
     statement = select(FactObservation).where(
         FactObservation.instrument_id == instrument_id,
         FactObservation.metric_code.in_(checks),
+        FactObservation.quality_status != "superseded",
     )
     if fact_ids is not None:
         statement = statement.where(FactObservation.id.in_(fact_ids))
@@ -250,4 +251,3 @@ def crosscheck_facts(
 
 def _json_date(value: date | None) -> str | None:
     return value.isoformat() if value is not None else None
-

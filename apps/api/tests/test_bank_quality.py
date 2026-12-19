@@ -208,3 +208,52 @@ def test_cyclical_normalized_eps_uses_annual_median_not_current_eps() -> None:
     assert normalized.numeric_value == pytest.approx(2.0)
     assert normalized.period_end == date(2025, 12, 31)
     assert normalized.metadata["sample_size"] == 3
+
+
+def test_financial_normalizer_derives_revenue_ttm_from_ytd_series() -> None:
+    drafts = normalize_financial_rows(
+        [
+            {
+                "REPORT_DATE": "2026-09-30 00:00:00",
+                "NOTICE_DATE": "2026-10-31 00:00:00",
+                "CURRENCY": "CNY",
+                "TOTALOPERATEREVE": 300.0,
+                "NETCASH_OPERATE_PK": 400.0,
+            },
+            {
+                "REPORT_DATE": "2025-09-30 00:00:00",
+                "NOTICE_DATE": "2025-10-31 00:00:00",
+                "CURRENCY": "CNY",
+                "TOTALOPERATEREVE": 200.0,
+                "NETCASH_OPERATE_PK": 300.0,
+            },
+            {
+                "REPORT_DATE": "2025-12-31 00:00:00",
+                "NOTICE_DATE": "2026-03-20 00:00:00",
+                "CURRENCY": "CNY",
+                "TOTALOPERATEREVE": 800.0,
+                "NETCASH_OPERATE_PK": 1000.0,
+            },
+        ],
+        report_name="RPT_F10_FINANCE_MAINFINADATA",
+        adapter_id="eastmoney.financials.indicators",
+        instrument_id=2,
+        source_snapshot_id=3,
+        source_attempt_id=4,
+        fallback_available_at=date(2026, 10, 31),
+        fallback_available_at_basis="notice_date",
+    )
+
+    revenue_ttm = next(
+        draft for draft in drafts if draft.metric_code == "revenue_ttm"
+    )
+    assert revenue_ttm.numeric_value == pytest.approx(900.0)
+    assert revenue_ttm.metadata["formula"] == (
+        "prior_annual - prior_ytd + current_ytd"
+    )
+    operating_cash_ttm = next(
+        draft
+        for draft in drafts
+        if draft.metric_code == "operating_cash_flow_ttm"
+    )
+    assert operating_cash_ttm.numeric_value == pytest.approx(1100.0)

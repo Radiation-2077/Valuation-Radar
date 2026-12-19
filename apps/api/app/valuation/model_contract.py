@@ -13,6 +13,8 @@ MODEL_CARD_MODULES = {
     "normalized_earnings_pe": "normalized_earnings",
     "pb_roe": "pb_roe",
     "pev_sensitivity": "pev_sensitivity",
+    "growth_scenario": "growth_scenario",
+    "distress_recovery": "distress_recovery",
 }
 
 
@@ -54,6 +56,10 @@ def analysis_models_for_packet(
         allowed.discard("pev_sensitivity")
     if profile not in {"cyclical"}:
         allowed.discard("normalized_earnings_pe")
+    if profile not in {"stable", "cyclical"}:
+        allowed.discard("growth_scenario")
+    if profile == "bank":
+        allowed.discard("distress_recovery")
     return allowed
 
 

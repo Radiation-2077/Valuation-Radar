@@ -14,6 +14,8 @@ from app.valuation.presentation_v2 import (
     _cross_market_section,
     _cycle_section,
     _next_action,
+    _price_chart_bounds,
+    _risk_section,
 )
 
 
@@ -263,6 +265,44 @@ def test_high_growth_and_delisting_risks_lower_confidence() -> None:
     assert market["verdict"]["code"] == "avoid"
 
 
+def test_normalized_roe_gap_is_reported_and_capped() -> None:
+    risk = _assessment_risk(
+        packet={
+            "instrument": {
+                "name": "招商银行",
+                "industry": "银行",
+                "path": "financial",
+            },
+            "facts": [
+                {
+                    "metric_code": "normalized_roe_3y",
+                    "value": 14.72,
+                    "period_end": "2025-12-31",
+                },
+                {
+                    "metric_code": "roe_ttm",
+                    "value": 11.47,
+                    "period_end": "2026-09-30",
+                },
+            ],
+        },
+        judgment={
+            "instrument_profile": {"cycle_stage": "成熟期"},
+            "conclusion": {"confidence": {"code": "high"}},
+            "risks": [],
+            "model_selection": [{"model_id": "pb_roe"}],
+        },
+        quality={"score": 83.5, "status": "rated"},
+        model_results=[],
+    )
+
+    flag = next(
+        item for item in risk["flags"] if item["code"] == "normalized_roe_gap"
+    )
+    assert "估值已采用较低 TTM ROE" in flag["label"]
+    assert risk["confidence"]["code"] == "medium"
+
+
 def test_cyclical_section_includes_position_chart_and_metric_cards() -> None:
     section = _cycle_section(
         {
@@ -305,6 +345,57 @@ def test_cyclical_section_includes_position_chart_and_metric_cards() -> None:
     ]
     assert cards["items"][1]["value"] == "62/100"
     assert "evidence_refs" not in section["blocks"][-1]["text"]
+
+
+def test_price_chart_bounds_always_include_current_and_fair_range() -> None:
+    for current, low, mid, high in (
+        (42.78, 43.77, 46.69, 50.02),
+        (55.0, 43.77, 46.69, 50.02),
+        (47.0, 47.0, 47.0, 47.0),
+    ):
+        chart_min, chart_max = _price_chart_bounds(
+            current=current,
+            low=low,
+            mid=mid,
+            high=high,
+        )
+
+        assert chart_min <= min(current, low)
+        assert chart_max >= max(current, high)
+        assert chart_min < chart_max
+
+
+def test_structured_risk_cards_use_distinct_title_and_body() -> None:
+    section = _risk_section(
+        {
+            "risk_assessment": {
+                "flags": [
+                    {
+                        "code": "high_growth",
+                        "label": "平台增长期，增长兑现和估值压缩风险较高",
+                        "severity": "medium",
+                    },
+                    {
+                        "code": "model_disagreement",
+                        "label": "主模型与交叉模型的合理中枢差异超过 30%",
+                        "severity": "high",
+                    },
+                ]
+            }
+        },
+        {"market": "A"},
+        {"risks": []},
+    )
+
+    items = section["blocks"][0]["items"]
+    assert [item["title"] for item in items] == [
+        "成长与估值风险",
+        "模型分歧",
+    ]
+    assert [item["body"] for item in items] == [
+        "平台增长期，增长兑现和估值压缩风险较高",
+        "主模型与交叉模型的合理中枢差异超过 30%",
+    ]
 
 
 def test_cross_market_section_follows_skill_factor_decomposition() -> None:

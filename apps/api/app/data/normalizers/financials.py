@@ -507,6 +507,80 @@ def _ttm_indicator_drafts(
                     },
                 )
             )
+        revenue = _ttm_value_for_field(
+            row=row,
+            prior_annual=prior_annual,
+            prior_same=prior_same,
+            field_name="TOTALOPERATEREVE",
+            report_date=report_date,
+        )
+        if revenue is not None:
+            drafts.append(
+                _ttm_indicator_draft(
+                    row=row,
+                    report_date=report_date,
+                    available_at=available_at,
+                    available_at_basis=available_at_basis,
+                    instrument_id=instrument_id,
+                    adapter_id=adapter_id,
+                    source_snapshot_id=source_snapshot_id,
+                    source_attempt_id=source_attempt_id,
+                    metric_code="revenue_ttm",
+                    unit="CNY",
+                    value=revenue,
+                    source_locator=(
+                        f"derived.ttm.{report_date.isoformat()}.TOTALOPERATEREVE"
+                    ),
+                    metadata={
+                        "formula": "prior_annual - prior_ytd + current_ytd",
+                        "report_name": "RPT_F10_FINANCE_MAINFINADATA",
+                        "raw_field": "TOTALOPERATEREVE",
+                        "prior_annual_date": prior_annual_date.isoformat(),
+                        "prior_same_date": (
+                            _previous_year_date(report_date).isoformat()
+                            if prior_same is not None
+                            else None
+                        ),
+                    },
+                )
+            )
+        operating_cash = _ttm_value_for_field(
+            row=row,
+            prior_annual=prior_annual,
+            prior_same=prior_same,
+            field_name="NETCASH_OPERATE_PK",
+            report_date=report_date,
+        )
+        if operating_cash is not None:
+            drafts.append(
+                _ttm_indicator_draft(
+                    row=row,
+                    report_date=report_date,
+                    available_at=available_at,
+                    available_at_basis=available_at_basis,
+                    instrument_id=instrument_id,
+                    adapter_id=adapter_id,
+                    source_snapshot_id=source_snapshot_id,
+                    source_attempt_id=source_attempt_id,
+                    metric_code="operating_cash_flow_ttm",
+                    unit="CNY",
+                    value=operating_cash,
+                    source_locator=(
+                        f"derived.ttm.{report_date.isoformat()}.NETCASH_OPERATE_PK"
+                    ),
+                    metadata={
+                        "formula": "prior_annual - prior_ytd + current_ytd",
+                        "report_name": "RPT_F10_FINANCE_MAINFINADATA",
+                        "raw_field": "NETCASH_OPERATE_PK",
+                        "prior_annual_date": prior_annual_date.isoformat(),
+                        "prior_same_date": (
+                            _previous_year_date(report_date).isoformat()
+                            if prior_same is not None
+                            else None
+                        ),
+                    },
+                )
+            )
         current_equity = _number(row.get("TOTAL_EQUITY_PK"))
         prior_equity_row = (
             prior_same

@@ -4,6 +4,7 @@ import copy
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -45,7 +46,11 @@ from app.llm.section_cache import (
     invalidate_sections,
     put_section,
 )
-from app.llm.service import JudgmentRunResult, run_judgment_task
+from app.llm.service import (
+    JudgmentRunResult,
+    _validation_packet_summary,
+    run_judgment_task,
+)
 from app.llm.usage import TokenUsage, record_llm_usage
 from app.models import AiRun, FactObservation, Instrument, SourceSnapshot
 from app.valuation.engine import sha256_json
@@ -759,6 +764,33 @@ def test_patch_can_move_judgment_to_a_new_packet() -> None:
         expected_packet_sha256=new_packet_sha256,
     )
     assert updated["packet_sha256"] == new_packet_sha256
+
+
+def test_incremental_validation_accepts_refs_from_affected_evidence() -> None:
+    context = SimpleNamespace(
+        packet_summary={
+            "evidence_index": [
+                {
+                    "ref": "fact:existing",
+                    "label": "book_value_per_share",
+                    "source_id": "snap:1",
+                }
+            ]
+        },
+        affected_evidence={
+            "fact:new": {
+                "metric_code": "equity_parent",
+                "source_snapshot_id": 2,
+            }
+        },
+    )
+
+    summary = _validation_packet_summary(context)  # type: ignore[arg-type]
+
+    assert {item["ref"] for item in summary["evidence_index"]} == {
+        "fact:existing",
+        "fact:new",
+    }
 
 
 def test_judgment_validation_checks_path_models_ranges_and_refs() -> None:

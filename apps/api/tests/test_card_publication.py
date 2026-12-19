@@ -35,6 +35,7 @@ from app.services.importer import import_valuation_card
 from app.services.run_details import get_valuation_run_detail
 from app.services.run_diagnostics import explain_blocked_run
 from app.services.valuation_runs import publish_valuation_run
+from app.valuation.card_assembly import _global_range_result
 from app.valuation.card_builder import (
     CardAssemblyBlocked,
     assemble_card,
@@ -76,6 +77,21 @@ ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = ROOT / "apps" / "api" / "tests" / "fixtures" / "valuation"
 RUN_ID = "run:financial-demo"
 CREATED_AT = "2026-11-28T09:35:00+08:00"
+
+
+def test_global_range_accepts_gordon_native_fair_value_outputs() -> None:
+    assert _global_range_result(
+        {
+            "gordon_reverse": {
+                "outputs": {
+                    "fair_value_low": 1100.0,
+                    "fair_value_mid": 1245.0,
+                    "fair_value_high": 1400.0,
+                }
+            }
+        },
+        "gordon_reverse",
+    ) == ("gordon_reverse", "fair_value")
 
 
 def load_fixture(name: str) -> dict[str, Any]:
@@ -1233,7 +1249,7 @@ def test_run_detail_service_and_api_expose_filtered_lineage(
         assert detail["replayable"] is True
         assert [fact["fact_id"] for fact in detail["facts"]] == ["fact:book-value"]
         assert [model["model_id"] for model in detail["model_results"]] == ["pb_roe"]
-        assert detail["formula_cards"][0]["formula_version"] == "1.0.0"
+        assert detail["formula_cards"][0]["formula_version"] == "1.2.0"
         assert detail["formula_cards"][0]["latex"]
 
     def override_db():
@@ -1345,7 +1361,7 @@ def test_ask_ai_binds_conversation_messages_and_context_to_instrument_run(
                 "question": "这个合理价格怎么来的？",
                 "valuation_run_id": RUN_ID,
                 "selected_refs": [
-                    "node:pb_roe.fair_price",
+                    "node:pb_roe.fair_price_mid",
                     "fact:book-value",
                 ],
                 "mode_hint": "result_trace",
@@ -1469,7 +1485,7 @@ def test_ask_ai_streams_direct_deepseek_chat_with_frozen_context(
             json={
                 "question": "合理价格怎么来的？",
                 "valuation_run_id": RUN_ID,
-                "selected_refs": ["node:pb_roe.fair_price", "fact:book-value"],
+                "selected_refs": ["node:pb_roe.fair_price_mid", "fact:book-value"],
             },
         ) as response:
             body = response.read().decode()
