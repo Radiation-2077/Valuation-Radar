@@ -681,9 +681,9 @@
   border-radius: var(--radius-pill);
   background: linear-gradient(
     90deg,
-    var(--ui-chart-green) 0 25%,
-    var(--ui-chart-gold) 25% 50%,
-    var(--ui-chart-accent) 50% 75%,
+    var(--lifecycle-growth) 0 25%,
+    var(--lifecycle-expansion) 25% 50%,
+    var(--lifecycle-maturity) 50% 75%,
     var(--lifecycle-decline) 75% 100%
   );
 }
@@ -705,7 +705,7 @@
   position: relative;
   display: flex;
   justify-content: space-between;
-  color: var(--ui-muted);
+  color: var(--lifecycle-label-text, var(--ui-muted));
   font-size: 0.8rem;
 }
 
@@ -715,18 +715,18 @@
 }
 
 .lifecycle-label:nth-child(1) {
-  --lifecycle-stage-color: var(--ui-chart-green);
-  --lifecycle-stage-text: var(--ui-success);
+  --lifecycle-stage-color: var(--lifecycle-growth);
+  --lifecycle-stage-text: var(--lifecycle-growth-text);
 }
 
 .lifecycle-label:nth-child(2) {
-  --lifecycle-stage-color: var(--ui-chart-gold);
-  --lifecycle-stage-text: var(--ui-warm);
+  --lifecycle-stage-color: var(--lifecycle-expansion);
+  --lifecycle-stage-text: var(--lifecycle-expansion-text);
 }
 
 .lifecycle-label:nth-child(3) {
-  --lifecycle-stage-color: var(--ui-chart-accent);
-  --lifecycle-stage-text: var(--ui-accent);
+  --lifecycle-stage-color: var(--lifecycle-maturity);
+  --lifecycle-stage-text: var(--lifecycle-maturity-text);
 }
 
 .lifecycle-label:nth-child(4) {
