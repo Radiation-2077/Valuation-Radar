@@ -50,13 +50,25 @@
 
 ![性价比排名首页](docs/screenshots/dashboard.png)
 
+### 浅色主题
+
+![浅色主题性价比排名](docs/screenshots/dashboard-light.png)
+
 ### 估值详情、证据链与问 AI
 
 ![标的估值详情与问 AI](docs/screenshots/valuation-detail.png)
 
+### 标的库搜索
+
+![标的库搜索与筛选](docs/screenshots/instrument-library.png)
+
 ### 数据更新与任务状态
 
 ![数据更新与运行状态](docs/screenshots/updates.png)
+
+### 任务详情与执行阶段
+
+![任务执行阶段与 DeepSeek 用量](docs/screenshots/task-detail.png)
 
 ## 你可以用它做什么
 

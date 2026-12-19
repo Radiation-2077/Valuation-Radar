@@ -50,13 +50,25 @@ It is not intended for:
 
 ![Risk-adjusted rankings dashboard](docs/screenshots/dashboard.png)
 
+### Light theme
+
+![Light-theme rankings dashboard](docs/screenshots/dashboard-light.png)
+
 ### Valuation details, evidence chain, and Ask AI
 
 ![Valuation details and Ask AI](docs/screenshots/valuation-detail.png)
 
+### Instrument library search
+
+![Instrument library search and filtering](docs/screenshots/instrument-library.png)
+
 ### Updates and task status
 
 ![Data updates and task status](docs/screenshots/updates.png)
+
+### Task details and execution stages
+
+![Task execution stages and DeepSeek usage](docs/screenshots/task-detail.png)
 
 ## What you can do
 
