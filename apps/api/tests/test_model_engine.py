@@ -198,6 +198,9 @@ def test_financial_pb_roe_uses_normalized_roe_and_market_return() -> None:
             {"key": "expected_growth", "value": 3.0},
             {"key": "expected_fx", "value": 0.0},
             {"key": "expected_valuation", "value": 0.0},
+            {"key": "expected_valuation_h", "value": 7.5},
+            {"key": "stress_price", "value": 50.0},
+            {"key": "stress_price_h", "value": 40.0},
         ],
         "model_selection": [{"model_id": "pb_roe"}],
     }
@@ -236,6 +239,28 @@ def test_financial_pb_roe_uses_normalized_roe_and_market_return() -> None:
         and item.inputs.market == "H"
     )
     assert market_h.inputs.values["tax_rate"] == pytest.approx(0.2)
+    expected_h = next(
+        item
+        for item in planned
+        if item.definition.model_id == "expected_return_total"
+        and item.inputs.market == "H"
+    )
+    assert expected_h.inputs.values["valuation"] == pytest.approx(7.5)
+    assert expected_h.inputs.refs["valuation"] == (
+        "assumption:expected_valuation_h"
+    )
+    drawdown_h = next(
+        item
+        for item in planned
+        if item.definition.model_id == "maximum_drawdown"
+        and item.inputs.market == "H"
+    )
+    assert drawdown_h.inputs.values["stress_value"] == pytest.approx(
+        40.0 / 0.8515
+    )
+    assert drawdown_h.inputs.refs["stress_value"] == (
+        "assumption:stress_price_h"
+    )
 
 
 def _h_only_packet() -> dict:

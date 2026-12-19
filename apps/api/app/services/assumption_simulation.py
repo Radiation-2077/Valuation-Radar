@@ -33,6 +33,12 @@ EDITABLE_ASSUMPTIONS = {
     "expected_growth": ("预期盈利增长", "%/年", 0.5, "return"),
     "expected_fx": ("预期汇率贡献", "%/年", 0.5, "return"),
     "expected_valuation": ("预期估值贡献", "%/年", 0.5, "return"),
+    "expected_valuation_h": (
+        "H 股预期估值贡献",
+        "%/年",
+        0.5,
+        "return",
+    ),
     "required_return_a": ("A 股必要回报率", "%/年", 0.5, "discount"),
     "required_return_h": ("H 股必要回报率", "%/年", 0.5, "discount"),
     "h_share_premium": ("H 股风险溢价", "%/年", 0.5, "discount"),
@@ -44,6 +50,7 @@ EDITABLE_ASSUMPTIONS = {
     "pev_mid": ("合理 P/EV 中枢", "x", 0.05, "multiple"),
     "pev_high": ("合理 P/EV 上沿", "x", 0.05, "multiple"),
     "stress_price": ("压力价格", "本币/股", 0.1, "risk"),
+    "stress_price_h": ("H 股压力价格", "人民币/股", 0.1, "risk"),
 }
 MODEL_ASSUMPTION_KEYS = {
     "pb_roe": {"long_term_growth"},
@@ -90,6 +97,11 @@ def simulation_controls(
         str(item.get("model_id") or "")
         for item in judgment.get("model_selection", [])
     ]
+    assumptions = {
+        str(item.get("key") or ""): item
+        for item in judgment.get("assumptions", [])
+        if isinstance(item, dict)
+    }
     editable_keys = set(COMMON_ASSUMPTION_KEYS)
     for model_id in model_ids:
         editable_keys.update(MODEL_ASSUMPTION_KEYS.get(model_id, set()))
@@ -99,6 +111,12 @@ def simulation_controls(
             )
     if market == "H":
         editable_keys.add("expected_fx")
+        if "expected_valuation_h" in assumptions:
+            editable_keys.discard("expected_valuation")
+            editable_keys.add("expected_valuation_h")
+        if "stress_price_h" in assumptions:
+            editable_keys.discard("stress_price")
+            editable_keys.add("stress_price_h")
     controls: list[dict[str, Any]] = []
     for assumption in judgment.get("assumptions", []):
         key = str(assumption.get("key") or "")
@@ -161,8 +179,10 @@ def simulation_controls(
                 "pev_high",
                 "expected_growth",
                 "expected_valuation",
+                "expected_valuation_h",
                 "expected_fx",
                 "stress_price",
+                "stress_price_h",
             ].index(str(item["key"]))
             if str(item["key"])
             in {
@@ -179,8 +199,10 @@ def simulation_controls(
                 "pev_high",
                 "expected_growth",
                 "expected_valuation",
+                "expected_valuation_h",
                 "expected_fx",
                 "stress_price",
+                "stress_price_h",
             }
             else 99,
         )

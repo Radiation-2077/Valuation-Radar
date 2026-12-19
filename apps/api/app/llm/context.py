@@ -303,7 +303,9 @@ def _stable_prompt(*, previous: bool) -> str:
         "百分比贡献，不得把目标 PB、目标 PE 或价格填在这里，没有明确重估路径时写 0。\n"
         "stress_price 必须是每股压力价格（人民币/股），不得填写 PB、PE 倍数；"
         "若只有压力 PB，只能在 reason 中说明并同时在 stress_price 给出由每股净资产"
-        "换算后的价格。\n"
+        "换算后的价格。A/H 双重上市时，H 股另给 expected_valuation_h（%/年）"
+        "和 stress_price_h（人民币/股），分别反映 H 股自身的估值修复空间与压力价格；"
+        "两者优先用于 H 股收益和回撤模型。\n"
         "只输出 llm_task_result_v1 envelope："
         '{"schema_version":"1.0","status":"completed|blocked","payload":{}}。\n'
         f"completed payload 必须符合 {output}。所有关键判断必须带 evidence_refs。\n"

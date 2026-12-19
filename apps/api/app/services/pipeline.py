@@ -1202,26 +1202,34 @@ def _normalize_stress_assumptions(
     price_a = facts.get("quote.price_a", {}).get("value")
     price_h = facts.get("quote.price_h", {}).get("value")
     hkd_cny = facts.get("macro.hkd_cny", {}).get("value")
+    price_a_cny = (
+        float(price_a) if isinstance(price_a, (int, float)) else None
+    )
+    price_h_cny = (
+        float(price_h) * float(hkd_cny)
+        if isinstance(price_h, (int, float))
+        and isinstance(hkd_cny, (int, float))
+        else None
+    )
     prices = [
-        float(value)
-        for value in (
-            price_a,
-            (
-                float(price_h) * float(hkd_cny)
-                if isinstance(price_h, (int, float))
-                and isinstance(hkd_cny, (int, float))
-                else None
-            ),
-        )
-        if isinstance(value, (int, float))
+        price
+        for price in (price_a_cny, price_h_cny)
+        if price is not None
     ]
     if not prices:
         return judgment
-    cap = min(prices) * 0.75
+    default_cap = min(prices) * 0.75
     updated = json.loads(json.dumps(judgment, ensure_ascii=False))
     for assumption in updated.get("assumptions", []):
-        if assumption.get("key") not in {"stress_price", "stress_value"}:
+        key = assumption.get("key")
+        if key not in {"stress_price", "stress_price_h", "stress_value"}:
             continue
+        if key == "stress_price_h" and price_h_cny is not None:
+            cap = price_h_cny * 0.75
+        elif key == "stress_price" and price_a_cny is not None:
+            cap = price_a_cny * 0.75
+        else:
+            cap = default_cap
         value = assumption.get("value")
         unit = str(assumption.get("unit") or "").casefold()
         if (

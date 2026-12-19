@@ -1066,6 +1066,47 @@ def test_pb_stress_assumption_is_converted_to_share_price() -> None:
     assert stress["unit"] == "CNY/股"
 
 
+def test_market_stress_prices_use_their_own_price_caps() -> None:
+    packet = {
+        "facts": [
+            {
+                "metric_code": "book_value_per_share",
+                "value": 20.392,
+            },
+            {"metric_code": "quote.price_a", "value": 25.15},
+            {"metric_code": "quote.price_h", "value": 20.18},
+            {"metric_code": "macro.hkd_cny", "value": 0.8556},
+        ]
+    }
+    judgment = {
+        "assumptions": [
+            {
+                "key": "stress_price",
+                "value": 18.35,
+                "unit": "CNY/股",
+                "reason": "A 股压力价",
+            },
+            {
+                "key": "stress_price_h",
+                "value": 14.68,
+                "unit": "CNY/股",
+                "reason": "H 股压力价",
+            },
+        ]
+    }
+
+    normalized = _normalize_stress_assumptions(judgment, packet)
+    assumptions = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+
+    assert assumptions["stress_price"] == pytest.approx(18.35)
+    assert assumptions["stress_price_h"] == pytest.approx(
+        round(20.18 * 0.8556 * 0.75, 4)
+    )
+
+
 def test_negative_peg_growth_is_blocked_without_changing_value() -> None:
     judgment = {
         "model_selection": [{"model_id": "peg"}],

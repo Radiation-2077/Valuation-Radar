@@ -55,6 +55,38 @@ def test_h_share_controls_use_h_required_return_and_fx_only() -> None:
     assert "h_share_premium" not in by_key
 
 
+def test_h_share_controls_prefer_market_specific_valuation_and_stress() -> None:
+    judgment = copy.deepcopy(_judgment())
+    judgment["assumptions"].extend(
+        [
+            {
+                "key": "expected_valuation_h",
+                "value": 2.0,
+                "unit": "%/年",
+                "reason": "H 股估值修复",
+                "evidence_refs": ["fact:price-h"],
+            },
+            {
+                "key": "stress_price_h",
+                "value": 14.68,
+                "unit": "CNY/share",
+                "reason": "H 股压力价格",
+                "evidence_refs": ["fact:price-h"],
+            },
+        ]
+    )
+
+    by_key = {
+        item["key"]: item
+        for item in simulation_controls(judgment, market="H")
+    }
+
+    assert by_key["expected_valuation_h"]["value"] == pytest.approx(2.0)
+    assert by_key["stress_price_h"]["value"] == pytest.approx(14.68)
+    assert "expected_valuation" not in by_key
+    assert "stress_price" not in by_key
+
+
 def test_normalized_pe_exposes_only_its_model_inputs() -> None:
     judgment = copy.deepcopy(_judgment())
     judgment["model_selection"] = [

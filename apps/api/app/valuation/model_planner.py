@@ -439,6 +439,11 @@ def plan_market_card_models(
                     ),
                 )
             )
+        expected_valuation_key = (
+            "expected_valuation_h"
+            if market == "H" and "expected_valuation_h" in assumptions
+            else "expected_valuation"
+        )
         expected_values = {
             "dividend": market_dividend_yield,
             "growth": _assumption_or_fact(
@@ -460,7 +465,7 @@ def plan_market_card_models(
             "valuation": _assumption_or_fact(
                 assumptions,
                 facts,
-                "expected_valuation",
+                expected_valuation_key,
                 (),
                 errors,
                 "expected_return_total",
@@ -478,7 +483,9 @@ def plan_market_card_models(
                         ),
                         "growth": "assumption:expected_growth",
                         "fx": "assumption:expected_fx",
-                        "valuation": "assumption:expected_valuation",
+                        "valuation": (
+                            f"assumption:{expected_valuation_key}"
+                        ),
                     },
                     market=market,
                 ),
@@ -506,9 +513,14 @@ def plan_market_card_models(
                 ),
             )
         )
+        stress_price_key = (
+            "stress_price_h"
+            if market == "H" and "stress_price_h" in assumptions
+            else "stress_price"
+        )
         stress_price = _assumption(
             assumptions,
-            "stress_price",
+            stress_price_key,
             [],
             "maximum_drawdown",
         )
@@ -527,7 +539,9 @@ def plan_market_card_models(
                             "current_price": float(price["value"]),
                         },
                         refs={
-                            "stress_value": "assumption:stress_price",
+                            "stress_value": (
+                                f"assumption:{stress_price_key}"
+                            ),
                             "current_price": str(price["fact_id"]),
                         },
                         market=market,
