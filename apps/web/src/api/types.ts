@@ -481,7 +481,7 @@ export interface AssumptionSimulation {
   override_sha256: string;
 }
 
-export interface AskCodexConversation {
+export interface AskAiConversation {
   id: number;
   instrument_id: number;
   title: string;
@@ -493,7 +493,7 @@ export interface AskCodexConversation {
   updated_at: string;
 }
 
-export interface AskCodexMessage {
+export interface AskAiMessage {
   id: number;
   role: "user" | "assistant";
   content_blocks: Array<Record<string, unknown>>;
@@ -518,7 +518,7 @@ export interface AskCodexMessage {
   created_at: string;
 }
 
-export interface AskCodexConversationDetail {
-  conversation: AskCodexConversation;
-  messages: AskCodexMessage[];
+export interface AskAiConversationDetail {
+  conversation: AskAiConversation;
+  messages: AskAiMessage[];
 }

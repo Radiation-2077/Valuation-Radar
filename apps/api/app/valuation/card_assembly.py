@@ -40,7 +40,14 @@ def assemble_valuation_card(
         key: _first_fact(facts, (f"macro.{key}",))
         for key in ("rf_cny", "rf_usd", "usd_cny", "hkd_cny")
     }
-    missing_macro = sorted(key for key, value in macro.items() if value is None)
+    required_macro = {"rf_cny"}
+    if "H" in packet["codes"]:
+        required_macro.add("hkd_cny")
+    missing_macro = sorted(
+        key
+        for key in required_macro
+        if macro.get(key) is None
+    )
     if missing_macro:
         raise CardAssemblyBlocked(
             "card_macro_missing",

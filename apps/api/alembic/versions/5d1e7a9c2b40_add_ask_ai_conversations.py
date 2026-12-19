@@ -1,4 +1,4 @@
-"""add ask codex conversations
+"""add ask ai conversations
 
 Revision ID: 5d1e7a9c2b40
 Revises: 9c2f4a6d8b10
@@ -19,7 +19,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.create_table(
-        "ask_codex_conversations",
+        "ask_ai_conversations",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("instrument_id", sa.Integer(), nullable=False),
         sa.Column("title", sa.String(length=120), nullable=False),
@@ -32,7 +32,7 @@ def upgrade() -> None:
             ["instrument_id"],
             ["instruments.id"],
             name=op.f(
-                "fk_ask_codex_conversations_instrument_id_instruments"
+                "fk_ask_ai_conversations_instrument_id_instruments"
             ),
             ondelete="CASCADE",
         ),
@@ -40,39 +40,39 @@ def upgrade() -> None:
             ["latest_run_id"],
             ["valuation_runs.id"],
             name=op.f(
-                "fk_ask_codex_conversations_latest_run_id_valuation_runs"
+                "fk_ask_ai_conversations_latest_run_id_valuation_runs"
             ),
             ondelete="SET NULL",
         ),
         sa.PrimaryKeyConstraint(
             "id",
-            name=op.f("pk_ask_codex_conversations"),
+            name=op.f("pk_ask_ai_conversations"),
         ),
     )
-    with op.batch_alter_table("ask_codex_conversations", schema=None) as batch_op:
+    with op.batch_alter_table("ask_ai_conversations", schema=None) as batch_op:
         batch_op.create_index(
-            batch_op.f("ix_ask_codex_conversations_deleted_at"),
+            batch_op.f("ix_ask_ai_conversations_deleted_at"),
             ["deleted_at"],
             unique=False,
         )
         batch_op.create_index(
-            batch_op.f("ix_ask_codex_conversations_instrument_id"),
+            batch_op.f("ix_ask_ai_conversations_instrument_id"),
             ["instrument_id"],
             unique=False,
         )
         batch_op.create_index(
-            batch_op.f("ix_ask_codex_conversations_latest_run_id"),
+            batch_op.f("ix_ask_ai_conversations_latest_run_id"),
             ["latest_run_id"],
             unique=False,
         )
         batch_op.create_index(
-            batch_op.f("ix_ask_codex_conversations_status"),
+            batch_op.f("ix_ask_ai_conversations_status"),
             ["status"],
             unique=False,
         )
 
     op.create_table(
-        "ask_codex_messages",
+        "ask_ai_messages",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("conversation_id", sa.Integer(), nullable=False),
         sa.Column("role", sa.String(length=20), nullable=False),
@@ -96,9 +96,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(
             ["conversation_id"],
-            ["ask_codex_conversations.id"],
+            ["ask_ai_conversations.id"],
             name=op.f(
-                "fk_ask_codex_messages_conversation_id_ask_codex_conversations"
+                "fk_ask_ai_messages_conversation_id_ask_ai_conversations"
             ),
             ondelete="CASCADE",
         ),
@@ -106,44 +106,44 @@ def upgrade() -> None:
             ["valuation_run_id"],
             ["valuation_runs.id"],
             name=op.f(
-                "fk_ask_codex_messages_valuation_run_id_valuation_runs"
+                "fk_ask_ai_messages_valuation_run_id_valuation_runs"
             ),
             ondelete="RESTRICT",
         ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_ask_codex_messages")),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_ask_ai_messages")),
     )
-    with op.batch_alter_table("ask_codex_messages", schema=None) as batch_op:
+    with op.batch_alter_table("ask_ai_messages", schema=None) as batch_op:
         batch_op.create_index(
-            batch_op.f("ix_ask_codex_messages_conversation_id"),
+            batch_op.f("ix_ask_ai_messages_conversation_id"),
             ["conversation_id"],
             unique=False,
         )
         batch_op.create_index(
-            batch_op.f("ix_ask_codex_messages_valuation_run_id"),
+            batch_op.f("ix_ask_ai_messages_valuation_run_id"),
             ["valuation_run_id"],
             unique=False,
         )
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("ask_codex_messages", schema=None) as batch_op:
+    with op.batch_alter_table("ask_ai_messages", schema=None) as batch_op:
         batch_op.drop_index(
-            batch_op.f("ix_ask_codex_messages_valuation_run_id")
+            batch_op.f("ix_ask_ai_messages_valuation_run_id")
         )
         batch_op.drop_index(
-            batch_op.f("ix_ask_codex_messages_conversation_id")
+            batch_op.f("ix_ask_ai_messages_conversation_id")
         )
-    op.drop_table("ask_codex_messages")
+    op.drop_table("ask_ai_messages")
 
-    with op.batch_alter_table("ask_codex_conversations", schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f("ix_ask_codex_conversations_status"))
+    with op.batch_alter_table("ask_ai_conversations", schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f("ix_ask_ai_conversations_status"))
         batch_op.drop_index(
-            batch_op.f("ix_ask_codex_conversations_latest_run_id")
+            batch_op.f("ix_ask_ai_conversations_latest_run_id")
         )
         batch_op.drop_index(
-            batch_op.f("ix_ask_codex_conversations_instrument_id")
+            batch_op.f("ix_ask_ai_conversations_instrument_id")
         )
         batch_op.drop_index(
-            batch_op.f("ix_ask_codex_conversations_deleted_at")
+            batch_op.f("ix_ask_ai_conversations_deleted_at")
         )
-    op.drop_table("ask_codex_conversations")
+    op.drop_table("ask_ai_conversations")

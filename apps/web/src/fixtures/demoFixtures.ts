@@ -146,7 +146,7 @@ const stable = singleMarketCard({
   name: "示例稳定消费",
   assetType: "stock",
   path: "stable",
-  module: "dividend_yield",
+  module: "gordon_reverse",
   moduleTitle: "股息与增长",
   industry: "稳定消费",
   market: "A",

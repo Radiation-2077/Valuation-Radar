@@ -31,6 +31,14 @@ _MESSAGE_TRANSLATIONS = (
     ),
     ("missing CNY risk-free rate", "缺少人民币无风险利率"),
     ("missing USD risk-free rate", "缺少美元无风险利率"),
+    (
+        "assembled card failed schema 1.2 validation",
+        "估值数据卡字段不符合当前版本契约",
+    ),
+    (
+        "valuation pipeline stopped with status failed",
+        "估值流程执行失败",
+    ),
 )
 
 _ERROR_CODE_MESSAGES = {
@@ -39,6 +47,7 @@ _ERROR_CODE_MESSAGES = {
     "packet_blocked": "估值所需证据不完整",
     "incomplete_batch": "必需行情数据不完整",
     "unsupported_path": "该资产类型暂不支持自动估值",
+    "pipeline_failed": "估值流程执行失败，请查看运行事件或重新开始任务",
     "internal_error": "任务执行出现内部错误",
 }
 

@@ -18,3 +18,7 @@ def test_preserves_empty_error_and_keeps_suffix() -> None:
     assert humanize_valuation_error(
         "missing CNY risk-free rate；已自动创建重试任务 #3"
     ) == "缺少人民币无风险利率；已自动创建重试任务 #3"
+    assert humanize_valuation_error(
+        "valuation pipeline stopped with status failed",
+        "pipeline_failed",
+    ) == "估值流程执行失败"

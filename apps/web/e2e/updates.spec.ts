@@ -53,13 +53,13 @@ test("shows schedule controls and update history", async ({ page }) => {
   ]);
   await expect(page.locator(".jobs-panel .n-data-table-expand-trigger")).toHaveCount(0);
 
-  const codexRow = page
+  const revaluationRow = page
     .locator(".n-data-table-tr")
     .filter({ hasText: "#1000" })
     .first();
-  await expect(codexRow).toContainText("重新估值");
+  await expect(revaluationRow).toContainText("重新估值");
   await expect(page.getByText("任务事件流")).toHaveCount(0);
-  await codexRow.getByRole("button", { name: "查看任务 #1000 详情" }).click();
+  await revaluationRow.getByRole("button", { name: "查看任务 #1000 详情" }).click();
   const dialog = page.locator(".job-detail-drawer");
   await expect(dialog).toContainText("宁德时代 · 任务 #1000");
   await expect(page.getByText("任务事件流")).toBeVisible();

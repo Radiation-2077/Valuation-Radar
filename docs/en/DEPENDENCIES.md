@@ -15,14 +15,14 @@ This document describes the software, version sources, external services, and li
 | Item | Recommended version | Purpose | Required |
 |---|---|---|---|
 | Linux / macOS | Recent versions; WSL2 is recommended on Windows | Development environment | Yes |
-| Python | 3.12+ | API, worker, scheduler, and Skill validation scripts | Yes |
+| Python | 3.12+ | API, worker, and scheduler | Yes |
 | Node.js | 22+, with 22 LTS recommended | Development server, tests, and Vue frontend builds | Yes |
 | pnpm | 11.10.0 | Frontend workspace installation and builds | Yes |
 | SQLite | Python's built-in SQLite 3 | Runtime database | Yes |
 | `sqlite3` CLI | A recent version supplied by the distribution | Inspect or back up the local database manually | Optional |
 | DeepSeek API token | Official Chat Completions API credential | Valuation judgment, Ask AI, deep thinking, and web search | Required |
 
-The current development baseline has been verified with Python 3.12.3, Node.js 24.14.0, and pnpm 11.10.0. The application runtime does not require the Codex CLI; `.codex/skills/` is retained only for optional manual offline research, and application code does not execute it.
+The current development baseline has been verified with Python 3.12.3, Node.js 24.14.0, and pnpm 11.10.0. Model capabilities are accessed only through the DeepSeek API; the project has no external model CLI dependency.
 
 Before using the API, confirm that the account has balance and that both the selected chat and judgment models are available. Valuation judgment also requires standard Chat Completions JSON mode support.
 

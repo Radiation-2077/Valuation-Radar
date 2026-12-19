@@ -7,7 +7,7 @@
 
 ## 背景
 
-现有估值链路由 Codex 联网取数、判断、计算并生成整个数据卡。最终卡片和 `ai_runs` 有一定审计信息，但无法完整还原：
+早期估值链路由外部模型 CLI 联网取数、判断、计算并生成整个数据卡。最终卡片和 `ai_runs` 有一定审计信息，但无法完整还原：
 
 - 每个数字来自哪个外部响应和 parser；
 - 一次采集失败了哪些来源、重试过几次；
@@ -181,7 +181,7 @@ job_runs.status=blocked
 
 ### 10. 问 AI 是发布链外的独立能力
 
-早期设计使用独立 `valuation-explain` skill；当前实现已改为 DeepSeek Chat Completions API 直连。两种方式都只读已发布 run。
+问 AI 早期曾依赖外部离线流程；当前实现已改为 DeepSeek Chat Completions API 直连。两者都只读已发布 run。
 
 问 AI 对话不属于 publication bundle，不能修改估值，也不能作为 fact 或 model result。对话按标的持久化并让 A/H 共享，可跨标的按需检索只读摘要；节点修改重问会先截断该节点后的消息，再生成新回答。
 

@@ -97,11 +97,7 @@ After starting the services, open **Update Center**, paste a token into **DeepSe
 
 Without a token, Ask AI and valuations that require a fresh judgment return a clear configuration error instead of falling back to another CLI.
 
-## 5. Optional Codex Skills
-
-The application runtime does not require the Codex CLI and does not read `.codex/skills/`. The directory is retained only for manual offline research; see [Optional Codex Skills](CODEX_SKILLS.md).
-
-## 6. Start the development services
+## 5. Start the development services
 
 ```bash
 pnpm dev

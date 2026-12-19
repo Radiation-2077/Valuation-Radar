@@ -1,6 +1,6 @@
 import type {
-  AskCodexConversation,
-  AskCodexConversationDetail,
+  AskAiConversation,
+  AskAiConversationDetail,
   AssumptionSimulation,
   ClearJobsResult,
   DeepSeekSettings,
@@ -118,21 +118,21 @@ export async function fetchValuationRun(
   );
 }
 
-export async function fetchAskCodexConversations(
+export async function fetchAskAiConversations(
   instrumentId: number,
-): Promise<AskCodexConversation[]> {
-  return request<AskCodexConversation[]>(
-    `/api/v1/instruments/${instrumentId}/ask-codex/conversations`,
+): Promise<AskAiConversation[]> {
+  return request<AskAiConversation[]>(
+    `/api/v1/instruments/${instrumentId}/ask-ai/conversations`,
   );
 }
 
-export async function createAskCodexConversation(
+export async function createAskAiConversation(
   instrumentId: number,
   valuationRunId: string,
   title?: string,
-): Promise<AskCodexConversation> {
-  return request<AskCodexConversation>(
-    `/api/v1/instruments/${instrumentId}/ask-codex/conversations`,
+): Promise<AskAiConversation> {
+  return request<AskAiConversation>(
+    `/api/v1/instruments/${instrumentId}/ask-ai/conversations`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -144,16 +144,16 @@ export async function createAskCodexConversation(
   );
 }
 
-export async function fetchAskCodexConversation(
+export async function fetchAskAiConversation(
   instrumentId: number,
   conversationId: number,
-): Promise<AskCodexConversationDetail> {
-  return request<AskCodexConversationDetail>(
-    `/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}`,
+): Promise<AskAiConversationDetail> {
+  return request<AskAiConversationDetail>(
+    `/api/v1/instruments/${instrumentId}/ask-ai/conversations/${conversationId}`,
   );
 }
 
-export async function sendAskCodexMessage(
+export async function sendAskAiMessage(
   instrumentId: number,
   conversationId: number,
   payload: {
@@ -165,9 +165,9 @@ export async function sendAskCodexMessage(
     web_search?: boolean;
     mode_hint?: string;
   },
-): Promise<AskCodexConversationDetail> {
-  return request<AskCodexConversationDetail>(
-    `/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}/messages`,
+): Promise<AskAiConversationDetail> {
+  return request<AskAiConversationDetail>(
+    `/api/v1/instruments/${instrumentId}/ask-ai/conversations/${conversationId}/messages`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -176,7 +176,7 @@ export async function sendAskCodexMessage(
   );
 }
 
-export async function streamAskCodexMessage(
+export async function streamAskAiMessage(
   instrumentId: number,
   conversationId: number,
   payload: {
@@ -192,11 +192,11 @@ export async function streamAskCodexMessage(
     onStatus?: (message: string) => void;
     onDelta?: (text: string) => void;
     onBlock?: (block: Record<string, unknown>) => void;
-    onDone?: (detail: AskCodexConversationDetail) => void;
+    onDone?: (detail: AskAiConversationDetail) => void;
   },
 ): Promise<void> {
   const response = await fetch(
-    `${API_BASE}/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}/messages/stream`,
+    `${API_BASE}/api/v1/instruments/${instrumentId}/ask-ai/conversations/${conversationId}/messages/stream`,
     {
       method: "POST",
       headers: {
@@ -242,7 +242,7 @@ export async function streamAskCodexMessage(
         } else if (event === "block") {
           handlers.onBlock?.(parsed.block as Record<string, unknown>);
         } else if (event === "done") {
-          handlers.onDone?.(parsed as unknown as AskCodexConversationDetail);
+          handlers.onDone?.(parsed as unknown as AskAiConversationDetail);
         } else if (event === "error") {
           throw new ApiError(String(parsed.message ?? "解释失败"), 500);
         }
@@ -253,12 +253,12 @@ export async function streamAskCodexMessage(
   }
 }
 
-export async function deleteAskCodexConversation(
+export async function deleteAskAiConversation(
   instrumentId: number,
   conversationId: number,
-): Promise<AskCodexConversation> {
-  return request<AskCodexConversation>(
-    `/api/v1/instruments/${instrumentId}/ask-codex/conversations/${conversationId}`,
+): Promise<AskAiConversation> {
+  return request<AskAiConversation>(
+    `/api/v1/instruments/${instrumentId}/ask-ai/conversations/${conversationId}`,
     { method: "DELETE" },
   );
 }

@@ -474,10 +474,14 @@ def test_path_requirements_are_explicit() -> None:
     broker = Instrument(name="券商", asset_type="stock", industry="证券")
     coal = Instrument(name="煤炭", asset_type="stock", industry="煤炭行业")
     etf = Instrument(name="ETF", asset_type="etf", industry="")
+    explicit_bank = Instrument(name="招商银行", asset_type="stock", industry="")
+    explicit_insurer = Instrument(name="中国平安", asset_type="stock", industry="")
     assert classify_path(bank) == "financial"
     assert classify_path(broker) == "cyclical"
     assert classify_path(coal) == "cyclical"
     assert classify_path(etf) == "etf"
+    assert classify_path(explicit_bank) == "financial"
+    assert classify_path(explicit_insurer) == "financial"
     financial_codes = {
         requirement.metric_code for requirement in requirements_for("financial")
     }

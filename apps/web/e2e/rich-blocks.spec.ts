@@ -57,7 +57,7 @@ test("renders structured formulas, rich text, bullets and tables", async ({ page
   await expect(page.getByText("政策提示")).toBeVisible();
 });
 
-test("renders the v2 explained valuation and fixed Ask Codex entry", async ({
+test("renders the v2 explained valuation and fixed Ask AI entry", async ({
   page,
 }) => {
   const valuationMarketId = 102;
@@ -331,11 +331,11 @@ test("renders cyclical position and cross-market premium decomposition", async (
   ).toBeVisible();
 });
 
-test("does not expose internal evidence refs in Ask Codex messages", async ({
+test("does not expose internal evidence refs in Ask AI messages", async ({
   page,
 }) => {
   const valuationMarketId = 103;
-  await page.route("**/api/v1/instruments/*/ask-codex/conversations", (route) => {
+  await page.route("**/api/v1/instruments/*/ask-ai/conversations", (route) => {
     if (route.request().method() === "GET") {
       return route.fulfill({
         json: [
@@ -356,7 +356,7 @@ test("does not expose internal evidence refs in Ask Codex messages", async ({
     return route.continue();
   });
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/9",
+    "**/api/v1/instruments/*/ask-ai/conversations/9",
     (route) =>
       route.fulfill({
         json: {
@@ -392,7 +392,7 @@ test("does not expose internal evidence refs in Ask Codex messages", async ({
               context_manifest_sha256: "",
               prompt_sha256: "",
               explanation_sha256: "",
-              model_name: "codex",
+              model_name: "deepseek-flash",
               model_version: "",
               input_tokens: 1,
               output_tokens: 1,
@@ -417,7 +417,7 @@ test("does not expose internal evidence refs in Ask Codex messages", async ({
   await expect(panel).not.toContainText("assumption:long_term_growth");
 });
 
-test("keeps a single empty state after repeated Ask Codex failures", async ({
+test("keeps a single empty state after repeated Ask AI failures", async ({
   page,
 }) => {
   const conversation = {
@@ -431,15 +431,15 @@ test("keeps a single empty state after repeated Ask Codex failures", async ({
     created_at: "2026-12-08T00:00:00",
     updated_at: "2026-12-08T00:00:00",
   };
-  await page.route("**/api/v1/instruments/*/ask-codex/conversations", (route) =>
+  await page.route("**/api/v1/instruments/*/ask-ai/conversations", (route) =>
     route.fulfill({ json: [conversation] }),
   );
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/4",
+    "**/api/v1/instruments/*/ask-ai/conversations/4",
     (route) => route.fulfill({ json: { conversation, messages: [] } }),
   );
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/4/messages/stream",
+    "**/api/v1/instruments/*/ask-ai/conversations/4/messages/stream",
     (route) =>
       route.fulfill({
         status: 200,
@@ -515,11 +515,11 @@ test("manages AI history, starts a new chat and regenerates from a user node", a
   });
   let retryPayload: Record<string, unknown> | null = null;
 
-  await page.route("**/api/v1/instruments/*/ask-codex/conversations", (route) =>
+  await page.route("**/api/v1/instruments/*/ask-ai/conversations", (route) =>
     route.fulfill({ json: [firstConversation, secondConversation] }),
   );
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/4",
+    "**/api/v1/instruments/*/ask-ai/conversations/4",
     (route) =>
       route.fulfill({
         json: {
@@ -532,7 +532,7 @@ test("manages AI history, starts a new chat and regenerates from a user node", a
       }),
   );
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/12",
+    "**/api/v1/instruments/*/ask-ai/conversations/12",
     (route) =>
       route.fulfill({
         json: {
@@ -548,7 +548,7 @@ test("manages AI history, starts a new chat and regenerates from a user node", a
       }),
   );
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/4/messages/stream",
+    "**/api/v1/instruments/*/ask-ai/conversations/4/messages/stream",
     (route) => {
       retryPayload = route.request().postDataJSON() as Record<string, unknown>;
       return route.fulfill({
@@ -559,7 +559,7 @@ test("manages AI history, starts a new chat and regenerates from a user node", a
     },
   );
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/4",
+    "**/api/v1/instruments/*/ask-ai/conversations/4",
     (route) => {
       if (route.request().method() === "DELETE") {
         return route.fulfill({ json: { ...firstConversation, status: "deleted" } });
@@ -675,11 +675,11 @@ test("scrolls an opened conversation to the latest message", async ({ page }) =>
     error_code: null,
     created_at: "2026-12-08T00:00:00",
   }));
-  await page.route("**/api/v1/instruments/*/ask-codex/conversations", (route) =>
+  await page.route("**/api/v1/instruments/*/ask-ai/conversations", (route) =>
     route.fulfill({ json: [conversation] }),
   );
   await page.route(
-    "**/api/v1/instruments/*/ask-codex/conversations/20",
+    "**/api/v1/instruments/*/ask-ai/conversations/20",
     (route) => route.fulfill({ json: { conversation, messages } }),
   );
 

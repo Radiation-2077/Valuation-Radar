@@ -2,23 +2,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.domain.asset_classification import classify_asset_profile
 from app.domain.bank_quality import score_bank_quality
 
 QUALITY_PROFILE_VERSION = "quality_profiles.v1"
 
 
 def quality_profile_for(path: str, industry: str) -> str:
-    if "保险" in industry:
-        return "insurance"
-    if any(keyword in industry for keyword in ("证券", "资本市场", "券商")):
-        return "broker"
-    if "银行" in industry:
-        return "bank"
-    if path == "cyclical":
-        return "cyclical"
-    if path == "stable":
-        return "stable"
-    return path
+    return classify_asset_profile(
+        path=path,
+        industry=industry,
+        name="",
+    )
 
 
 def score_quality_profile(

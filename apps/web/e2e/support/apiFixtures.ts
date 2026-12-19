@@ -596,7 +596,7 @@ export function installDefaultApiRoutes(page: Page): void {
     if (url.pathname === "/api/v1/instruments") {
       return route.fulfill({ json: { items: [] } });
     }
-    if (/^\/api\/v1\/instruments\/\d+\/ask-codex\/conversations$/.test(url.pathname)) {
+    if (/^\/api\/v1\/instruments\/\d+\/ask-ai\/conversations$/.test(url.pathname)) {
       return route.fulfill({ json: [] });
     }
     return route.fulfill({

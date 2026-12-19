@@ -203,6 +203,172 @@ def test_financial_pb_roe_uses_normalized_roe_and_market_return() -> None:
     assert market_h.inputs.values["tax_rate"] == pytest.approx(0.2)
 
 
+def _h_only_packet() -> dict:
+    return {
+        "codes": {"H": "00700.HK"},
+        "path_candidates": [{"path": "stable"}],
+        "facts": [
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 20.0,
+                "period_end": "2026-09-30",
+                "available_at": "2026-10-29",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": 5.0,
+                "period_end": "2026-09-30",
+                "available_at": "2026-10-29",
+            },
+            {
+                "fact_id": "fact:dividend",
+                "metric_code": "dividend.cash_per_share_ttm",
+                "value": 2.0,
+                "period_end": "2026-12-06",
+                "available_at": "2026-12-06",
+            },
+            {
+                "fact_id": "quote:h",
+                "metric_code": "quote.price_h",
+                "value": 100.0,
+                "period_end": "2026-12-04",
+                "available_at": "2026-12-04",
+            },
+            {
+                "fact_id": "macro:fx",
+                "metric_code": "macro.hkd_cny",
+                "value": 0.8,
+                "period_end": "2026-12-06",
+                "available_at": "2026-12-06",
+            },
+            {
+                "fact_id": "macro:cn",
+                "metric_code": "macro.rf_cny",
+                "value": 1.5,
+                "period_end": "2026-12-06",
+                "available_at": "2026-12-06",
+            },
+        ],
+    }
+
+
+def test_h_only_gordon_uses_h_return_and_converted_price() -> None:
+    packet = _h_only_packet()
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "dividend_tax_rate_a", "value": 0.0},
+            {"key": "dividend_tax_rate_h", "value": 20.0},
+            {"key": "dividend_tax_rate", "value": 20.0},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+        ],
+        "model_selection": [{"model_id": "gordon_reverse"}],
+    }
+
+    primary = plan_selected_models(packet, judgment)
+    gordon = next(
+        item for item in primary
+        if item.definition.model_id == "gordon_reverse"
+    )
+    assert gordon.inputs.values["required_return"] == pytest.approx(0.1)
+    assert gordon.inputs.values["current_price"] == pytest.approx(80.0)
+    assert gordon.inputs.refs["required_return"] == "assumption:required_return_h"
+    assert gordon.inputs.refs["current_price"] == (
+        "model:local_currency_to_cny.outputs.value_cny"
+    )
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "gordon_reverse",
+                "market": None,
+                "outputs": {"fair_value": 28.5714285714},
+            }
+        ],
+    )
+    h_gordon = next(
+        item
+        for item in planned
+        if item.definition.model_id == "gordon_reverse"
+        and item.inputs.market == "H"
+    )
+    assert h_gordon.inputs.values["required_return"] == pytest.approx(0.1)
+    assert h_gordon.inputs.values["current_price"] == pytest.approx(80.0)
+    assert h_gordon.inputs.refs["current_price"] == (
+        "model:local_currency_to_cny@H.outputs.value_cny"
+    )
+    h_range = next(
+        item
+        for item in planned
+        if item.definition.model_id == "fair_value_range"
+        and item.inputs.market == "H"
+    )
+    assert h_range.inputs.refs["fair_value"] == (
+        "model:gordon_reverse@H.outputs.fair_value"
+    )
+
+
+def test_h_market_peg_uses_converted_current_price() -> None:
+    packet = _h_only_packet()
+    judgment = {
+        "assumptions": [
+            {"key": "growth_pct", "value": 10.0},
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "dividend_tax_rate_a", "value": 0.0},
+            {"key": "dividend_tax_rate_h", "value": 20.0},
+            {"key": "dividend_tax_rate", "value": 20.0},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+        ],
+        "model_selection": [{"model_id": "peg"}],
+    }
+
+    primary = plan_selected_models(packet, judgment)
+    peg = next(
+        item for item in primary
+        if item.definition.model_id == "peg"
+    )
+    assert peg.inputs.values["current_price"] == pytest.approx(80.0)
+    assert peg.inputs.refs["current_price"] == (
+        "model:local_currency_to_cny.outputs.value_cny"
+    )
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "peg",
+                "market": None,
+                "outputs": {"fair_price": 50.0},
+            }
+        ],
+    )
+    h_peg = next(
+        item
+        for item in planned
+        if item.definition.model_id == "peg"
+        and item.inputs.market == "H"
+    )
+    assert h_peg.inputs.values["current_price"] == pytest.approx(80.0)
+    assert h_peg.inputs.refs["current_price"] == (
+        "model:local_currency_to_cny@H.outputs.value_cny"
+    )
+
+
 def test_dividend_attractiveness_uses_payout_and_funding_quality() -> None:
     result = run_model(
         get_model("dividend_attractiveness"),
@@ -279,33 +445,6 @@ def test_stable_and_cyclical_models() -> None:
         run_id="run:models",
     )
     assert normalized["outputs"]["fair_price_mid"] == pytest.approx(75)
-
-    ev_ebitda = run_model(
-        get_model("ev_ebitda"),
-        ModelInputs(
-            values={
-                "ebitda": 100,
-                "debt": 200,
-                "cash": 50,
-                "shares": 100,
-                "multiple_low": 7,
-                "multiple_mid": 8,
-                "multiple_high": 9,
-            },
-            refs=refs(
-                "ebitda",
-                "debt",
-                "cash",
-                "shares",
-                "multiple_low",
-                "multiple_mid",
-                "multiple_high",
-            ),
-        ),
-        run_id="run:models",
-    )
-    assert ev_ebitda["outputs"]["fair_price_mid"] == pytest.approx(6.5)
-
 
 def test_financial_etf_and_cross_market_models() -> None:
     pev = run_model(

@@ -116,39 +116,6 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "PE_i": "第 i 档合理市盈率",
         },
     ),
-    "ev_ebitda": ModelGuide(
-        display_name="EV/EBITDA",
-        approach=(
-            "重资产公司的折旧和资本开支较大，"
-            "适合先比较企业整体价值，再扣除净债务。"
-        ),
-        explanation=(
-            "EV/EBITDA 把股权和债务放在一起比较，"
-            "适合折旧较大的周期制造企业。"
-        ),
-        input_labels={
-            "ebitda": "EBITDA",
-            "debt": "有息负债",
-            "cash": "现金",
-            "shares": "总股本",
-            "multiple_low": "保守 EV/EBITDA",
-            "multiple_mid": "中性 EV/EBITDA",
-            "multiple_high": "乐观 EV/EBITDA",
-        },
-        result_labels={
-            "fair_price_low": "保守价值",
-            "fair_price_mid": "中性价值",
-            "fair_price_high": "乐观价值",
-        },
-        formula_legend={
-            "V": "每股合理价值",
-            "EBITDA": "息税折旧摊销前利润",
-            "m": "EV/EBITDA 倍数",
-            "Debt": "有息负债",
-            "Cash": "现金及等价物",
-            "Shares": "总股本",
-        },
-    ),
     "gordon_reverse": ModelGuide(
         display_name="Gordon 反推",
         approach=(

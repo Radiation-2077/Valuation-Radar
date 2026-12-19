@@ -337,7 +337,7 @@ test("renders unavailable gauges with an explicit missing value", async ({ page 
   await expect(page.getByRole("img", { name: /安全边际/ }).first()).toBeVisible();
 });
 
-test("keeps Ask Codex open while the page scrolls and supports drag and resize", async ({
+test("keeps Ask AI open while the page scrolls and supports drag and resize", async ({
   page,
 }) => {
   await page.goto("/valuations/14?profile=balanced");

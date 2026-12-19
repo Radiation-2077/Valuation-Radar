@@ -24,9 +24,6 @@
       "additionalProperties": false,
       "required": [
         "rf_cny",
-        "rf_usd",
-        "usd_cny",
-        "hkd_cny",
         "as_of"
       ],
       "properties": {

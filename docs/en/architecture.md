@@ -40,7 +40,7 @@ A `published` report and run are created only after packet, judgment, model, tra
 
 ## Required return
 
-Only `required_return_a`, `h_share_premium`, and `required_return_h` are used. The A-share baseline is 11.5% for banks and 9.0% for non-bank financials, stable businesses, and cyclicals; the H-share premium is 1.0%; the H-share required return is their sum. The old `required_return` assumption is ignored everywhere.
+Only `required_return_a`, `h_share_premium`, and `required_return_h` are used. The A-share baseline is 11.5% for banks and 9.0% for non-bank financials, stable businesses, and cyclicals; the H-share premium is constrained to 1.0%–2.0% with a 1.0% default, and the H-share required return is their sum. The old `required_return` assumption is ignored everywhere.
 
 These required returns are explicit market assumptions. They are not financial facts or fully itemized CAPM results. Ask AI must say whether a value is calculated or assumed, its recorded basis, whether it is merely a policy baseline, and how it affects the result.
 

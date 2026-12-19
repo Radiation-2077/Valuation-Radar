@@ -11,9 +11,9 @@ from app.data.packet.builder import sha256_without
 from app.data.packet.contracts import validate_contract
 from app.valuation.analysis_models import (
     ANALYSIS_MODEL_ASSUMPTIONS,
-    ANALYSIS_MODEL_IDS,
 )
 from app.valuation.engine import sha256_json
+from app.valuation.model_contract import analysis_models_for_paths
 from app.valuation.registry import MODEL_REGISTRY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -110,7 +110,7 @@ def build_judgment_context(
             "latex": definition.formula.latex,
         }
         for model_id, definition in sorted(MODEL_REGISTRY.items())
-        if model_id in ANALYSIS_MODEL_IDS and definition.paths & allowed_paths
+        if model_id in analysis_models_for_paths(allowed_paths)
     }
     stable_prefix = _stable_prompt(
         previous=previous_judgment is not None,
@@ -343,6 +343,8 @@ def _stable_prompt(*, previous: bool) -> str:
         "不得改用其他投资者类型或 10% H 股税率。\n"
         "A 股必要回报率下限按资产类型区分：银行为 11.5%，非银金融、"
         "稳定型和周期型为 9.0%；不得把银行下限套用到其他行业。\n"
+        "H 股风险溢价必须在 1.0%–2.0% 之间，默认 1.0%；"
+        "required_return_h 必须等于 required_return_a + h_share_premium。\n"
         "具体标的的 ROE、增速、股息、历史分位和正常化倍数只能来自该公司"
         "自身证据，不得把其他标的的参数直接套用；跨标的共享的只能是资产类型"
         "级别的通用边界。\n"
@@ -353,7 +355,6 @@ def _stable_prompt(*, previous: bool) -> str:
         "中写明调整幅度和依据，不得脱离一致预期凭主观值。\n"
         "若一致预期增长为非正数，不得选择 peg；必须改选适用于低增长或"
         "负增长情形的模型，或在无法适配时明确阻断，不得把负增长改成正值。\n"
-        "required_return_h 必须等于 required_return_a + h_share_premium；"
         "不得输出旧字段 required_return。\n"
         "模型选择必须匹配资产子类型：银行优先 pb_roe；券商属于带杠杆的周期型"
         "标的，优先用正常化 ROE 的 pb_roe，并同时判断资本市场景气位置；"

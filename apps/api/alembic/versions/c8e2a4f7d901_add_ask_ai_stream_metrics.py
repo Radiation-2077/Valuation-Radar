@@ -1,4 +1,4 @@
-"""add ask codex stream metrics
+"""add ask ai stream metrics
 
 Revision ID: c8e2a4f7d901
 Revises: 5d1e7a9c2b40
@@ -18,7 +18,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("ask_codex_messages", schema=None) as batch_op:
+    with op.batch_alter_table("ask_ai_messages", schema=None) as batch_op:
         batch_op.add_column(sa.Column("first_token_ms", sa.Integer(), nullable=True))
         batch_op.add_column(
             sa.Column("stream_duration_ms", sa.Integer(), nullable=True)
@@ -26,6 +26,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("ask_codex_messages", schema=None) as batch_op:
+    with op.batch_alter_table("ask_ai_messages", schema=None) as batch_op:
         batch_op.drop_column("stream_duration_ms")
         batch_op.drop_column("first_token_ms")

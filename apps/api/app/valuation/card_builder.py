@@ -11,6 +11,7 @@ from typing import Any
 from app.data.packet.contracts import PacketContractError, validate_contract
 from app.services.card_contract import CardContractError, validate_v1_2_card
 from app.valuation.engine import sha256_json
+from app.valuation.model_contract import MODEL_CARD_MODULES
 from app.valuation.presentation_v2 import build_presentation_v2
 from app.valuation.registry import MODEL_REGISTRY
 
@@ -26,15 +27,6 @@ QUALITY_RATING_LABELS = {
     1: "一般",
     2: "有瑕疵但可接受",
     3: "优秀",
-}
-MODEL_MODULES = {
-    "gordon_reverse": "gordon_reverse",
-    "peg": "peg",
-    "normalized_earnings_pe": "normalized_earnings",
-    "ev_ebitda": "ev_ebitda",
-    "pb_roe": "pb_roe",
-    "pev_sensitivity": "pev_sensitivity",
-    "index_percentile": "index_percentile",
 }
 TRIGGER_CONDITIONS = (
     "现价进入合理区间下沿，安全边际达到执行条件",
@@ -779,13 +771,14 @@ def _resolve_macro(
     for key in ("rf_cny", "rf_usd", "usd_cny", "hkd_cny"):
         ref = macro_refs.get(key)
         if not ref:
-            issues.append(
-                AssemblyIssue(
-                    "missing_macro_ref",
-                    f"macro source is missing: {key}",
-                    path=f"macro.{key}",
+            if key == "rf_cny":
+                issues.append(
+                    AssemblyIssue(
+                        "missing_macro_ref",
+                        f"macro source is missing: {key}",
+                        path=f"macro.{key}",
+                    )
                 )
-            )
             continue
         resolved = _resolve(ref, index, f"macro.{key}", issues)
         if resolved is not None:
@@ -1193,7 +1186,7 @@ def _model_sections(
     modules: list[str] = []
     for selection in judgment["model_selection"]:
         model_id = str(selection["model_id"])
-        module = MODEL_MODULES.get(model_id)
+        module = MODEL_CARD_MODULES.get(model_id)
         definition = MODEL_REGISTRY.get(model_id)
         if module is None or definition is None:
             issues.append(

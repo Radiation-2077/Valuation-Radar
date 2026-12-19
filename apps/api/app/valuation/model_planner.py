@@ -42,14 +42,23 @@ def plan_selected_models(
         str(item["key"]): item
         for item in judgment.get("assumptions", [])
     }
-    current_price = _first_fact(
+    selection = list(judgment.get("model_selection", []))
+    analysis_market = _analysis_market(packet)
+    current_price, price_conversion = _analysis_current_price(
         facts,
-        ("quote.price_cn", "quote.price_a", "quote.price_h", "quote.price_us"),
+        market=analysis_market,
+        convert_h_price=(
+            analysis_market == "H"
+            and any(
+                str(item.get("model_id")) in {"gordon_reverse", "peg"}
+                for item in selection
+            )
+        ),
     )
     errors: list[dict[str, str]] = []
     planned: list[PlannedModel] = []
-    for selection in judgment.get("model_selection", []):
-        model_id = str(selection["model_id"])
+    for selected in selection:
+        model_id = str(selected["model_id"])
         try:
             definition = get_model(model_id)
         except LookupError:
@@ -82,6 +91,8 @@ def plan_selected_models(
         raise ModelPlanningError(
             [_error("judgment", "model_selection", "no model was selected")]
         )
+    if price_conversion is not None:
+        planned.insert(0, price_conversion)
     return planned
 
 
@@ -93,10 +104,9 @@ def plan_market_card_models(
 ) -> list[PlannedModel]:
     facts = _latest_facts(packet)
     path = str(packet["path_candidates"][0]["path"])
-    has_pb_roe = any(
-        result.get("model_id") == "pb_roe"
-        and result.get("market") is None
-        for result in analysis_results
+    selection = list(judgment.get("model_selection") or [])
+    primary_model_id = (
+        str(selection[0]["model_id"]) if selection else ""
     )
     assumptions = {
         str(item["key"]): item
@@ -232,69 +242,20 @@ def plan_market_card_models(
     ] = {
         "A": (range_refs, range_values),
     }
-    if (
-        has_pb_roe
-        and
-        "H" in packet["codes"]
-        and roe is not None
-        and bps is not None
-        and growth is not None
-    ):
-        required_h = _required_return_for_market(assumptions, "H")
-        fair_h = _financial_fair_value(
-            roe=float(roe["value"]),
+    if "H" in packet["codes"]:
+        h_models, h_range = _plan_h_analysis(
+            primary_model_id=primary_model_id,
+            facts=facts,
+            assumptions=assumptions,
+            eps=eps,
+            dividend=dividend,
+            roe=roe,
+            bps=bps,
             growth=growth,
-            required_return=required_h,
-            book_value_per_share=float(bps["value"]),
         )
-        planned.append(
-            PlannedModel(
-                definition=get_model("pb_roe"),
-                inputs=ModelInputs(
-                    values={
-                        "roe": float(roe["value"]),
-                        "growth": growth,
-                        "required_return": required_h,
-                        "book_value_per_share": float(bps["value"]),
-                    },
-                    refs={
-                        "roe": str(roe["fact_id"]),
-                        "growth": "assumption:long_term_growth",
-                        "required_return": _required_return_ref("H"),
-                        "book_value_per_share": str(bps["fact_id"]),
-                    },
-                    market="H",
-                ),
-            )
-        )
-        planned.append(
-            PlannedModel(
-                definition=get_model("fair_value_range"),
-                inputs=ModelInputs(
-                    values={"fair_value": fair_h},
-                    refs={
-                        "fair_value": (
-                            "model:pb_roe@H.outputs.fair_price"
-                        )
-                    },
-                    market="H",
-                ),
-            )
-        )
-        h_refs = {
-            key: f"model:fair_value_range@H.outputs.{key}"
-            for key in (
-                "fair_price_low",
-                "fair_price_mid",
-                "fair_price_high",
-            )
-        }
-        h_values = {
-            "fair_price_low": fair_h * 0.85,
-            "fair_price_mid": fair_h,
-            "fair_price_high": fair_h * 1.15,
-        }
-        market_ranges["H"] = (h_refs, h_values)
+        planned.extend(h_models)
+        if h_range is not None:
+            market_ranges["H"] = h_range
     for label, fact in (
         ("book_value_per_share", bps),
         ("eps", eps),
@@ -627,6 +588,191 @@ def plan_market_card_models(
     return planned
 
 
+def _plan_h_analysis(
+    *,
+    primary_model_id: str,
+    facts: dict[str, dict[str, Any]],
+    assumptions: dict[str, dict[str, Any]],
+    eps: dict[str, Any] | None,
+    dividend: dict[str, Any] | None,
+    roe: dict[str, Any] | None,
+    bps: dict[str, Any] | None,
+    growth: float | None,
+) -> tuple[
+    list[PlannedModel],
+    tuple[dict[str, str], dict[str, float]] | None,
+]:
+    if primary_model_id not in {"pb_roe", "gordon_reverse", "peg"}:
+        return [], None
+    planned: list[PlannedModel] = []
+    price_h = _first_fact(facts, ("quote.price_h",))
+    fx = _first_fact(facts, ("macro.hkd_cny",))
+    price_cny: float | None = None
+    price_cny_ref = ""
+    if (
+        primary_model_id in {"gordon_reverse", "peg"}
+        and price_h is not None
+        and fx is not None
+    ):
+        fx_value = float(fx["value"])
+        price_cny = float(price_h["value"]) * fx_value
+        price_cny_ref = "model:local_currency_to_cny@H.outputs.value_cny"
+        planned.append(
+            PlannedModel(
+                definition=get_model("local_currency_to_cny"),
+                inputs=ModelInputs(
+                    values={
+                        "value_local": float(price_h["value"]),
+                        "fx_to_cny": fx_value,
+                    },
+                    refs={
+                        "value_local": str(price_h["fact_id"]),
+                        "fx_to_cny": str(fx["fact_id"]),
+                    },
+                    market="H",
+                ),
+            )
+        )
+    required_h = _required_return_for_market(assumptions, "H")
+    if primary_model_id == "pb_roe":
+        if roe is None or bps is None or growth is None:
+            return planned, None
+        fair_h = _financial_fair_value(
+            roe=float(roe["value"]),
+            growth=growth,
+            required_return=required_h,
+            book_value_per_share=float(bps["value"]),
+        )
+        planned.append(
+            PlannedModel(
+                definition=get_model("pb_roe"),
+                inputs=ModelInputs(
+                    values={
+                        "roe": float(roe["value"]),
+                        "growth": growth,
+                        "required_return": required_h,
+                        "book_value_per_share": float(bps["value"]),
+                    },
+                    refs={
+                        "roe": str(roe["fact_id"]),
+                        "growth": "assumption:long_term_growth",
+                        "required_return": _required_return_ref("H"),
+                        "book_value_per_share": str(bps["fact_id"]),
+                    },
+                    market="H",
+                ),
+            )
+        )
+        fair_range_model, fair_range = _h_fair_range(
+            fair_h,
+            "model:pb_roe@H.outputs.fair_price",
+        )
+        planned.append(fair_range_model)
+        return planned, fair_range
+    if primary_model_id == "gordon_reverse":
+        if (
+            price_cny is None
+            or dividend is None
+            or growth is None
+            or required_h <= growth
+        ):
+            return planned, None
+        fair_h = float(dividend["value"]) / (
+            (required_h - growth) / 100
+        )
+        planned.append(
+            PlannedModel(
+                definition=get_model("gordon_reverse"),
+                inputs=ModelInputs(
+                    values={
+                        "dividend_next": float(dividend["value"]),
+                        "required_return": required_h / 100,
+                        "growth": growth / 100,
+                        "current_price": price_cny,
+                    },
+                    refs={
+                        "dividend_next": str(dividend["fact_id"]),
+                        "required_return": _required_return_ref("H"),
+                        "growth": "assumption:long_term_growth",
+                        "current_price": price_cny_ref,
+                    },
+                    market="H",
+                ),
+            )
+        )
+        fair_range_model, fair_range = _h_fair_range(
+            fair_h,
+            "model:gordon_reverse@H.outputs.fair_value",
+        )
+        planned.append(fair_range_model)
+        return planned, fair_range
+    growth_pct = _assumption(
+        assumptions,
+        "growth_pct",
+        [],
+        "peg",
+    )
+    if (
+        price_cny is not None
+        and eps is not None
+        and growth_pct is not None
+    ):
+        planned.append(
+            PlannedModel(
+                definition=get_model("peg"),
+                inputs=ModelInputs(
+                    values={
+                        "eps": float(eps["value"]),
+                        "growth_pct": growth_pct,
+                        "current_price": price_cny,
+                    },
+                    refs={
+                        "eps": str(eps["fact_id"]),
+                        "growth_pct": "assumption:growth_pct",
+                        "current_price": price_cny_ref,
+                    },
+                    market="H",
+                ),
+            )
+        )
+    return planned, None
+
+
+def _h_fair_range(
+    fair_value_cny: float,
+    source_ref: str,
+) -> tuple[
+    PlannedModel,
+    tuple[dict[str, str], dict[str, float]],
+]:
+    planned = PlannedModel(
+        definition=get_model("fair_value_range"),
+        inputs=ModelInputs(
+            values={"fair_value": fair_value_cny},
+            refs={"fair_value": source_ref},
+            market="H",
+        ),
+    )
+    return (
+        planned,
+        (
+            {
+                key: f"model:fair_value_range@H.outputs.{key}"
+                for key in (
+                    "fair_price_low",
+                    "fair_price_mid",
+                    "fair_price_high",
+                )
+            },
+            {
+                "fair_price_low": fair_value_cny * 0.85,
+                "fair_price_mid": fair_value_cny,
+                "fair_price_high": fair_value_cny * 1.15,
+            },
+        ),
+    )
+
+
 def _build_pb_roe(
     *,
     packet: dict[str, Any],
@@ -634,7 +780,7 @@ def _build_pb_roe(
     assumptions: dict[str, dict[str, Any]],
     current_price: dict[str, Any] | None,
 ) -> tuple[ModelInputs, list[dict[str, str]]]:
-    del packet, current_price
+    del current_price
     errors: list[dict[str, str]] = []
     roe = _newest_fact(
         facts,
@@ -645,7 +791,8 @@ def _build_pb_roe(
     ) or _newest_fact(facts, ("roe_weighted_ytd", "roe_weighted"))
     bps = _first_fact(facts, ("book_value_per_share",))
     growth = _assumption(assumptions, "long_term_growth", errors, "pb_roe")
-    required = _required_return_for_market(assumptions, "A")
+    analysis_market = _analysis_market(packet)
+    required = _required_return_for_market(assumptions, analysis_market)
     if roe is None:
         errors.append(
             _error("pb_roe", "roe", "missing ROE fact in packet")
@@ -667,7 +814,7 @@ def _build_pb_roe(
     refs = {
         "roe": roe["fact_id"] if roe is not None else "",
         "growth": "assumption:long_term_growth",
-        "required_return": _required_return_ref("A"),
+        "required_return": _required_return_ref(analysis_market),
         "book_value_per_share": bps["fact_id"] if bps is not None else "",
     }
     return _inputs(values, refs, errors, "pb_roe"), errors
@@ -774,7 +921,6 @@ def _build_gordon(
     assumptions: dict[str, dict[str, Any]],
     current_price: dict[str, Any] | None,
 ) -> tuple[ModelInputs, list[dict[str, str]]]:
-    del packet
     errors: list[dict[str, str]] = []
     dividend = _first_fact(
         facts,
@@ -797,7 +943,8 @@ def _build_gordon(
         errors.append(
             _error("gordon_reverse", "current_price", "missing current price fact")
         )
-    required = _required_return_for_market(assumptions, "A")
+    analysis_market = _analysis_market(packet)
+    required = _required_return_for_market(assumptions, analysis_market)
     growth = _assumption(
         assumptions,
         "long_term_growth",
@@ -814,7 +961,7 @@ def _build_gordon(
     }
     refs = {
         "dividend_next": dividend["fact_id"] if dividend is not None else "",
-        "required_return": _required_return_ref("A"),
+        "required_return": _required_return_ref(analysis_market),
         "growth": "assumption:long_term_growth",
         "current_price": (
             current_price["fact_id"] if current_price is not None else ""
@@ -999,6 +1146,51 @@ def _required_return_for_market(
             else CONSERVATIVE_H_SHARE_PREMIUM
         )
     return return_a
+
+
+def _analysis_market(packet: dict[str, Any]) -> str:
+    codes = packet.get("codes")
+    if not isinstance(codes, dict):
+        return "A"
+    for market in ("A", "H", "CN", "US"):
+        if market in codes:
+            return market
+    return "A"
+
+
+def _analysis_current_price(
+    facts: dict[str, dict[str, Any]],
+    *,
+    market: str,
+    convert_h_price: bool,
+) -> tuple[dict[str, Any] | None, PlannedModel | None]:
+    price = _first_fact(facts, (f"quote.price_{market.lower()}",))
+    if price is None or market != "H" or not convert_h_price:
+        return price, None
+    fx = _first_fact(facts, ("macro.hkd_cny",))
+    if fx is None:
+        return None, None
+    fx_value = float(fx["value"])
+    local_price = float(price["value"])
+    conversion = PlannedModel(
+        definition=get_model("local_currency_to_cny"),
+        inputs=ModelInputs(
+            values={
+                "value_local": local_price,
+                "fx_to_cny": fx_value,
+            },
+            refs={
+                "value_local": str(price["fact_id"]),
+                "fx_to_cny": str(fx["fact_id"]),
+            },
+        ),
+    )
+    converted = {
+        **price,
+        "value": local_price * fx_value,
+        "fact_id": "model:local_currency_to_cny.outputs.value_cny",
+    }
+    return converted, conversion
 
 
 def _required_return_a(

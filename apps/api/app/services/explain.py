@@ -15,6 +15,7 @@ from app.services.evidence_text import INTERNAL_REF_PATTERN, EvidenceTextFormatt
 from app.valuation.engine import sha256_json
 from app.valuation.publication import PublicationError, verify_publication_bundle
 from app.valuation.registry import MODEL_REGISTRY
+from app.valuation.type_defaults import ASSUMPTION_POLICY
 
 SKILL_NAME = "valuation-explain"
 SKILL_VERSION = "1.0.0"
@@ -942,21 +943,7 @@ def _build_prompt(
         "model_registry": registry,
         "conversation_context": conversation_context,
         "allowed_tools": ALLOWED_TOOLS,
-        "assumption_policy": {
-            "required_return_a": {
-                "baseline_pct": 11.5,
-                "kind": "保守的制度化市场假设",
-                "derivation": (
-                    "框架为无风险利率、中国股票风险溢价和银行经营风险缓冲；"
-                    "当前系统没有保存 ERP、Beta 等完整逐项精算，不得声称 11.5% "
-                    "是统计验证的行业典型值或严格 CAPM 结果。"
-                ),
-            },
-            "h_share_premium": {
-                "baseline_pct": 1.0,
-                "kind": "H 股相对 A 股的市场溢价假设",
-            },
-        },
+        "assumption_policy": ASSUMPTION_POLICY,
     }
     return (
         "你是面向普通投资者的估值解释助手。只用当前已发布 run 的冻结证据，"

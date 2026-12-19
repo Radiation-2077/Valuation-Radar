@@ -9,6 +9,10 @@ from jsonschema import Draft202012Validator
 
 from app.services.card_contract import CardContractError, validate_v1_2_card
 from app.services.importer import CardValidationError, validate_card
+from app.valuation.model_contract import (
+    MODEL_CARD_MODULES,
+    analysis_models_for_path,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = (
@@ -100,6 +104,36 @@ def test_old_presentation_is_rejected() -> None:
     assert list(_validator().iter_errors(card))
     with pytest.raises(CardValidationError, match="2.0"):
         validate_card(card)
+
+
+def test_card_schema_matches_selectable_models_for_each_stock_path() -> None:
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    allowed_by_path: dict[str, set[str]] = {}
+    for condition in schema["allOf"]:
+        path = (
+            condition.get("if", {})
+            .get("properties", {})
+            .get("path", {})
+            .get("const")
+        )
+        if not path:
+            continue
+        modules = (
+            condition.get("then", {})
+            .get("properties", {})
+            .get("model_modules", {})
+            .get("items", {})
+            .get("enum")
+        )
+        if modules:
+            allowed_by_path[path] = set(modules)
+
+    for path in ("stable", "cyclical", "financial"):
+        selectable = {
+            MODEL_CARD_MODULES[model_id]
+            for model_id in analysis_models_for_path(path)
+        }
+        assert selectable == allowed_by_path[path]
 
 
 def test_formula_delimiters_are_rejected_in_v2_cards() -> None:

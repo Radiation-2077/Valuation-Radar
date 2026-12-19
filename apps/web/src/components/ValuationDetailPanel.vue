@@ -33,7 +33,7 @@ import {
   requestRevaluation,
 } from "@/api/client";
 import type { ProfileCode } from "@/api/types";
-import AskCodexFloating from "@/components/AskCodexFloating.vue";
+import AskAiFloating from "@/components/AskAiFloating.vue";
 import ReportDetailSections from "@/components/ReportDetailSections.vue";
 import ValuationAssumptionEditor from "@/components/ValuationAssumptionEditor.vue";
 import {
@@ -362,7 +362,7 @@ const valuationRunId = computed(() => query.data.value?.valuation_run_id ?? null
         :valuation-market-id="query.data.value.valuation_market_id"
       />
     </NSpace>
-    <AskCodexFloating
+    <AskAiFloating
       v-if="query.data.value"
       :instrument-id="query.data.value.instrument_id"
       :instrument-name="query.data.value.name"

@@ -52,7 +52,7 @@
 - 单一估值链路：`python -m app.cli valuation run --instrument-id <id> [--supplemental]` 依次生成 packet、judgment、模型、卡片和可重放 bundle；全部校验通过后直接发布并重建排名。
 - 多资产路径：银行、周期、稳定、券商和保险均已接入确定性质量评分、路径模型、A/H 卡片与自动发布；ETF 仍明确阻塞等待成分估值链。
 - A/H 市场级模型：同一模型可按 `A/H` 分别计算，使用当地价格、汇率、EPS、BPS、DPS 和税率，不会跨市场复用数值。
-- 市场级折现率：A 股采用保守 `required_return_a=11.5%` 基线，H 股采用 `required_return_h=12.5%`，其中 `h_share_premium=1.0%`。
+- 市场级折现率：银行 A 股必要回报率下限为 `11.5%`，其他股票路径为 `9.0%`；H 股溢价限定在 `1.0%–2.0%`，默认 `1.0%`，且 `required_return_h=required_return_a+h_share_premium`。
 - 港股历史分位：用未复权 H 股月收盘价、历史 HKD/CNY 和公告日已可见的 BPS 派生 PB 序列，至少 36 个月才计算分位，并保留三路来源快照和完整公式输入。
 - TTM 财务口径：EPS、归母净利润、ROE 和每股现金分红由已披露报表与近 365 天分红事件派生，模型优先使用 TTM 值，避免把季度 YTD 或单次分红当作年度值。
 - 宏观来源：自动采集中国 10Y、美国 10Y、USD/CNY 与 HKD/CNY；成功、重试失败和解析失败均保存 attempt，有响应体时同时保存原始快照，仅复用 10 天时效内的完整值且显式标记 `reused_keys`。
@@ -85,7 +85,6 @@
 |---|---|
 | [Quick Start](docs/QUICKSTART.md) | 从零安装依赖、初始化数据库并启动本地服务 |
 | [依赖说明](docs/DEPENDENCIES.md) | 开发环境版本、锁文件、外部服务与许可证边界 |
-| [可选 Codex Skills](docs/CODEX_SKILLS.md) | 手工离线研究用的可选 Skill，主程序不依赖 |
 | [开发运维](docs/runbook.md) | 本地状态检查、任务处理与数据库迁移 |
 | [系统架构](docs/architecture.md) | 进程、数据边界与 AI 估值任务链路 |
 
@@ -97,7 +96,7 @@
 
 ## Quick Start
 
-基础界面、数据导入、排名和行情刷新需要 Python 3.12、Node.js 22+、pnpm 11.10 和 SQLite。问 AI 和新的估值判断需要在更新中心配置 DeepSeek API Token；项目运行时不需要安装 Codex CLI。
+基础界面、数据导入、排名和行情刷新需要 Python 3.12、Node.js 22+、pnpm 11.10 和 SQLite。问 AI 和估值判断只通过 DeepSeek API，需要在更新中心配置 Token；项目不依赖任何外部模型 CLI。
 
 ```bash
 pnpm run bootstrap
@@ -163,7 +162,6 @@ SQLite 历史估值版本
 
 估值雷达的发展离不开以下个人与项目的支持：
 
-- 感谢 [Codex](https://openai.com/codex/) 在估值流程设计和工程开发中的协作支持。
 - 感谢梁叔叔提供 [DeepSeek](https://www.deepseek.com/) 支持。
 - 感谢 [Vue](https://vuejs.org/) 与 [Naive UI](https://www.naiveui.com/) 提供可靠、易用的前端基础设施。
 

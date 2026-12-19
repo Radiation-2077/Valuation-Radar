@@ -429,8 +429,8 @@ class AnalysisSectionCache(Base):
     invalidation_reason: Mapped[str] = mapped_column(String(300), default="")
 
 
-class AskCodexConversation(Base):
-    __tablename__ = "ask_codex_conversations"
+class AskAiConversation(Base):
+    __tablename__ = "ask_ai_conversations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     instrument_id: Mapped[int] = mapped_column(
@@ -447,18 +447,18 @@ class AskCodexConversation(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
-    messages: Mapped[list[AskCodexMessage]] = relationship(
+    messages: Mapped[list[AskAiMessage]] = relationship(
         back_populates="conversation",
         cascade="all, delete-orphan",
     )
 
 
-class AskCodexMessage(Base):
-    __tablename__ = "ask_codex_messages"
+class AskAiMessage(Base):
+    __tablename__ = "ask_ai_messages"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     conversation_id: Mapped[int] = mapped_column(
-        ForeignKey("ask_codex_conversations.id", ondelete="CASCADE"),
+        ForeignKey("ask_ai_conversations.id", ondelete="CASCADE"),
         index=True,
     )
     role: Mapped[str] = mapped_column(String(20))
@@ -489,7 +489,7 @@ class AskCodexMessage(Base):
     error_code: Mapped[str | None] = mapped_column(String(50))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
-    conversation: Mapped[AskCodexConversation] = relationship(
+    conversation: Mapped[AskAiConversation] = relationship(
         back_populates="messages"
     )
 

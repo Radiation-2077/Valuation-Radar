@@ -8,11 +8,18 @@ from typing import Any
 from app.data.packet.contracts import validate_contract
 from app.valuation.analysis_models import ANALYSIS_MODEL_ASSUMPTIONS
 from app.valuation.engine import sha256_json
+from app.valuation.model_contract import (
+    analysis_models_for_path,
+    model_card_module,
+)
 from app.valuation.tax_policy import (
     INDIVIDUAL_DIVIDEND_TAX_RATE_A,
     INDIVIDUAL_DIVIDEND_TAX_RATE_H,
 )
 from app.valuation.type_defaults import (
+    H_SHARE_PREMIUM_DEFAULT,
+    H_SHARE_PREMIUM_MAX,
+    H_SHARE_PREMIUM_MIN,
     apply_type_default_bounds,
     asset_type_defaults,
 )
@@ -82,7 +89,10 @@ DEFAULT_ASSUMPTION_RANGES = {
     "normalized_margin": (-50.0, 80.0),
     "current_price_a": (0.0, 10_000_000.0),
     "current_price_h": (0.0, 10_000_000.0),
-    "h_share_premium": (-5.0, 10.0),
+    "h_share_premium": (
+        H_SHARE_PREMIUM_MIN,
+        H_SHARE_PREMIUM_MAX,
+    ),
     "pev_low": (0.0, 5.0),
     "pev_mid": (0.0, 5.0),
     "pev_high": (0.0, 5.0),
@@ -101,7 +111,7 @@ DEFAULT_ASSUMPTION_RANGES = {
     "dividend_tax_rate": (0.0, 50.0),
 }
 
-CONSERVATIVE_H_SHARE_PREMIUM = 1.0
+CONSERVATIVE_H_SHARE_PREMIUM = H_SHARE_PREMIUM_DEFAULT
 
 
 class PatchBaseMismatch(ValueError):
@@ -235,6 +245,14 @@ def validate_judgment(
 
     model_ids = validate_analysis_model_selection(judgment)
     for model_id in model_ids:
+        if model_card_module(model_id) is None:
+            raise JudgmentValidationError(
+                f"model {model_id} has no card presentation module"
+            )
+        if model_id not in analysis_models_for_path(selected_path):
+            raise JudgmentValidationError(
+                f"model {model_id} is not supported by {selected_path} card contract"
+            )
         definition = allowed_model_registry.get(model_id)
         if definition is None:
             raise JudgmentValidationError(
@@ -262,6 +280,12 @@ def validate_analysis_model_selection(
         str(item["key"])
         for item in judgment.get("assumptions", [])
     }
+    assumption_values = {
+        str(item["key"]): float(item["value"])
+        for item in judgment.get("assumptions", [])
+        if isinstance(item.get("value"), (int, float))
+        and not isinstance(item.get("value"), bool)
+    }
     for model_id in model_ids:
         if model_id not in ANALYSIS_MODEL_ASSUMPTIONS:
             raise JudgmentValidationError(
@@ -273,7 +297,59 @@ def validate_analysis_model_selection(
                 f"model {model_id} is missing assumptions: "
                 + ", ".join(sorted(missing))
             )
+        _validate_model_assumption_values(
+            model_id,
+            assumption_values,
+        )
     return model_ids
+
+
+def _validate_model_assumption_values(
+    model_id: str,
+    assumptions: dict[str, float],
+) -> None:
+    if model_id == "peg":
+        growth = assumptions.get("growth_pct")
+        if growth is None or growth <= 0:
+            raise JudgmentValidationError(
+                "peg requires growth_pct to be greater than zero"
+            )
+    elif model_id == "pev_sensitivity":
+        _validate_ordered_assumptions(
+            assumptions,
+            ("pev_low", "pev_mid", "pev_high"),
+            model_id=model_id,
+        )
+    elif model_id == "normalized_earnings_pe":
+        _validate_ordered_assumptions(
+            assumptions,
+            ("fair_pe_low", "fair_pe_mid", "fair_pe_high"),
+            model_id=model_id,
+        )
+    if model_id in {"pb_roe", "gordon_reverse"}:
+        growth = assumptions.get("long_term_growth")
+        if growth is not None:
+            for key in ("required_return_a", "required_return_h"):
+                required_return = assumptions.get(key)
+                if required_return is not None and required_return <= growth:
+                    raise JudgmentValidationError(
+                        f"{model_id} requires {key} to exceed long_term_growth"
+                    )
+
+
+def _validate_ordered_assumptions(
+    assumptions: dict[str, float],
+    keys: tuple[str, str, str],
+    *,
+    model_id: str,
+) -> None:
+    low, mid, high = (assumptions.get(key) for key in keys)
+    if low is None or mid is None or high is None:
+        return
+    if not (0 < low <= mid <= high):
+        raise JudgmentValidationError(
+            f"{model_id} requires 0 < {keys[0]} <= {keys[1]} <= {keys[2]}"
+        )
 
 
 def _validate_business_analysis(
@@ -429,6 +505,17 @@ def normalize_required_return_assumptions(
         str(assumption["key"]): assumption
         for assumption in assumptions
     }
+    premium_item = by_key["h_share_premium"]
+    bounded_premium = min(
+        max(float(premium_item["value"]), H_SHARE_PREMIUM_MIN),
+        H_SHARE_PREMIUM_MAX,
+    )
+    if bounded_premium != float(premium_item["value"]):
+        premium_item["value"] = bounded_premium
+        premium_item["reason"] = (
+            str(premium_item.get("reason") or "")
+            + "；H 股风险溢价已按 1.0%–2.0% 口径约束"
+        ).strip("；")
     premium = float(by_key["h_share_premium"]["value"])
     if "required_return_h" not in by_key:
         assumptions.append(

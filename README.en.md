@@ -52,7 +52,7 @@ Valuation Radar is built around long-term value investing: buy good companies at
 - Single valuation chain: `python -m app.cli valuation run --instrument-id <id> [--supplemental]` creates the packet, judgment, models, card, and replayable bundle, then publishes the verified result and rebuilds rankings.
 - Automatic atomic publication: report, run, instrument metadata, and rankings update in one transaction after schema, lineage, trace, and bundle verification; any failure rolls back and marks the bundle orphaned.
 - Market-scoped A/H models: the same model can compute A and H separately from local price, FX, EPS, BPS, DPS, and tax assumptions without cross-market value reuse.
-- Market-specific required returns: use a conservative A-share baseline of `11.5%`, and `12.5%` for H shares with a `1.0%` H-share premium; judgments must use this basis.
+- Market-specific required returns: use an A-share floor of `11.5%` for banks and `9.0%` for other stock paths. The H-share premium is constrained to `1.0%–2.0%` with a `1.0%` default, and `required_return_h=required_return_a+h_share_premium`.
 - H-share history percentile: derive PB from unadjusted monthly closes, historical HKD/CNY, and BPS values visible after their announcement dates; require at least 36 months and retain all three source snapshots plus every formula input.
 - TTM financial basis: derive EPS, parent net profit, ROE, and trailing cash dividends per share from published statements and dividend events in the prior 365 days; models prefer TTM values over quarterly YTD or single-event dividends.
 - Macro sources: collect China 10Y, US10Y, USD/CNY, and HKD/CNY; successes, retry failures, and parse failures retain attempts and response snapshots, while only complete values within the 10-day policy window may be reused and are marked with `reused_keys`.
@@ -86,7 +86,6 @@ Visual styling is centralized in `apps/web/src/theme.ts` and `apps/web/src/style
 |---|---|
 | [Quick Start](docs/en/QUICKSTART.md) | Install dependencies, initialize the database, and start local services from scratch |
 | [Dependencies](docs/en/DEPENDENCIES.md) | Development versions, lockfiles, external services, and license boundaries |
-| [Optional Codex Skills](docs/en/CODEX_SKILLS.md) | Optional skills for manual offline research; not required by the application |
 | [Operations runbook](docs/en/runbook.md) | Local health checks, job handling, and database migrations |
 | [System architecture](docs/en/architecture.md) | Processes, data boundaries, and the AI valuation job pipeline |
 
@@ -97,7 +96,7 @@ Visual styling is centralized in `apps/web/src/theme.ts` and `apps/web/src/style
 
 ## Quick Start
 
-The base UI, data import, rankings, and quote refresh require Python 3.12, Node.js 22+, pnpm 11.10, and SQLite. Ask AI and new valuation judgments require a DeepSeek API token configured in the Update Center. The application runtime does not require the Codex CLI.
+The base UI, data import, rankings, and quote refresh require Python 3.12, Node.js 22+, pnpm 11.10, and SQLite. Ask AI and valuation judgments use only the DeepSeek API and require a token configured in the Update Center. The application has no external model CLI dependency.
 
 ```bash
 pnpm run bootstrap
@@ -163,7 +162,6 @@ Latest quotes only update the current margin of safety and rankings; they never 
 
 Valuation Radar would not be possible without the support of the following people and projects:
 
-- Thanks to [Codex](https://openai.com/codex/) for collaborating on valuation workflow design and software development.
 - Thanks to Uncle Liang for the [DeepSeek](https://www.deepseek.com/) support.
 - Thanks to [Vue](https://vuejs.org/) and [Naive UI](https://www.naiveui.com/) for providing reliable and approachable frontend foundations.
 

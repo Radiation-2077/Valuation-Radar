@@ -39,16 +39,16 @@ import {
 } from "vue";
 
 import {
-  createAskCodexConversation,
-  deleteAskCodexConversation,
-  fetchAskCodexConversation,
-  fetchAskCodexConversations,
-  streamAskCodexMessage,
+  createAskAiConversation,
+  deleteAskAiConversation,
+  fetchAskAiConversation,
+  fetchAskAiConversations,
+  streamAskAiMessage,
 } from "@/api/client";
 import type {
-  AskCodexConversation,
-  AskCodexConversationDetail,
-  AskCodexMessage,
+  AskAiConversation,
+  AskAiConversationDetail,
+  AskAiMessage,
 } from "@/api/types";
 import MarkdownText from "@/components/MarkdownText.vue";
 import { formatDateTime } from "@/lib/format";
@@ -110,8 +110,8 @@ const resizeDirections: ResizeDirection[] = [
 const selectedConversationId = ref<number | null>(null);
 const historyExpanded = ref(false);
 const newConversationMode = ref(false);
-const editTarget = ref<AskCodexMessage | null>(null);
-const deleteConversationTarget = ref<AskCodexConversation | null>(null);
+const editTarget = ref<AskAiMessage | null>(null);
+const deleteConversationTarget = ref<AskAiConversation | null>(null);
 const question = ref("");
 const deepThinking = ref(false);
 const webSearch = ref(false);
@@ -130,11 +130,11 @@ const panelStyle = computed(() => ({
 
 const conversationsQuery = useQuery({
   queryKey: computed(() => [
-    "ask-codex",
+    "ask-ai",
     "conversations",
     props.instrumentId,
   ]),
-  queryFn: () => fetchAskCodexConversations(props.instrumentId),
+  queryFn: () => fetchAskAiConversations(props.instrumentId),
   enabled: computed(
     () => expanded.value && Number.isFinite(props.instrumentId),
   ),
@@ -142,13 +142,13 @@ const conversationsQuery = useQuery({
 
 const detailQuery = useQuery({
   queryKey: computed(() => [
-    "ask-codex",
+    "ask-ai",
     "conversation",
     props.instrumentId,
     selectedConversationId.value,
   ]),
   queryFn: () =>
-    fetchAskCodexConversation(
+    fetchAskAiConversation(
       props.instrumentId,
       selectedConversationId.value ?? 0,
     ),
@@ -188,7 +188,7 @@ const sendMutation = useMutation({
     }
     let conversationId = selectedConversationId.value;
     if (conversationId === null) {
-      const created = await createAskCodexConversation(
+      const created = await createAskAiConversation(
         props.instrumentId,
         props.runId,
         text.slice(0, 30),
@@ -201,8 +201,8 @@ const sendMutation = useMutation({
     streamingDraft.value = "";
     followLatest.value = true;
     streamingStatus.value = "正在检索相关数据、假设与公式…";
-    const streamed: { detail?: AskCodexConversationDetail } = {};
-    await streamAskCodexMessage(
+    const streamed: { detail?: AskAiConversationDetail } = {};
+    await streamAskAiMessage(
       props.instrumentId,
       conversationId,
       {
@@ -237,7 +237,7 @@ const sendMutation = useMutation({
   onSuccess: async (detail) => {
     queryClient.setQueryData(
       [
-        "ask-codex",
+        "ask-ai",
         "conversation",
         props.instrumentId,
         detail.conversation.id,
@@ -255,7 +255,7 @@ const sendMutation = useMutation({
     await nextTick();
     scrollToLatest();
     await queryClient.invalidateQueries({
-      queryKey: ["ask-codex", "conversations", props.instrumentId],
+      queryKey: ["ask-ai", "conversations", props.instrumentId],
     });
   },
   onError: (error: Error) => {
@@ -266,7 +266,7 @@ const sendMutation = useMutation({
     if (selectedConversationId.value !== null) {
       void queryClient.invalidateQueries({
         queryKey: [
-          "ask-codex",
+          "ask-ai",
           "conversation",
           props.instrumentId,
           selectedConversationId.value,
@@ -274,7 +274,7 @@ const sendMutation = useMutation({
       });
     }
     void queryClient.invalidateQueries({
-      queryKey: ["ask-codex", "conversations", props.instrumentId],
+      queryKey: ["ask-ai", "conversations", props.instrumentId],
     });
     message.error(error.message || "AI 问答失败");
   },
@@ -282,14 +282,14 @@ const sendMutation = useMutation({
 
 const deleteMutation = useMutation({
   mutationFn: (conversationId: number) =>
-    deleteAskCodexConversation(props.instrumentId, conversationId),
+    deleteAskAiConversation(props.instrumentId, conversationId),
   onSuccess: async (deleted) => {
     if (selectedConversationId.value === deleted.id) {
       selectedConversationId.value = null;
     }
     deleteConversationTarget.value = null;
     await queryClient.invalidateQueries({
-      queryKey: ["ask-codex", "conversations", props.instrumentId],
+      queryKey: ["ask-ai", "conversations", props.instrumentId],
     });
     message.success("对话已删除");
   },
@@ -333,7 +333,7 @@ function selectConversation(conversationId: number) {
   historyExpanded.value = false;
 }
 
-function requestDeleteConversation(conversation: AskCodexConversation) {
+function requestDeleteConversation(conversation: AskAiConversation) {
   deleteConversationTarget.value = conversation;
 }
 
@@ -348,7 +348,7 @@ function confirmDeleteConversation() {
   }
 }
 
-function startEditMessage(item: AskCodexMessage) {
+function startEditMessage(item: AskAiMessage) {
   if (item.role !== "user" || sendMutation.isPending.value) return;
   editTarget.value = item;
   question.value = blockText(item.content_blocks[0] ?? {});
@@ -623,7 +623,7 @@ function groundingType(
   return "default";
 }
 
-function groundingLabel(item: AskCodexMessage): string {
+function groundingLabel(item: AskAiMessage): string {
   if (item.grounding_status === "fully_grounded") return "证据充分";
   if (item.grounding_status === "partially_grounded") return "部分有据";
   if (item.grounding_status === "blocked") return "证据受限";
@@ -632,12 +632,12 @@ function groundingLabel(item: AskCodexMessage): string {
   return "";
 }
 
-function firstTokenLabel(item: AskCodexMessage): string {
+function firstTokenLabel(item: AskAiMessage): string {
   if (item.first_token_ms == null) return "首字等待 未采样";
   return `首字等待 ${(item.first_token_ms / 1_000).toFixed(2)} 秒`;
 }
 
-function outputSpeedLabel(item: AskCodexMessage): string {
+function outputSpeedLabel(item: AskAiMessage): string {
   if (!item.stream_duration_ms || (item.output_tokens ?? 0) <= 0) {
     return "输出速度 未采样";
   }
@@ -645,7 +645,7 @@ function outputSpeedLabel(item: AskCodexMessage): string {
   return `输出 ${tokensPerSecond.toFixed(1)} tok/s`;
 }
 
-function hasTokenUsage(item: AskCodexMessage): boolean {
+function hasTokenUsage(item: AskAiMessage): boolean {
   return (item.input_tokens ?? 0) > 0 || (item.output_tokens ?? 0) > 0;
 }
 </script>

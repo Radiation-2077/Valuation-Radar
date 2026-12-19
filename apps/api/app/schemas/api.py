@@ -469,12 +469,12 @@ class AssumptionSimulationOut(BaseModel):
     override_sha256: str
 
 
-class AskCodexConversationCreate(BaseModel):
+class AskAiConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     valuation_run_id: str
 
 
-class AskCodexConversationOut(BaseModel):
+class AskAiConversationOut(BaseModel):
     id: int
     instrument_id: int
     title: str
@@ -486,7 +486,7 @@ class AskCodexConversationOut(BaseModel):
     updated_at: datetime
 
 
-class AskCodexMessageOut(BaseModel):
+class AskAiMessageOut(BaseModel):
     id: int
     role: str
     content_blocks: list[dict[str, Any]]
@@ -511,12 +511,12 @@ class AskCodexMessageOut(BaseModel):
     created_at: datetime
 
 
-class AskCodexConversationDetailOut(BaseModel):
-    conversation: AskCodexConversationOut
-    messages: list[AskCodexMessageOut]
+class AskAiConversationDetailOut(BaseModel):
+    conversation: AskAiConversationOut
+    messages: list[AskAiMessageOut]
 
 
-class AskCodexMessageCreate(BaseModel):
+class AskAiMessageCreate(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     valuation_run_id: str
     selected_refs: list[str] = Field(default_factory=list, max_length=20)

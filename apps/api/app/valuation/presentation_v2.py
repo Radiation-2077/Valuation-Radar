@@ -19,6 +19,8 @@ PROVIDER_LABELS = {
     "frankfurter": "Frankfurter",
     "fred": "FRED",
     "chinabond": "中国债券信息网",
+    "china_bond": "中国债券信息网",
+    "us_treasury": "美国财政部",
 }
 
 BANK_QUALITY_DIMENSIONS = (

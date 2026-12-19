@@ -36,6 +36,7 @@ from app.llm.judgment import (
     PatchBaseMismatch,
     apply_judgment_patch,
     normalize_required_return_assumptions,
+    validate_analysis_model_selection,
     validate_judgment,
     validate_patch_evidence,
 )
@@ -237,6 +238,82 @@ def test_non_bank_required_return_uses_nine_percent_floor() -> None:
     }
     assert values["required_return_a"] == 9.0
     assert values["required_return_h"] == 10.0
+
+
+def test_h_share_premium_is_clamped_to_documented_range() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    by_key = {
+        item["key"]: item
+        for item in judgment["assumptions"]
+    }
+    by_key["required_return_a"]["value"] = 11.5
+    by_key["h_share_premium"]["value"] = 0.5
+    by_key["required_return_h"]["value"] = 12.0
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summarize_packet(load_fixture("financial_packet")),
+    )
+    values = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+    assert values["h_share_premium"] == 1.0
+    assert values["required_return_h"] == 12.5
+
+
+def test_analysis_model_validation_rejects_late_failure_inputs() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    judgment["model_selection"] = [
+        {"model_id": "peg", "reason": "test"}
+    ]
+    judgment["assumptions"].append(
+        {
+            "key": "growth_pct",
+            "value": 0.0,
+            "unit": "%/年",
+            "reason": "test",
+            "evidence_refs": ["fact:628"],
+        }
+    )
+    with pytest.raises(
+        JudgmentValidationError,
+        match="growth_pct to be greater than zero",
+    ):
+        validate_analysis_model_selection(judgment)
+
+    judgment["model_selection"] = [
+        {"model_id": "normalized_earnings_pe", "reason": "test"}
+    ]
+    judgment["assumptions"].extend(
+        [
+            {
+                "key": "fair_pe_low",
+                "value": 18.0,
+                "unit": "x",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "fair_pe_mid",
+                "value": 12.0,
+                "unit": "x",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "fair_pe_high",
+                "value": 15.0,
+                "unit": "x",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+        ]
+    )
+    with pytest.raises(
+        JudgmentValidationError,
+        match="fair_pe_low <= fair_pe_mid <= fair_pe_high",
+    ):
+        validate_analysis_model_selection(judgment)
 
 
 def test_type_default_bounds_do_not_depend_on_instrument_identity() -> None:
@@ -990,7 +1067,7 @@ def test_llm_usage_is_persisted_on_ai_run() -> None:
             cached_input_tokens=40,
             output_tokens=20,
         ),
-        model_name="codex",
+        model_name="deepseek-flash",
         model_version="test",
         call_type="judgment",
         affected_sections=["quality", "valuation"],

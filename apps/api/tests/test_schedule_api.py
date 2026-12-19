@@ -447,7 +447,6 @@ def test_job_debug_and_clear_history(
         payload = debug.json()
         assert payload["events"][0]["message"] == "DeepSeek 开始分析业务质量与估值假设"
         assert payload["current_action"] == "正在执行数据卡完整性校验"
-        assert "Codex" not in debug.text
         assert any(
             item["message"] == "DeepSeek API 请求已发送 · POST /chat/completions · deepseek-flash"
             for item in payload["ai_events"]

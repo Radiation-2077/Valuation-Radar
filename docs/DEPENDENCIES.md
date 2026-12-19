@@ -15,14 +15,14 @@
 | 项目 | 建议版本 | 用途 | 是否必需 |
 |---|---|---|---|
 | Linux / macOS | 近期版本；Windows 建议 WSL2 | 开发环境 | 是 |
-| Python | 3.12+ | API、worker、scheduler、Skill 校验脚本 | 是 |
+| Python | 3.12+ | API、worker 和 scheduler | 是 |
 | Node.js | 22+，推荐 22 LTS | 开发生成、测试与构建 Vue 前端 | 是 |
 | pnpm | 11.10.0 | 前端工作区安装与构建 | 是 |
 | SQLite | Python 内置 SQLite 3 | 运行时数据库 | 是 |
 | `sqlite3` CLI | 发行版提供的近期版本 | 人工查看或备份本地数据库 | 可选 |
 | DeepSeek API Token | 官方 Chat Completions API 凭证 | 估值判断、问 AI、深度思考和联网搜索 | 是 |
 
-当前开发基线已验证 Python 3.12.3、Node.js 24.14.0 和 pnpm 11.10.0。项目运行时不要求安装 Codex CLI；`.codex/skills/` 仅保留给手工离线研究使用，应用代码不会执行它。
+当前开发基线已验证 Python 3.12.3、Node.js 24.14.0 和 pnpm 11.10.0。项目的模型能力只通过 DeepSeek API 获取，不依赖外部模型 CLI。
 
 DeepSeek API 使用前应确认账户有余额，且所选聊天模型和估值判断模型均可调用。估值判断还依赖 API 支持标准 Chat Completions JSON mode。
 

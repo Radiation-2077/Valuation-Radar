@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.domain.asset_classification import classify_asset_profile
+
 
 @dataclass(frozen=True)
 class DefaultRange:
@@ -56,6 +58,30 @@ TYPE_DEFAULTS = {
     ),
 }
 
+H_SHARE_PREMIUM_MIN = 1.0
+H_SHARE_PREMIUM_MAX = 2.0
+H_SHARE_PREMIUM_DEFAULT = 1.0
+
+ASSUMPTION_POLICY = {
+    "required_return_a": {
+        "floor_pct_by_asset_type": {
+            code: defaults.required_return_a
+            for code, defaults in TYPE_DEFAULTS.items()
+        },
+        "kind": "按资产类型设置的保守必要回报率下限",
+        "derivation": (
+            "以人民币无风险利率、中国股票风险溢价和资产类型风险缓冲构成；"
+            "当前系统没有保存 ERP、Beta 等完整逐项精算。"
+        ),
+    },
+    "h_share_premium": {
+        "minimum_pct": H_SHARE_PREMIUM_MIN,
+        "maximum_pct": H_SHARE_PREMIUM_MAX,
+        "default_pct": H_SHARE_PREMIUM_DEFAULT,
+        "kind": "H 股相对 A 股的市场溢价假设",
+    },
+}
+
 
 def asset_type_defaults(packet_summary: dict[str, Any]) -> AssetTypeDefaults:
     instrument = packet_summary.get("instrument")
@@ -68,17 +94,13 @@ def asset_type_defaults(packet_summary: dict[str, Any]) -> AssetTypeDefaults:
             first = candidates[0]
             if isinstance(first, dict):
                 path = str(first.get("path") or "")
-    if "银行" in industry:
-        return TYPE_DEFAULTS["bank"]
-    if any(keyword in industry for keyword in ("证券", "券商", "资本市场")):
-        return TYPE_DEFAULTS["broker"]
-    if "保险" in industry:
-        return TYPE_DEFAULTS["insurance"]
-    if path == "cyclical":
-        return TYPE_DEFAULTS["cyclical"]
-    if path == "financial":
-        return TYPE_DEFAULTS["bank"]
-    return TYPE_DEFAULTS["stable"]
+    name = str(instrument.get("name") or "")
+    profile = classify_asset_profile(
+        path=path,
+        industry=industry,
+        name=name,
+    )
+    return TYPE_DEFAULTS.get(profile, TYPE_DEFAULTS["stable"])
 
 
 def apply_type_default_bounds(

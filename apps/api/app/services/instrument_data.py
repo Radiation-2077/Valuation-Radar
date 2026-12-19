@@ -24,6 +24,7 @@ from app.data.macro_sources import refresh_macro_observations
 from app.data.packet.requirements import (
     BUSINESS_EVIDENCE_MAX_AGE_DAYS,
     REQUIRED_BUSINESS_METRIC_CODES,
+    classify_path,
 )
 from app.data.source_policies import FINANCIAL_CROSSCHECK_TOLERANCE_PCT
 from app.data.supplemental_ingest import (
@@ -70,6 +71,7 @@ def refresh_instrument_evidence(
             "message": "没有 A 股或 H 股上市记录，跳过基本面补充采集",
         }
 
+    _sync_instrument_profile(session, instrument)
     sources: list[dict[str, Any]] = []
 
     def run_source(
@@ -178,6 +180,7 @@ def refresh_instrument_evidence(
             limits=settings.business_snapshot_limits,
             extra={"as_of": as_of},
         )
+        _sync_instrument_profile(session, instrument)
         if quality_profile_for("financial", str(instrument.industry or "")) == "bank":
             run_source(
                 "bank_disclosures:A",
@@ -217,6 +220,7 @@ def refresh_instrument_evidence(
             limits=settings.business_snapshot_limits,
             extra={"as_of": as_of},
         )
+        _sync_instrument_profile(session, instrument)
     for listing in listings:
         if listing.market not in {"A", "H"}:
             continue
@@ -300,6 +304,30 @@ def refresh_instrument_evidence(
     }
 
 
+def _sync_instrument_profile(
+    session: Session,
+    instrument: Instrument,
+) -> None:
+    if not instrument.industry:
+        fact = session.scalar(
+            select(FactObservation)
+            .where(
+                FactObservation.instrument_id == instrument.id,
+                FactObservation.metric_code == "company.industry",
+                FactObservation.text_value.is_not(None),
+            )
+            .order_by(
+                FactObservation.period_end.desc(),
+                FactObservation.id.desc(),
+            )
+            .limit(1)
+        )
+        if fact is not None and fact.text_value:
+            instrument.industry = fact.text_value.strip()
+    instrument.path = classify_path(instrument)
+    session.flush()
+
+
 def ensure_business_evidence(
     session: Session,
     *,
@@ -308,6 +336,9 @@ def ensure_business_evidence(
     run_id: str,
     as_of: date,
 ) -> dict[str, Any]:
+    instrument = session.get(Instrument, instrument_id)
+    if instrument is not None:
+        _sync_instrument_profile(session, instrument)
     available = {
         metric_code
         for metric_code, period_end in session.execute(
@@ -409,6 +440,8 @@ def ensure_business_evidence(
             }
         ]
     )
+    if instrument is not None:
+        _sync_instrument_profile(session, instrument)
     return {
         "enabled": True,
         "status": result.status,

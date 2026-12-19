@@ -97,11 +97,7 @@ bootstrap 会隔离 shell 中已有的 `PYTHONPATH` 和 `PYTHONHOME`，避免 RO
 
 未配置 Token 时，问 AI 和需要重新判断的估值任务会直接提示配置错误，不会回退到其他 CLI。
 
-## 5. 可选：Codex Skills
-
-项目运行时不需要 Codex CLI，也不会读取 `.codex/skills/`。该目录仅为手工离线研究保留，安装和使用方式见 [可选 Codex Skills](CODEX_SKILLS.md)。
-
-## 6. 启动开发服务
+## 5. 启动开发服务
 
 ```bash
 pnpm dev

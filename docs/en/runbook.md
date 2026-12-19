@@ -6,7 +6,7 @@
 
 # Operations Runbook
 
-This document covers local development startup, health checks, and common failures. See [Quick Start](QUICKSTART.md) for first-time installation, [Dependencies](DEPENDENCIES.md) for version details, and [Codex Skills](CODEX_SKILLS.md) for optional offline skills.
+This document covers local development startup, health checks, and common failures. See [Quick Start](QUICKSTART.md) for first-time installation and [Dependencies](DEPENDENCIES.md) for version details.
 
 > **Scope:** The project is currently developed and validated primarily for the A-share market and Linux. The commands below primarily target Linux. The AI valuation logic itself is not market-specific, but non-A-share markets and non-Linux environments have not been tested; verify commands such as `date` and SQLite backups for your shell and platform, and use other configurations at your own risk. The project follows a long-term value-investing approach: buy good companies at reasonable or cheap prices and hold them for the long term; it is not intended for short-term speculation.
 

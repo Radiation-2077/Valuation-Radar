@@ -377,6 +377,26 @@ def test_deterministic_card_assembly_is_schema_1_2_and_reuses_section_bytes() ->
     assert canonical_json_bytes(rebuilt_quality) == canonical_json_bytes(quality)
 
 
+def test_single_market_card_does_not_require_unused_us_macro() -> None:
+    packet, _ = _augmented_packet()
+    judgment = _judgment(packet)
+    card = assemble_card(
+        packet=packet,
+        judgment=judgment,
+        model_results=_model_results(),
+        market_sources=_source_refs(),
+        macro_refs={
+            "rf_cny": "fact:rf-cny",
+            "as_of": "fact:rf-cny",
+        },
+        generated_at=CREATED_AT,
+    )
+
+    assert card["macro"]["rf_cny"] == pytest.approx(1.65)
+    assert card["macro"]["as_of"] == "2026-11-27"
+    assert "rf_usd" not in card["macro"]
+
+
 def test_large_negative_safety_margin_ratio_is_converted_to_percent() -> None:
     packet, _ = _augmented_packet()
     judgment = _judgment(packet)
@@ -790,7 +810,7 @@ def _artifacts(
             "calls": [
                 {
                     "call_type": "judgment",
-                    "model_name": "codex",
+                    "model_name": "deepseek-flash",
                     "model_version": "test",
                     "prompt_sha256": "sha256:test-prompt",
                     "input_tokens": 120,
@@ -1265,11 +1285,11 @@ class FakeDeepSeekChatExecutor:
         )
 
 
-def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
+def test_ask_ai_binds_conversation_messages_and_context_to_instrument_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'ask-codex.db'}")
+    engine = create_engine(f"sqlite:///{tmp_path / 'ask-ai.db'}")
     Base.metadata.create_all(engine)
     settings = Settings(storage_root=tmp_path / "storage")
     packet, snapshot_files = _augmented_packet()
@@ -1309,7 +1329,7 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
     try:
         client = TestClient(fastapi_app)
         created = client.post(
-            "/api/v1/instruments/101/ask-codex/conversations",
+            "/api/v1/instruments/101/ask-ai/conversations",
             json={
                 "title": "合理价格解释",
                 "valuation_run_id": RUN_ID,
@@ -1320,7 +1340,7 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
         conversation_id = conversation["id"]
 
         asked = client.post(
-            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages",
+            f"/api/v1/instruments/101/ask-ai/conversations/{conversation_id}/messages",
             json={
                 "question": "这个合理价格怎么来的？",
                 "valuation_run_id": RUN_ID,
@@ -1341,7 +1361,6 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
         assert "PB-ROE" in detail["messages"][1]["content_blocks"][0]["text"]
         context_dirs = list((settings.storage_root / "explain_runs").iterdir())
         assert len(context_dirs) == 1
-        assert not (context_dirs[0] / ".codex").exists()
 
         with Session(engine) as probe:
             newer_run = ValuationRun(
@@ -1371,7 +1390,7 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
             )
             probe.commit()
         conversations = client.get(
-            "/api/v1/instruments/101/ask-codex/conversations"
+            "/api/v1/instruments/101/ask-ai/conversations"
         ).json()
         assert conversations[0]["version_outdated"] is True
         assert conversations[0]["latest_published_run_id"] == "run:financial-newer"
@@ -1381,23 +1400,23 @@ def test_ask_codex_binds_conversation_messages_and_context_to_instrument_run(
             probe.add(Instrument(id=102, name="另一家公司"))
             probe.commit()
         cross_instrument = client.get(
-            f"/api/v1/instruments/102/ask-codex/conversations/{conversation_id}"
+            f"/api/v1/instruments/102/ask-ai/conversations/{conversation_id}"
         )
         assert cross_instrument.status_code == 404
 
         deleted = client.delete(
-            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}"
+            f"/api/v1/instruments/101/ask-ai/conversations/{conversation_id}"
         )
         assert deleted.status_code == 200
         assert deleted.json()["status"] == "deleted"
         assert client.get(
-            "/api/v1/instruments/101/ask-codex/conversations"
+            "/api/v1/instruments/101/ask-ai/conversations"
         ).json() == []
     finally:
         fastapi_app.dependency_overrides.clear()
 
 
-def test_ask_codex_streams_direct_deepseek_chat_with_frozen_context(
+def test_ask_ai_streams_direct_deepseek_chat_with_frozen_context(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1440,13 +1459,13 @@ def test_ask_codex_streams_direct_deepseek_chat_with_frozen_context(
     try:
         client = TestClient(fastapi_app)
         created = client.post(
-            "/api/v1/instruments/101/ask-codex/conversations",
+            "/api/v1/instruments/101/ask-ai/conversations",
             json={"title": "API 直连", "valuation_run_id": RUN_ID},
         )
         conversation_id = created.json()["id"]
         with client.stream(
             "POST",
-            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages/stream",
+            f"/api/v1/instruments/101/ask-ai/conversations/{conversation_id}/messages/stream",
             json={
                 "question": "合理价格怎么来的？",
                 "valuation_run_id": RUN_ID,
@@ -1465,7 +1484,7 @@ def test_ask_codex_streams_direct_deepseek_chat_with_frozen_context(
         assert "book_value_per_share" in system_prompt
 
         detail = client.get(
-            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}"
+            f"/api/v1/instruments/101/ask-ai/conversations/{conversation_id}"
         ).json()
         assistant = detail["messages"][-1]
         assert assistant["status"] == "completed"
@@ -1476,7 +1495,7 @@ def test_ask_codex_streams_direct_deepseek_chat_with_frozen_context(
         old_user_id = detail["messages"][0]["id"]
         with client.stream(
             "POST",
-            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages/stream",
+            f"/api/v1/instruments/101/ask-ai/conversations/{conversation_id}/messages/stream",
             json={
                 "question": "改问长期增长假设。",
                 "valuation_run_id": RUN_ID,
@@ -1487,7 +1506,7 @@ def test_ask_codex_streams_direct_deepseek_chat_with_frozen_context(
         assert response.status_code == 200
         assert "event: done" in retried_body
         retried = client.get(
-            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}"
+            f"/api/v1/instruments/101/ask-ai/conversations/{conversation_id}"
         ).json()
         assert len(retried["messages"]) == 2
         assert retried["messages"][0]["content_blocks"][0]["text"] == (
@@ -1505,7 +1524,7 @@ def test_ask_codex_streams_direct_deepseek_chat_with_frozen_context(
         fastapi_app.dependency_overrides.clear()
 
 
-def test_ask_codex_requires_deepseek_token(
+def test_ask_ai_requires_deepseek_token(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1550,12 +1569,12 @@ def test_ask_codex_requires_deepseek_token(
     try:
         client = TestClient(fastapi_app)
         created = client.post(
-            "/api/v1/instruments/101/ask-codex/conversations",
+            "/api/v1/instruments/101/ask-ai/conversations",
             json={"title": "无 Token", "valuation_run_id": RUN_ID},
         )
         conversation_id = created.json()["id"]
         response = client.post(
-            f"/api/v1/instruments/101/ask-codex/conversations/{conversation_id}/messages",
+            f"/api/v1/instruments/101/ask-ai/conversations/{conversation_id}/messages",
             json={
                 "question": "合理价格怎么来的？",
                 "valuation_run_id": RUN_ID,

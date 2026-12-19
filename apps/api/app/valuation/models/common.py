@@ -535,6 +535,44 @@ CURRENCY_CONVERT_DEFINITION = ModelDefinition(
 )
 
 
+LOCAL_TO_CNY_FORMULA = _formula(
+    "local_currency_to_cny.v1",
+    r"$V_{CNY}=V_{local}\times CNY/local$",
+    "将当地货币价格按当地货币兑人民币汇率换算为人民币价格。",
+)
+
+
+def _local_to_cny(inputs: ModelInputs) -> ModelCalculation:
+    value_local = _positive(inputs, "value_local")
+    fx_to_cny = _positive(inputs, "fx_to_cny")
+    value_cny = value_local * fx_to_cny
+    return ModelCalculation(
+        outputs={"value_cny": value_cny},
+        nodes=(
+            make_node(
+                LOCAL_TO_CNY_DEFINITION,
+                node_id="fx.value_cny",
+                inputs={
+                    "value_local": _ref(inputs, "value_local"),
+                    "fx_to_cny": _ref(inputs, "fx_to_cny"),
+                },
+                output=value_cny,
+            ),
+        ),
+    )
+
+
+LOCAL_TO_CNY_DEFINITION = ModelDefinition(
+    model_id="local_currency_to_cny",
+    version="1.0.0",
+    paths=frozenset({"stable", "cyclical", "financial", "etf"}),
+    required_inputs=("value_local", "fx_to_cny"),
+    output_keys=("value_cny",),
+    formula=LOCAL_TO_CNY_FORMULA,
+    calculator=_local_to_cny,
+)
+
+
 CURRENCY_CONVERT_RANGE_FORMULA = _formula(
     "currency_convert_range.v1",
     r"$V_{i,local}=\frac{V_{i,CNY}}{CNY/local}$",

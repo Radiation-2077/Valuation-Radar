@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from app.domain.asset_classification import classify_asset_path
+
 MACRO_MAX_AGE_DAYS = 10
 BUSINESS_EVIDENCE_MAX_AGE_DAYS = 550
 
@@ -439,45 +441,12 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
 
 
 def classify_path(instrument: object) -> str:
-    asset_type = str(getattr(instrument, "asset_type", "") or "")
-    if asset_type.lower() == "etf":
-        return "etf"
-    industry = str(getattr(instrument, "industry", "") or "")
-    configured_path = str(getattr(instrument, "path", "") or "")
-    financial_keywords = (
-        "银行",
-        "保险",
-        "金融服务",
+    return classify_asset_path(
+        asset_type=str(getattr(instrument, "asset_type", "") or ""),
+        configured_path=str(getattr(instrument, "path", "") or ""),
+        industry=str(getattr(instrument, "industry", "") or ""),
+        name=str(getattr(instrument, "name", "") or ""),
     )
-    if any(keyword in industry for keyword in financial_keywords):
-        return "financial"
-    cyclical_keywords = (
-        "煤炭",
-        "石油",
-        "化工",
-        "钢铁",
-        "有色",
-        "金属",
-        "建材",
-        "水泥",
-        "玻璃",
-        "航运",
-        "港口",
-        "航空",
-        "房地产",
-        "养殖",
-        "农产品",
-        "造纸",
-        "工程机械",
-        "证券",
-        "券商",
-        "资本市场",
-    )
-    if any(keyword in industry for keyword in cyclical_keywords):
-        return "cyclical"
-    if configured_path in PATH_REQUIREMENTS:
-        return configured_path
-    return "stable"
 
 
 def requirements_for(path: str) -> tuple[MetricRequirement, ...]:

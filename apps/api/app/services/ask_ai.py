@@ -18,8 +18,8 @@ from app.llm.deepseek_chat import (
     build_chat_messages,
 )
 from app.models import (
-    AskCodexConversation,
-    AskCodexMessage,
+    AskAiConversation,
+    AskAiMessage,
     Instrument,
     Listing,
     ValuationReport,
@@ -34,21 +34,21 @@ from app.services.explain import (
 from app.valuation.engine import sha256_json
 
 
-class AskCodexNotFound(LookupError):
+class AskAiNotFound(LookupError):
     pass
 
 
 @dataclass(frozen=True)
-class AskCodexResult:
-    conversation: AskCodexConversation
-    messages: tuple[AskCodexMessage, ...]
+class AskAiResult:
+    conversation: AskAiConversation
+    messages: tuple[AskAiMessage, ...]
 
 
 @dataclass(frozen=True)
-class AskCodexStreamEvent:
+class AskAiStreamEvent:
     kind: str
     text: str = ""
-    result: AskCodexResult | None = None
+    result: AskAiResult | None = None
 
 
 def create_conversation(
@@ -57,17 +57,17 @@ def create_conversation(
     instrument_id: int,
     valuation_run_id: str,
     title: str | None,
-) -> AskCodexConversation:
+) -> AskAiConversation:
     instrument = session.get(Instrument, instrument_id)
     if instrument is None:
-        raise AskCodexNotFound("instrument does not exist")
+        raise AskAiNotFound("instrument does not exist")
     run = _published_run_for_instrument(
         session,
         instrument_id=instrument_id,
         run_id=valuation_run_id,
     )
     now = datetime.now(UTC).replace(tzinfo=None)
-    conversation = AskCodexConversation(
+    conversation = AskAiConversation(
         instrument_id=instrument_id,
         title=(title or f"{instrument.name} · 估值解释")[:120],
         latest_run_id=run.id,
@@ -84,20 +84,20 @@ def list_conversations(
     session: Session,
     *,
     instrument_id: int,
-) -> list[AskCodexConversation]:
+) -> list[AskAiConversation]:
     if session.get(Instrument, instrument_id) is None:
-        raise AskCodexNotFound("instrument does not exist")
+        raise AskAiNotFound("instrument does not exist")
     return list(
         session.scalars(
-            select(AskCodexConversation)
+            select(AskAiConversation)
             .where(
-                AskCodexConversation.instrument_id == instrument_id,
-                AskCodexConversation.status == "active",
-                AskCodexConversation.deleted_at.is_(None),
+                AskAiConversation.instrument_id == instrument_id,
+                AskAiConversation.status == "active",
+                AskAiConversation.deleted_at.is_(None),
             )
             .order_by(
-                AskCodexConversation.updated_at.desc(),
-                AskCodexConversation.id.desc(),
+                AskAiConversation.updated_at.desc(),
+                AskAiConversation.id.desc(),
             )
         ).all()
     )
@@ -108,21 +108,21 @@ def get_conversation(
     *,
     instrument_id: int,
     conversation_id: int,
-) -> AskCodexConversation:
+) -> AskAiConversation:
     conversation = session.scalar(
-        select(AskCodexConversation)
+        select(AskAiConversation)
         .where(
-            AskCodexConversation.id == conversation_id,
-            AskCodexConversation.instrument_id == instrument_id,
+            AskAiConversation.id == conversation_id,
+            AskAiConversation.instrument_id == instrument_id,
         )
-        .options(selectinload(AskCodexConversation.messages))
+        .options(selectinload(AskAiConversation.messages))
     )
     if (
         conversation is None
         or conversation.status != "active"
         or conversation.deleted_at is not None
     ):
-        raise AskCodexNotFound("conversation does not exist")
+        raise AskAiNotFound("conversation does not exist")
     return conversation
 
 
@@ -131,7 +131,7 @@ def delete_conversation(
     *,
     instrument_id: int,
     conversation_id: int,
-) -> AskCodexConversation:
+) -> AskAiConversation:
     conversation = get_conversation(
         session,
         instrument_id=instrument_id,
@@ -157,22 +157,22 @@ def rewind_conversation(
         instrument_id=instrument_id,
         conversation_id=conversation_id,
     )
-    message = session.get(AskCodexMessage, message_id)
+    message = session.get(AskAiMessage, message_id)
     if message is None or message.conversation_id != conversation.id:
-        raise AskCodexNotFound("message does not belong to this conversation")
+        raise AskAiNotFound("message does not belong to this conversation")
     if message.role != "user":
         raise ValueError("only user messages can be regenerated")
     session.execute(
-        delete(AskCodexMessage).where(
-            AskCodexMessage.conversation_id == conversation.id,
-            AskCodexMessage.id >= message_id,
+        delete(AskAiMessage).where(
+            AskAiMessage.conversation_id == conversation.id,
+            AskAiMessage.id >= message_id,
         )
     )
     conversation.updated_at = datetime.now(UTC).replace(tzinfo=None)
     session.commit()
 
 
-def stream_ask_codex_chat(
+def stream_ask_ai_chat(
     session: Session,
     *,
     storage_root: Path,
@@ -186,7 +186,7 @@ def stream_ask_codex_chat(
     deep_thinking: bool = False,
     web_search: bool = False,
     max_input_tokens: int = 16_000,
-) -> Iterator[AskCodexStreamEvent]:
+) -> Iterator[AskAiStreamEvent]:
     request_started = time.monotonic()
     conversation = get_conversation(
         session,
@@ -198,7 +198,7 @@ def stream_ask_codex_chat(
         instrument_id=instrument_id,
         run_id=valuation_run_id,
     )
-    user_message = AskCodexMessage(
+    user_message = AskAiMessage(
         conversation_id=conversation.id,
         role="user",
         content_blocks_json=[{"type": "paragraph", "text": question}],
@@ -261,7 +261,7 @@ def stream_ask_codex_chat(
             )
     except ExplanationBlocked as exc:
         session.rollback()
-        yield AskCodexStreamEvent("error", text=str(exc))
+        yield AskAiStreamEvent("error", text=str(exc))
         return
     answer_parts: list[str] = []
     usage = None
@@ -282,7 +282,7 @@ def stream_ask_codex_chat(
                 usage = chunk.usage
             if chunk.reasoning and not reasoning_status_sent:
                 reasoning_status_sent = True
-                yield AskCodexStreamEvent(
+                yield AskAiStreamEvent(
                     "status",
                     text=(
                         "深度思考中，正在组织论证…"
@@ -300,9 +300,9 @@ def stream_ask_codex_chat(
                 first_token_at = token_at
             last_token_at = token_at
             answer_parts.append(chunk.content)
-            yield AskCodexStreamEvent("delta", text=chunk.content)
+            yield AskAiStreamEvent("delta", text=chunk.content)
     except DeepSeekChatError as exc:
-        assistant = AskCodexMessage(
+        assistant = AskAiMessage(
             conversation_id=conversation.id,
             role="assistant",
             content_blocks_json=[
@@ -332,7 +332,7 @@ def stream_ask_codex_chat(
         conversation.latest_run_id = run.id
         conversation.updated_at = datetime.now(UTC).replace(tzinfo=None)
         session.commit()
-        yield AskCodexStreamEvent("error", text=str(exc))
+        yield AskAiStreamEvent("error", text=str(exc))
         return
 
     if citations:
@@ -341,7 +341,7 @@ def stream_ask_codex_chat(
             for url, title in citations.items()
         )
         answer_parts.append(sources)
-        yield AskCodexStreamEvent("delta", text=sources)
+        yield AskAiStreamEvent("delta", text=sources)
 
     first_token_ms = (
         round((first_token_at - request_started) * 1_000)
@@ -356,7 +356,7 @@ def stream_ask_codex_chat(
     answer = public_explanation_text("".join(answer_parts).strip())
     if not answer:
         error = DeepSeekChatError("DeepSeek 返回了空回答")
-        assistant = AskCodexMessage(
+        assistant = AskAiMessage(
             conversation_id=conversation.id,
             role="assistant",
             content_blocks_json=[
@@ -386,14 +386,14 @@ def stream_ask_codex_chat(
         conversation.latest_run_id = run.id
         conversation.updated_at = datetime.now(UTC).replace(tzinfo=None)
         session.commit()
-        yield AskCodexStreamEvent("error", text=str(error))
+        yield AskAiStreamEvent("error", text=str(error))
         return
 
     input_tokens = usage.input_tokens if usage is not None else int(
         context.manifest["estimated_input_tokens"]
     )
     output_tokens = usage.output_tokens if usage is not None else max(1, len(answer) // 3)
-    assistant = AskCodexMessage(
+    assistant = AskAiMessage(
         conversation_id=conversation.id,
         role="assistant",
         content_blocks_json=[{"type": "paragraph", "text": answer}],
@@ -424,14 +424,14 @@ def stream_ask_codex_chat(
     session.commit()
     stored_messages = list(
         session.scalars(
-            select(AskCodexMessage)
-            .where(AskCodexMessage.conversation_id == conversation.id)
-            .order_by(AskCodexMessage.id)
+            select(AskAiMessage)
+            .where(AskAiMessage.conversation_id == conversation.id)
+            .order_by(AskAiMessage.id)
         ).all()
     )
-    yield AskCodexStreamEvent(
+    yield AskAiStreamEvent(
         "done",
-        result=AskCodexResult(
+        result=AskAiResult(
             conversation=conversation,
             messages=tuple(stored_messages),
         ),
@@ -440,7 +440,7 @@ def stream_ask_codex_chat(
 
 def conversation_payload(
     session: Session,
-    conversation: AskCodexConversation,
+    conversation: AskAiConversation,
 ) -> dict[str, Any]:
     latest_run = (
         session.get(ValuationRun, conversation.latest_run_id)
@@ -479,7 +479,7 @@ def conversation_payload(
 
 def message_payload(
     session: Session,
-    message: AskCodexMessage,
+    message: AskAiMessage,
 ) -> dict[str, Any]:
     run = session.get(ValuationRun, message.valuation_run_id)
     return {
@@ -510,13 +510,13 @@ def message_payload(
 
 def conversation_detail_payload(
     session: Session,
-    conversation: AskCodexConversation,
+    conversation: AskAiConversation,
 ) -> dict[str, Any]:
     messages = list(
         session.scalars(
-            select(AskCodexMessage)
-            .where(AskCodexMessage.conversation_id == conversation.id)
-            .order_by(AskCodexMessage.id)
+            select(AskAiMessage)
+            .where(AskAiMessage.conversation_id == conversation.id)
+            .order_by(AskAiMessage.id)
         ).all()
     )
     return {
@@ -538,14 +538,14 @@ def _published_run_for_instrument(
         select(ValuationRun).where(ValuationRun.run_id == run_id)
     )
     if run is None or run.instrument_id != instrument_id:
-        raise AskCodexNotFound("valuation run does not belong to this instrument")
+        raise AskAiNotFound("valuation run does not belong to this instrument")
     if run.status != "published":
         raise ValueError("only published valuation runs can be explained")
     return run
 
 
 def _conversation_history(
-    messages: list[AskCodexMessage],
+    messages: list[AskAiMessage],
     *,
     excluding_id: int,
 ) -> list[dict[str, Any]]:

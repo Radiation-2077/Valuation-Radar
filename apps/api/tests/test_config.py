@@ -20,7 +20,6 @@ def test_valuation_settings_have_no_legacy_mode_switch() -> None:
     assert settings.deepseek_judgment_max_tokens == 16_384
     assert not hasattr(settings, "valuation_pipeline_mode")
     assert not hasattr(settings, "shadow_llm_enabled")
-    assert not hasattr(settings, "codex_binary")
 
 
 def test_snapshot_and_retry_policy_settings_are_typed() -> None:

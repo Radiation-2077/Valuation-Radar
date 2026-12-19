@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://valuation-radar.local/schemas/value-investing/card-v1.2.schema.json",
   "title": "Valuation Radar value-investing card v1.2",
-  "description": "Canonical structured valuation card shared by Codex output, backend import and Web rendering.",
+  "description": "Canonical structured valuation card shared by AI judgment output, backend import and Web rendering.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -141,8 +141,7 @@
               "enum": [
                 "gordon_reverse",
                 "peg",
-                "dividend_sustainability",
-                "dividend_yield"
+                "pb_roe"
               ]
             }
           }
@@ -166,7 +165,6 @@
             "items": {
               "enum": [
                 "normalized_earnings",
-                "cycle_position",
                 "pb_roe"
               ]
             }
@@ -191,9 +189,7 @@
             "items": {
               "enum": [
                 "pb_roe",
-                "pev_sensitivity",
-                "nbv_quality",
-                "solvency"
+                "pev_sensitivity"
               ]
             }
           }
@@ -226,9 +222,7 @@
           "model_modules": {
             "items": {
               "enum": [
-                "index_percentile",
-                "tracking_quality",
-                "dividend_yield"
+                "index_percentile"
               ]
             }
           }
@@ -256,16 +250,10 @@
       "enum": [
         "gordon_reverse",
         "peg",
-        "dividend_sustainability",
         "normalized_earnings",
-        "cycle_position",
         "pb_roe",
         "pev_sensitivity",
-        "nbv_quality",
-        "solvency",
-        "index_percentile",
-        "tracking_quality",
-        "dividend_yield"
+        "index_percentile"
       ]
     },
     "marketCode": {
@@ -402,9 +390,6 @@
       "additionalProperties": false,
       "required": [
         "rf_cny",
-        "rf_usd",
-        "usd_cny",
-        "hkd_cny",
         "as_of"
       ],
       "properties": {

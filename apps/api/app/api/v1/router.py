@@ -32,11 +32,11 @@ from app.schemas.api import (
     AiCostEstimateOut,
     AiMilestoneOut,
     AiRunDebugOut,
-    AskCodexConversationCreate,
-    AskCodexConversationDetailOut,
-    AskCodexConversationOut,
-    AskCodexMessageCreate,
-    AskCodexMessageOut,
+    AskAiConversationCreate,
+    AskAiConversationDetailOut,
+    AskAiConversationOut,
+    AskAiMessageCreate,
+    AskAiMessageOut,
     AssumptionSimulationOut,
     AssumptionSimulationRequest,
     ClearJobsOut,
@@ -72,8 +72,8 @@ from app.services.ai_settings import (
     public_deepseek_settings,
     save_deepseek_runtime,
 )
-from app.services.ask_codex import (
-    AskCodexNotFound,
+from app.services.ask_ai import (
+    AskAiNotFound,
     conversation_detail_payload,
     conversation_payload,
     create_conversation,
@@ -82,7 +82,7 @@ from app.services.ask_codex import (
     list_conversations,
     message_payload,
     rewind_conversation,
-    stream_ask_codex_chat,
+    stream_ask_ai_chat,
 )
 from app.services.assumption_simulation import simulate_valuation_assumptions
 from app.services.instruments import (
@@ -316,36 +316,36 @@ def valuation_run_detail(
 
 
 @router.get(
-    "/instruments/{instrument_id}/ask-codex/conversations",
-    response_model=list[AskCodexConversationOut],
+    "/instruments/{instrument_id}/ask-ai/conversations",
+    response_model=list[AskAiConversationOut],
 )
-def ask_codex_conversations(
+def ask_ai_conversations(
     instrument_id: int,
     session: SessionDep,
-) -> list[AskCodexConversationOut]:
+) -> list[AskAiConversationOut]:
     try:
         conversations = list_conversations(
             session,
             instrument_id=instrument_id,
         )
-    except AskCodexNotFound as exc:
+    except AskAiNotFound as exc:
         raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
     return [
-        AskCodexConversationOut(**conversation_payload(session, conversation))
+        AskAiConversationOut(**conversation_payload(session, conversation))
         for conversation in conversations
     ]
 
 
 @router.post(
-    "/instruments/{instrument_id}/ask-codex/conversations",
-    response_model=AskCodexConversationOut,
+    "/instruments/{instrument_id}/ask-ai/conversations",
+    response_model=AskAiConversationOut,
     status_code=201,
 )
-def create_ask_codex_conversation(
+def create_ask_ai_conversation(
     instrument_id: int,
-    payload: AskCodexConversationCreate,
+    payload: AskAiConversationCreate,
     session: SessionDep,
-) -> AskCodexConversationOut:
+) -> AskAiConversationOut:
     try:
         conversation = create_conversation(
             session,
@@ -354,50 +354,50 @@ def create_ask_codex_conversation(
             title=payload.title,
         )
         session.commit()
-    except AskCodexNotFound as exc:
+    except AskAiNotFound as exc:
         session.rollback()
         raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
     except ValueError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
-    return AskCodexConversationOut(
+    return AskAiConversationOut(
         **conversation_payload(session, conversation)
     )
 
 
 @router.get(
-    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}",
-    response_model=AskCodexConversationDetailOut,
+    "/instruments/{instrument_id}/ask-ai/conversations/{conversation_id}",
+    response_model=AskAiConversationDetailOut,
 )
-def ask_codex_conversation(
+def ask_ai_conversation(
     instrument_id: int,
     conversation_id: int,
     session: SessionDep,
-) -> AskCodexConversationDetailOut:
+) -> AskAiConversationDetailOut:
     try:
         conversation = get_conversation(
             session,
             instrument_id=instrument_id,
             conversation_id=conversation_id,
         )
-    except AskCodexNotFound as exc:
+    except AskAiNotFound as exc:
         raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
-    return AskCodexConversationDetailOut(
+    return AskAiConversationDetailOut(
         **conversation_detail_payload(session, conversation)
     )
 
 
 @router.post(
-    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}/messages",
-    response_model=AskCodexConversationDetailOut,
+    "/instruments/{instrument_id}/ask-ai/conversations/{conversation_id}/messages",
+    response_model=AskAiConversationDetailOut,
 )
-def send_ask_codex_message(
+def send_ask_ai_message(
     instrument_id: int,
     conversation_id: int,
-    payload: AskCodexMessageCreate,
+    payload: AskAiMessageCreate,
     session: SessionDep,
     chat_executor: ChatExecutorDep,
-) -> AskCodexConversationDetailOut:
+) -> AskAiConversationDetailOut:
     if chat_executor is None:
         raise HTTPException(
             status_code=503,
@@ -414,7 +414,7 @@ def send_ask_codex_message(
                 message_id=payload.retry_from_message_id,
             )
         result = None
-        for event in stream_ask_codex_chat(
+        for event in stream_ask_ai_chat(
             session,
             storage_root=get_settings().storage_root,
             instrument_id=instrument_id,
@@ -442,30 +442,30 @@ def send_ask_codex_message(
                 status_code=502,
                 detail={"message": "DeepSeek 流式响应未完成"},
             )
-    except AskCodexNotFound as exc:
+    except AskAiNotFound as exc:
         session.rollback()
         raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
     except ValueError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail={"message": str(exc)}) from exc
-    return AskCodexConversationDetailOut(
-        conversation=AskCodexConversationOut(
+    return AskAiConversationDetailOut(
+        conversation=AskAiConversationOut(
             **conversation_payload(session, result.conversation)
         ),
         messages=[
-            AskCodexMessageOut(**message_payload(session, item))
+            AskAiMessageOut(**message_payload(session, item))
             for item in result.messages
         ],
     )
 
 
 @router.post(
-    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}/messages/stream",
+    "/instruments/{instrument_id}/ask-ai/conversations/{conversation_id}/messages/stream",
 )
-def stream_ask_codex_message(
+def stream_ask_ai_message(
     instrument_id: int,
     conversation_id: int,
-    payload: AskCodexMessageCreate,
+    payload: AskAiMessageCreate,
     session: SessionDep,
     chat_executor: ChatExecutorDep,
 ) -> StreamingResponse:
@@ -488,7 +488,7 @@ def stream_ask_codex_message(
                     conversation_id=conversation_id,
                     message_id=payload.retry_from_message_id,
                 )
-        except (AskCodexNotFound, ValueError) as exc:
+        except (AskAiNotFound, ValueError) as exc:
             session.rollback()
             yield _sse("error", {"message": str(exc)})
             return
@@ -498,7 +498,7 @@ def stream_ask_codex_message(
         )
         try:
             result = None
-            for event in stream_ask_codex_chat(
+            for event in stream_ask_ai_chat(
                 session,
                 storage_root=get_settings().storage_root,
                 instrument_id=instrument_id,
@@ -523,7 +523,7 @@ def stream_ask_codex_message(
                     return
                 elif event.kind == "done":
                     result = event.result
-        except (AskCodexNotFound, ValueError) as exc:
+        except (AskAiNotFound, ValueError) as exc:
             session.rollback()
             yield _sse("error", {"message": str(exc)})
             return
@@ -533,12 +533,12 @@ def stream_ask_codex_message(
         assistant = result.messages[-1]
         for block in assistant.content_blocks_json:
             yield _sse("block", {"block": block})
-        detail = AskCodexConversationDetailOut(
-            conversation=AskCodexConversationOut(
+        detail = AskAiConversationDetailOut(
+            conversation=AskAiConversationOut(
                 **conversation_payload(session, result.conversation)
             ),
             messages=[
-                AskCodexMessageOut(**message_payload(session, item))
+                AskAiMessageOut(**message_payload(session, item))
                 for item in result.messages
             ],
         )
@@ -555,23 +555,23 @@ def stream_ask_codex_message(
 
 
 @router.delete(
-    "/instruments/{instrument_id}/ask-codex/conversations/{conversation_id}",
-    response_model=AskCodexConversationOut,
+    "/instruments/{instrument_id}/ask-ai/conversations/{conversation_id}",
+    response_model=AskAiConversationOut,
 )
-def delete_ask_codex_conversation(
+def delete_ask_ai_conversation(
     instrument_id: int,
     conversation_id: int,
     session: SessionDep,
-) -> AskCodexConversationOut:
+) -> AskAiConversationOut:
     try:
         conversation = delete_conversation(
             session,
             instrument_id=instrument_id,
             conversation_id=conversation_id,
         )
-    except AskCodexNotFound as exc:
+    except AskAiNotFound as exc:
         raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
-    return AskCodexConversationOut(
+    return AskAiConversationOut(
         **conversation_payload(session, conversation)
     )
 

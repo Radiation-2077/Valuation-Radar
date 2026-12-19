@@ -88,7 +88,7 @@ def test_ai_run_debug_payload_contains_token_and_cny_cost() -> None:
         job_id=1,
         instrument_id=2,
         status="completed",
-        cli_version="codex-test",
+        cli_version="api-test",
         model="deepseek-flash",
         model_name="deepseek-flash",
         prompt_path="",
