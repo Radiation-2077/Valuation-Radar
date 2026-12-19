@@ -12,6 +12,12 @@ You do not need to reorganize every financial statement by hand, and the system 
 
 > **AI forms evidence-based judgments; deterministic programs perform auditable calculations. Every result that enters a ranking answers where the numbers came from, why they were calculated that way, and what changed since the previous run.**
 
+> **Project status: early development.** Features, data coverage, valuation contracts, and the interface are still evolving quickly. The project has not reached a stable release, and contributors are welcome to help improve it.
+
+## Live demo
+
+No installation is required. Open the [Valuation Radar static demo](https://radiation-2077.github.io/Valuation-Radar/) to explore ranking filters, valuation details, assumption simulation, Ask AI, jobs, and the instrument library. The demo uses frozen sample data and does not connect to live market data or DeepSeek.
+
 ## Investment philosophy and intended audience
 
 Valuation Radar advocates **buying good companies at reasonable prices and holding them for the long term**. It helps users understand business quality, earnings power, and valuation levels to identify long-term opportunities with a margin of safety, rather than predicting short-term price moves or chasing market themes.
@@ -83,7 +89,7 @@ Open <http://127.0.0.1:5173>, save your token in **Update Center → DeepSeek AP
 
 | Document | Intended for | Contents |
 |---|---|---|
-| [Static Demo](static_demo/README.md) | Readers who want to explore the interface before deploying | Frontend-only GitHub Pages demo with no backend or external API |
+| [Live Static Demo](https://radiation-2077.github.io/Valuation-Radar/) | Readers who want to explore the interface before deploying | Frontend-only GitHub Pages demo with no backend or external API; build instructions are in [static_demo](static_demo/README.md) |
 | [Deployment Guide](docs/en/deployment.md) | First-time users and operators | Environment setup, one-command installation, DeepSeek configuration, first valuation, backups, upgrades, and troubleshooting |
 | [System Architecture](docs/en/architecture.md) | Readers who want to understand how the product works | Boundary between AI and deterministic software, end-to-end chain, traceability, token efficiency, and consistency |
 | [Decision Tree: From Calibration to Valuation Framework](docs/en/valuation-decision-tree.md) | Readers who want to know why a model is selected | Asset classification, quality profiles, model selection, default assumptions, and blocking rules |
@@ -102,6 +108,24 @@ Open <http://127.0.0.1:5173>, save your token in **Update Center → DeepSeek AP
 The current release focuses on A-share and H-share companies and is primarily tested on Linux. macOS is supported; on Windows, use WSL2. The complete ETF chain for constituents, index history, and NAV premium/discount is still under development, so ETF valuations are explicitly blocked instead of producing unauditable results.
 
 All analysis is for research and learning only. It is not investment advice and does not guarantee returns.
+
+## Join development
+
+Valuation Radar is still in early development. There is substantial work to do across asset coverage, data collection, valuation frameworks, AI judgment, frontend interaction, testing, and documentation.
+
+Contributors interested in value investing, AI valuation, financial data engineering, frontend or backend development, and technical documentation are welcome:
+
+- start with the [Deployment Guide](docs/en/deployment.md) and [System Architecture](docs/en/architecture.md) to run the project locally;
+- use [GitHub Issues](https://github.com/Radiation-2077/Valuation-Radar/issues) to report problems, suggest improvements, or discuss requirements;
+- submit focused Pull Requests with the necessary tests and documentation;
+- help improve data sources, model validation, the ETF data chain, and the user experience.
+
+## Acknowledgements
+
+Valuation Radar would not be possible without the support of the following people and projects:
+
+- Thanks to Uncle Liang for the [DeepSeek](https://www.deepseek.com/) support.
+- Thanks to [Vue](https://vuejs.org/) and [Naive UI](https://www.naiveui.com/) for providing reliable and approachable frontend foundations.
 
 ## License
 
