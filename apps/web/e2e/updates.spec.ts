@@ -37,7 +37,7 @@ test("shows schedule controls and update history", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: /立即刷新行情|已有任务执行中/ }),
   ).toBeVisible();
-  await expect(page.getByRole("heading", { name: "最近任务" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /任务记录/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "清除所有" })).toBeVisible();
 
   const headers = await page
@@ -62,8 +62,9 @@ test("shows schedule controls and update history", async ({ page }) => {
   await revaluationRow.getByRole("button", { name: "查看任务 #1000 详情" }).click();
   const dialog = page.locator(".job-detail-drawer");
   await expect(dialog).toContainText("宁德时代 · 任务 #1000");
-  await expect(page.getByText("任务事件流")).toBeVisible();
-  await expect(page.getByText("模型调用事件")).toBeVisible();
+  await expect(page.getByText("任务事件流")).toHaveCount(0);
+  await expect(page.getByText("模型调用进度")).toHaveCount(0);
+  await expect(page.locator(".job-stage-card")).toBeVisible();
   await expect(page.getByText("AI 当前动作")).toBeVisible();
   await expect(page.getByRole("button", { name: "运行证据" })).toHaveCount(0);
   await expect(page.getByText("估值依据与计算过程", { exact: true })).toBeVisible();
@@ -196,6 +197,51 @@ test("shows ten rows by default and distinguishes initial from revaluation", asy
   await initialRow.scrollIntoViewIfNeeded();
   await expect(initialRow).toContainText("首次估值");
   await expect(revaluationRow).toContainText("重新估值");
+});
+
+test("loads every historical job while keeping the newest rows in view", async ({ page }) => {
+  const jobs = Array.from({ length: 25 }, (_, index) => ({
+    id: 3000 - index,
+    job_type: "valuation_refresh",
+    trigger: "manual",
+    scope: `instrument:${index + 1}`,
+    status: "succeeded",
+    phase: "published",
+    scheduled_for: null,
+    started_at: `2026-10-25T01:${String(index).padStart(2, "0")}:00`,
+    finished_at: `2026-10-25T01:${String(index).padStart(2, "0")}:30`,
+    error: "",
+    details: { instrument: `历史标的 ${index + 1}` },
+    created_at: `2026-10-25T01:${String(index).padStart(2, "0")}:00`,
+  }));
+  await page.route("**/api/v1/jobs?*", (route) => {
+    const url = new URL(route.request().url());
+    const limit = Number(url.searchParams.get("limit") ?? 20);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    return route.fulfill({
+      json: {
+        items: jobs.slice(offset, offset + limit),
+        total: jobs.length,
+        limit,
+        offset,
+      },
+    });
+  });
+
+  await page.goto("/updates");
+
+  await expect(page.getByRole("heading", { name: "任务记录（25）" })).toBeVisible();
+  expect(await page.locator(".jobs-panel tbody .n-data-table-tr").count()).toBe(25);
+  const tableScroller = page.locator(
+    ".jobs-panel .n-data-table-base-table-body .n-scrollbar-container",
+  );
+  const dimensions = await tableScroller.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(dimensions.clientHeight).toBeLessThanOrEqual(480);
+  expect(dimensions.scrollHeight).toBeGreaterThan(dimensions.clientHeight);
+  await expect(page.locator('.jobs-panel tbody tr').first()).toContainText("#3000");
 });
 
 test("shows publications directly without a manual review stage", async ({ page }) => {
@@ -608,9 +654,13 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
   const nextDuration = Number.parseInt((await duration.innerText()).replace(/\D/g, ""), 10);
   expect(nextDuration).toBeGreaterThan(initialDuration);
 
-  const eventStream = page.locator(".debug-events--task");
-  const aiStream = page.locator(".debug-events--ai");
   await expect(page.getByText("AI 当前动作")).toBeVisible();
+  await expect(page.locator(".job-stage-card")).toContainText("执行阶段");
+  await expect(page.locator(".job-stage-item.is-process")).toContainText(
+    "AI 判断",
+  );
+  await expect(page.locator(".job-stage-heading")).toContainText("AI 等待");
+  await expect(page.getByText("模型调用进度", { exact: true })).toHaveCount(0);
   await expect(page.getByText("模型会话", { exact: true })).toHaveCount(0);
   await expect(page.getByText("DeepSeek 用量与费用", { exact: true })).toBeVisible();
   await expect(page.getByText("低谷时段", { exact: true })).toBeVisible();
@@ -639,35 +689,18 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
   await expect(page.getByText("1,500", { exact: true })).toBeVisible();
   await expect(page.getByText("模型实时输出")).toHaveCount(0);
   const refreshButton = page.getByRole("button", { name: "刷新 Debug" });
-  await expect(eventStream).toBeVisible();
-  await expect(aiStream).toBeVisible();
-
-  const before = {
-    events: await eventStream.boundingBox(),
-    ai: await aiStream.boundingBox(),
-    aiCount: await aiStream.locator(".n-timeline-item").count(),
-    firstAi: await aiStream.locator(".n-timeline-item").first().innerText(),
-    button: await refreshButton.boundingBox(),
-    calls: debugCalls,
-  };
-  await expect.poll(() => debugCalls).toBeGreaterThan(before.calls + 1);
-  await expect(aiStream).toContainText(before.firstAi);
-  expect(await aiStream.locator(".n-timeline-item").count()).toBeGreaterThan(
-    before.aiCount,
-  );
-  const after = {
-    events: await eventStream.boundingBox(),
-    ai: await aiStream.boundingBox(),
-    button: await refreshButton.boundingBox(),
-  };
-
+  await expect(refreshButton).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) > 960) {
-    expect(after.events?.y).toBeCloseTo(after.ai?.y ?? 0, 0);
-    expect(after.events?.x ?? 0).toBeLessThan(after.ai?.x ?? 0);
+    const stageTops = await page
+      .locator(".job-stage-item")
+      .evaluateAll((items) =>
+        items.map((item) => Math.round(item.getBoundingClientRect().top)),
+      );
+    expect(new Set(stageTops).size).toBe(1);
   }
-  expect(after.events?.height).toBeCloseTo(before.events?.height ?? 0, 0);
-  expect(after.ai?.height).toBeCloseTo(before.ai?.height ?? 0, 0);
-  expect(after.button?.width).toBeCloseTo(before.button?.width ?? 0, 0);
+  const callsBefore = debugCalls;
+  await expect.poll(() => debugCalls).toBeGreaterThan(callsBefore + 1);
+  await expect(page.locator(".job-stage-heading")).toContainText("AI 等待");
 });
 
 test("creates a manual refresh job without secure-context randomUUID", async ({ page }) => {

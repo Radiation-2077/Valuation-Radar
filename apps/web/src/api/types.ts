@@ -330,6 +330,9 @@ export interface Job {
 
 export interface JobList {
   items: Job[];
+  total?: number;
+  limit?: number;
+  offset?: number;
 }
 
 export interface JobDebugEvent {

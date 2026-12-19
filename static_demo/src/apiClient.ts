@@ -513,11 +513,14 @@ export async function updateDeepSeekSettings(
 }
 
 export async function fetchJobs(): Promise<JobList> {
-  return {
-    items: clone(
-      [...getDemoState().jobs].sort((left, right) => right.id - left.id),
-    ),
-  };
+  const items = clone(
+    [...getDemoState().jobs].sort((left, right) => right.id - left.id),
+  );
+  return { items, total: items.length, limit: items.length, offset: 0 };
+}
+
+export async function fetchAllJobs(): Promise<JobList> {
+  return fetchJobs();
 }
 
 export async function fetchJobDebug(jobId: number): Promise<JobDebug> {

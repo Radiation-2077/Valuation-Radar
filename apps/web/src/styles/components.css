@@ -1018,6 +1018,130 @@
   font-size: 0.72rem;
 }
 
+.job-stage-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--ui-table-surface) 78%, transparent);
+}
+
+.job-stage-heading,
+.job-stage-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.job-stage-heading {
+  justify-content: space-between;
+}
+
+.job-stage-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 8px;
+}
+
+.job-stage-item {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  min-height: 76px;
+  padding: 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ui-table-surface) 82%, transparent);
+}
+
+.job-stage-item.is-wait {
+  opacity: 0.56;
+}
+
+.job-stage-item.is-process {
+  border-color: color-mix(in srgb, var(--ui-accent) 48%, var(--ui-line));
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--ui-accent) 12%, transparent),
+      transparent 62%
+    ),
+    var(--ui-table-surface);
+}
+
+.job-stage-item.is-error {
+  border-color: color-mix(in srgb, var(--ui-red) 52%, var(--ui-line));
+  background: color-mix(in srgb, var(--ui-red) 9%, var(--ui-table-surface));
+}
+
+.job-stage-marker {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid var(--ui-line);
+  border-radius: 50%;
+  color: var(--ui-muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.job-stage-item.is-finish .job-stage-marker {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: #061a14;
+}
+
+.job-stage-item.is-process .job-stage-marker {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent) 16%, transparent);
+  animation: stage-pulse 1.8s ease-in-out infinite;
+}
+
+.job-stage-item.is-error .job-stage-marker {
+  border-color: var(--ui-red);
+  color: var(--ui-red);
+}
+
+.job-stage-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.job-stage-title {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 22px;
+  min-width: 0;
+}
+
+.job-stage-title .n-text {
+  white-space: nowrap;
+}
+
+.job-stage-description {
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+@keyframes stage-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 12%, transparent);
+  }
+
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--ui-accent) 4%, transparent);
+  }
+}
+
 .debug-stream-card {
   height: 100%;
   padding: 16px;
@@ -2339,6 +2463,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .job-stage-item.is-process .job-stage-marker {
+    animation: none;
+  }
+
   .profile-slide-left-enter-active,
   .profile-slide-left-leave-active,
   .profile-slide-right-enter-active,

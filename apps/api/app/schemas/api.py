@@ -300,6 +300,9 @@ class JobCreate(BaseModel):
 
 class JobListOut(BaseModel):
     items: list[JobOut]
+    total: int
+    limit: int
+    offset: int
 
 
 class JobEventOut(BaseModel):

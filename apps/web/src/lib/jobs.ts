@@ -14,6 +14,7 @@ const PHASE_LABELS: Record<string, string> = {
   preparing: "准备任务",
   retrying_data: "重新抓取数据",
   loading_evidence: "更新证据",
+  classifying: "AI 分类",
   building_packet: "构建输入",
   valuing: "分析判断",
   judgment: "AI 判断",

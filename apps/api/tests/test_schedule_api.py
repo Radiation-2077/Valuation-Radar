@@ -67,6 +67,14 @@ def test_schedule_and_manual_job_api(tmp_path: Path) -> None:
         jobs = client.get("/api/v1/jobs")
         assert jobs.status_code == 200
         assert jobs.json()["items"][0]["id"] == created.json()["id"]
+        assert jobs.json()["total"] == 1
+        assert jobs.json()["limit"] == 20
+        assert jobs.json()["offset"] == 0
+
+        second_page = client.get("/api/v1/jobs?limit=1&offset=1")
+        assert second_page.status_code == 200
+        assert second_page.json()["items"] == []
+        assert second_page.json()["total"] == 1
     finally:
         app.dependency_overrides.clear()
 

@@ -39,8 +39,8 @@ import {
   clearJobs,
   createRefreshJob,
   deleteJob,
+  fetchAllJobs,
   fetchDeepSeekSettings,
-  fetchJobs,
   fetchSchedule,
   resumeJob,
   updateDeepSeekSettings,
@@ -75,7 +75,7 @@ const deepSeekQuery = useQuery({
 });
 const jobsQuery = useQuery({
   queryKey: ["jobs"],
-  queryFn: fetchJobs,
+  queryFn: fetchAllJobs,
   refetchInterval: 3_000,
 });
 
@@ -550,8 +550,22 @@ function valuationStepDescriptions(job: Job): string[] {
   const modelIds = Array.isArray(trace.model_ids)
     ? trace.model_ids.filter((item): item is string => typeof item === "string")
     : [];
+  const classification =
+    job.details.classification
+    && typeof job.details.classification === "object"
+    && !Array.isArray(job.details.classification)
+      ? (job.details.classification as Record<string, unknown>)
+      : null;
+  const classificationLabel = {
+    stable: "稳定型",
+    cyclical: "周期型",
+    financial: "金融型",
+    etf: "ETF",
+  }[String(classification?.path || "")];
   return [
-    `${valuationKindLabel(job)} · 读取${typeof instrument === "string" ? instrument : "标的"}的冻结证据`,
+    classificationLabel
+      ? `AI 已判定为${classificationLabel}，并完成${typeof instrument === "string" ? instrument : "标的"}证据准备`
+      : `${valuationKindLabel(job)} · 读取${typeof instrument === "string" ? instrument : "标的"}证据并由 AI 判定路径`,
     trace.judgment_status === "carried_forward"
       ? "证据无实质变化，复用已有判断"
       : trace.judgment_status === "completed"
@@ -628,7 +642,9 @@ function workflowIndex(job: Job): number {
       ? job.details.failed_phase
       : job.phase;
   if (job.job_type === "valuation_refresh") {
-    if (["loading_evidence", "building_packet"].includes(phase)) return 0;
+    if (
+      ["loading_evidence", "classifying", "building_packet"].includes(phase)
+    ) return 0;
     if (["valuing", "judgment"].includes(phase)) return 1;
     if (["calculating", "assembling"].includes(phase)) return 2;
     if (phase === "validating") return 3;
@@ -967,7 +983,7 @@ function confirmDeleteJob() {
       <NCard class="jobs-panel" :bordered="false">
         <NSpace vertical :size="16">
           <NSpace class="card-heading" align="center" justify="space-between">
-            <NH2>最近任务</NH2>
+            <NH2>任务记录（{{ jobs.length }}）</NH2>
             <NSpace align="center">
               <NPopconfirm @positive-click="clearAllJobs">
                 <template #trigger>

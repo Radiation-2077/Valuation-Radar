@@ -725,11 +725,21 @@ def update_deepseek_settings(
 def list_jobs(
     session: SessionDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> JobListOut:
+    total = session.scalar(select(func.count()).select_from(JobRun)) or 0
     jobs = session.scalars(
-        select(JobRun).order_by(JobRun.id.desc()).limit(limit)
+        select(JobRun)
+        .order_by(JobRun.id.desc())
+        .offset(offset)
+        .limit(limit)
     ).all()
-    return JobListOut(items=[_job_out(job, session) for job in jobs])
+    return JobListOut(
+        items=[_job_out(job, session) for job in jobs],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.delete("/jobs", response_model=ClearJobsOut)
@@ -1201,6 +1211,7 @@ def _job_current_action(job: JobRun) -> str:
         "preparing": "正在校验标的与运行约束",
         "retrying_data": "数据不完整，正在自动重新抓取",
         "loading_evidence": "正在读取业务、行情与宏观证据",
+        "classifying": "AI 正在判定估值路径与资产类型",
         "building_packet": "正在构建估值输入包",
         "valuing": "DeepSeek 正在分析业务质量与估值假设",
         "judgment": "DeepSeek 正在生成分析判断",

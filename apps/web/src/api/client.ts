@@ -293,6 +293,24 @@ export async function fetchJobs(): Promise<JobList> {
   return request<JobList>("/api/v1/jobs?limit=20");
 }
 
+export async function fetchAllJobs(): Promise<JobList> {
+  const pageSize = 20;
+  const first = await request<JobList>(`/api/v1/jobs?limit=${pageSize}`);
+  const items = [...first.items];
+  const total = first.total ?? items.length;
+  let offset = items.length;
+  while (offset < total) {
+    const limit = Math.min(100, total - offset);
+    const page = await request<JobList>(
+      `/api/v1/jobs?limit=${limit}&offset=${offset}`,
+    );
+    if (!page.items.length) break;
+    items.push(...page.items);
+    offset += page.items.length;
+  }
+  return { ...first, items, total: Math.max(total, items.length), offset: 0 };
+}
+
 export async function fetchJobDebug(jobId: number): Promise<JobDebug> {
   return request<JobDebug>(`/api/v1/jobs/${jobId}/debug`);
 }
