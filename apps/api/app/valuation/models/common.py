@@ -178,8 +178,10 @@ MAX_DRAWDOWN_FORMULA = _formula(
 
 
 def _max_drawdown(inputs: ModelInputs) -> ModelCalculation:
-    stress_value = _positive(inputs, "stress_value")
+    stress_value = _number(inputs, "stress_value")
     current_price = _positive(inputs, "current_price")
+    if stress_value < 0:
+        raise ValueError("stress_value cannot be negative")
     drawdown = (stress_value - current_price) / current_price * 100
     if drawdown > 0:
         raise ValueError("stress_value must not exceed current_price")
@@ -201,7 +203,7 @@ def _max_drawdown(inputs: ModelInputs) -> ModelCalculation:
 
 MAX_DRAWDOWN_DEFINITION = ModelDefinition(
     model_id="maximum_drawdown",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable", "cyclical", "financial", "etf"}),
     required_inputs=("stress_value", "current_price"),
     output_keys=("max_drawdown_pct",),

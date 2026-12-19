@@ -1171,7 +1171,7 @@ def _conclusion_section(
     fair_high = float(market["fair_high"])
     mid = float(market["fair_mid"])
     first_tier = float(market["position"]["tranches"][0]["price"])
-    discount = (mid - current) / mid * 100
+    discount = float(market["safety_margin_pct"])
     reasons = [
         f"合理中枢 {market['currency']} {mid:.2f}，当前价 {current:.2f}，"
         f"{'低于' if discount >= 0 else '高于'}中枢 {abs(discount):.1f}%。",
@@ -1344,6 +1344,8 @@ def _model_result(
 
 def _fallback_model_id(model_results: list[dict[str, Any]], market: str) -> str:
     preferred = (
+        "distress_recovery",
+        "growth_scenario",
         "pb_roe",
         "pev_sensitivity",
         "normalized_earnings_pe",

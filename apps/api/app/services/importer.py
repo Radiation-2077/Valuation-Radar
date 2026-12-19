@@ -64,14 +64,19 @@ def validate_card(card: dict[str, Any], source_path: Path | None = None) -> None
         low = float(market["fair_low"])
         mid = float(market["fair_mid"])
         high = float(market["fair_high"])
-        if not low <= mid <= high or mid <= 0:
+        if not 0 <= low <= mid <= high:
             raise CardValidationError(f"{label} {market_key[0]} 合理区间顺序错误")
         drawdown = (market.get("downside") or {}).get("max_drawdown_pct")
         if isinstance(drawdown, (int, float)) and drawdown > 0:
             raise CardValidationError(f"{label} {market_key[0]} 最大回撤必须为负数")
         safety_margin = market.get("safety_margin_pct")
         if isinstance(safety_margin, (int, float)):
-            expected = (mid - float(market["price"])) / mid * 100
+            price = float(market["price"])
+            expected = (
+                (mid - price) / mid * 100
+                if mid > 0
+                else (-100.0 if price > 0 else 0.0)
+            )
             if abs(expected - float(safety_margin)) > 0.25:
                 raise CardValidationError(f"{label} {market_key[0]} 安全边际与现价/中枢不一致")
     if analysis_date > date.today():

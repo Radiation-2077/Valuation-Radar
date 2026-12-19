@@ -33,7 +33,7 @@ from app.valuation.models.scenario import (
 )
 from app.valuation.models.stable import GORDON_DEFINITION, PEG_DEFINITION
 
-REGISTRY_VERSION = "1.5.0"
+REGISTRY_VERSION = "1.6.0"
 
 MODEL_REGISTRY: dict[str, ModelDefinition] = {
     definition.model_id: definition

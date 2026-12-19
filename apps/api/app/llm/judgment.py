@@ -728,6 +728,12 @@ def normalize_required_return_assumptions(
         item["value"] = value
         item["unit"] = "%"
         item["reason"] = reason
+    _normalize_distress_recovery_assumptions(
+        assumptions,
+        updated=updated,
+        packet_summary=packet_summary,
+        evidence_refs=evidence_refs,
+    )
     for assumption in assumptions:
         refs = [
             str(ref)
@@ -738,6 +744,163 @@ def normalize_required_return_assumptions(
     updated["assumptions"] = assumptions
     validate_contract("llm_judgment_v1", updated)
     return updated
+
+
+def _normalize_distress_recovery_assumptions(
+    assumptions: list[dict[str, Any]],
+    *,
+    updated: dict[str, Any],
+    packet_summary: dict[str, Any],
+    evidence_refs: list[str],
+) -> None:
+    selected = {
+        str(item.get("model_id") or "")
+        for item in updated.get("model_selection", [])
+        if isinstance(item, dict)
+    }
+    if "distress_recovery" not in selected:
+        return
+    by_key = {
+        str(item.get("key") or ""): item
+        for item in assumptions
+        if isinstance(item, dict)
+    }
+    percentage_markers = (
+        "%",
+        "percent",
+        "percentage",
+        "pct",
+        "百分",
+        "百分点",
+    )
+    fraction_markers = (
+        "decimal",
+        "fraction",
+        "ratio",
+        "小数",
+    )
+
+    def ratio(key: str) -> float | None:
+        item = by_key.get(key)
+        value = item.get("value") if item is not None else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        normalized = float(value)
+        unit = str(item.get("unit") or "").strip().casefold().replace(" ", "")
+        if any(marker in unit for marker in percentage_markers):
+            normalized /= 100.0
+            item["value"] = normalized
+            item["unit"] = "fraction"
+        elif any(marker in unit for marker in fraction_markers):
+            item["unit"] = "fraction"
+        elif normalized > 1.0:
+            normalized /= 100.0
+            item["value"] = normalized
+            item["unit"] = "fraction"
+        elif not unit:
+            item["unit"] = "fraction"
+        return normalized
+
+    def numeric(key: str) -> float | None:
+        item = by_key.get(key)
+        value = item.get("value") if item is not None else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value)
+
+    def ensure(
+        key: str,
+        value: float,
+        *,
+        reason: str,
+        source_key: str | None = None,
+        unit: str | None = None,
+    ) -> None:
+        if key in by_key:
+            return
+        source = by_key.get(source_key) if source_key else None
+        refs = (
+            list(source.get("evidence_refs", []))
+            if source is not None
+            else list(evidence_refs)
+        )
+        by_key[key] = _baseline_assumption(
+            key,
+            value,
+            unit
+            or (
+                "fraction"
+                if "probability" in key
+                else "x"
+            ),
+            reason,
+            refs,
+        )
+        assumptions.append(by_key[key])
+
+    for key in (
+        "survival_probability_low",
+        "survival_probability_mid",
+        "survival_probability_high",
+    ):
+        ratio(key)
+    central_probability = numeric("survival_probability_mid")
+    if central_probability is None:
+        central_probability = ratio("survival_probability")
+        if central_probability is None:
+            central_probability = 0.20
+    central_probability = min(max(central_probability, 0.0), 1.0)
+    ensure(
+        "survival_probability_mid",
+        central_probability,
+        reason="困境回收模型的中间存活概率，优先沿用 LLM 显式假设。",
+        source_key="survival_probability",
+    )
+    ensure(
+        "survival_probability_low",
+        max(0.0, central_probability - 0.15),
+        reason="困境回收模型的保守存活概率，由中间存活概率下调 15 个百分点。",
+        source_key="survival_probability",
+    )
+    ensure(
+        "survival_probability_high",
+        min(1.0, central_probability + 0.15),
+        reason="困境回收模型的乐观存活概率，由中间存活概率上调 15 个百分点。",
+        source_key="survival_probability",
+    )
+    ensure(
+        "going_concern_pb",
+        numeric("going_concern_pb")
+        if numeric("going_concern_pb") is not None
+        else 0.50,
+        reason="困境回收模型的持续经营市净率基线。",
+    )
+    recovery = ratio("liquidation_recovery_pct")
+    if recovery is None:
+        recovery = ratio("liquidation_recovery_rate")
+    ensure(
+        "liquidation_recovery_pct",
+        recovery if recovery is not None else 0.10,
+        reason="困境回收模型的清算回收率，优先沿用 LLM 显式假设。",
+        source_key="liquidation_recovery_rate",
+        unit="fraction",
+    )
+    codes = (
+        packet_summary.get("instrument", {}).get("codes", {})
+        if isinstance(packet_summary.get("instrument"), dict)
+        else {}
+    )
+    if "H" in codes:
+        discount = numeric("distress_discount_h")
+        if discount is None:
+            discount = numeric("h_share_discount")
+        ensure(
+            "distress_discount_h",
+            discount if discount is not None else 10.0,
+            reason="H 股困境回收情景的市场折价，优先沿用 LLM 显式假设。",
+            source_key="h_share_discount",
+            unit="%",
+        )
 
 
 def normalize_evidence_refs(

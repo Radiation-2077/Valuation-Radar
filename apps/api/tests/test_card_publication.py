@@ -432,6 +432,35 @@ def test_large_negative_safety_margin_ratio_is_converted_to_percent() -> None:
     assert card["markets"][0]["safety_margin_pct"] == pytest.approx(-900.0)
 
 
+def test_zero_fair_value_uses_distress_safety_margin() -> None:
+    packet, _ = _augmented_packet()
+    judgment = _judgment(packet)
+    model_results = _model_results()
+    primary = next(
+        result
+        for result in model_results
+        if result["model_id"] == "pev_sensitivity"
+    )
+    primary["outputs"].update(
+        {
+            "fair_price_low": 0.0,
+            "fair_price_mid": 0.0,
+            "fair_price_high": 0.0,
+        }
+    )
+    safety = next(
+        result
+        for result in model_results
+        if result["model_id"] == "safety_margin"
+    )
+    safety["outputs"]["safety_margin"] = -1.0
+
+    card = _build_card(packet, judgment, model_results)
+
+    assert card["markets"][0]["fair_mid"] == 0.0
+    assert card["markets"][0]["safety_margin_pct"] == pytest.approx(-100.0)
+
+
 def test_user_facing_narratives_strip_internal_evidence_refs() -> None:
     packet, _ = _augmented_packet()
     judgment = _judgment(packet)
@@ -586,6 +615,62 @@ def test_bundle_rejects_path_traversal_and_tampering(tmp_path: Path) -> None:
 
     with pytest.raises(PublicationError):
         verify_publication_bundle(publication.path)
+
+
+def test_historical_bundle_verifies_integrity_without_current_contracts(
+    tmp_path: Path,
+) -> None:
+    packet, snapshot_files = _augmented_packet()
+    judgment = _judgment(packet)
+    model_results = _model_results()
+    card = _build_card(packet, judgment, model_results)
+    artifacts = _artifacts(packet, judgment, model_results, card)
+    publication = publish_publication_bundle(
+        output_root=tmp_path / "runs",
+        run_id=RUN_ID,
+        instrument_id=101,
+        analysis_date="2026-11-28",
+        created_at=CREATED_AT,
+        artifacts=artifacts,
+        snapshot_files=snapshot_files,
+    )
+
+    judgment = json.loads(
+        (publication.path / "llm_judgment.json").read_text(encoding="utf-8")
+    )
+    judgment["quality_judgment"]["gate_pass"] = True
+    (publication.path / "llm_judgment.json").write_bytes(
+        canonical_json_bytes(judgment)
+    )
+    card = json.loads(
+        (publication.path / "card.json").read_text(encoding="utf-8")
+    )
+    card.pop("assessment_status", None)
+    (publication.path / "card.json").write_bytes(canonical_json_bytes(card))
+
+    manifest_path = publication.path / BUNDLE_FILENAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for key, filename in (
+        ("llm_judgment", "llm_judgment.json"),
+        ("card", "card.json"),
+    ):
+        content = (publication.path / filename).read_bytes()
+        manifest["files"][key] = {
+            "path": filename,
+            "bytes": len(content),
+            "sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+        }
+    manifest["bundle_sha256"] = bundle_hash(manifest)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+
+    with pytest.raises(PublicationError, match="gate_pass"):
+        verify_publication_bundle(publication.path)
+    verification = verify_publication_bundle(
+        publication.path,
+        validate_current_contracts=False,
+    )
+    assert verification.artifacts["llm_judgment"]["quality_judgment"]["gate_pass"]
+    assert "assessment_status" not in verification.artifacts["card"]
 
 
 def test_bundle_rejects_missing_files_and_incomplete_snapshot_manifest(

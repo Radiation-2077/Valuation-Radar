@@ -162,6 +162,7 @@ def verify_publication_bundle(
     bundle_path: Path,
     *,
     expected_sha256: str | None = None,
+    validate_current_contracts: bool = True,
 ) -> BundleVerification:
     root = _bundle_root(bundle_path)
     bundle_file = root / BUNDLE_FILENAME
@@ -239,7 +240,12 @@ def verify_publication_bundle(
             )
         artifacts[key] = decoded
 
-    _verify_lineage(manifest, artifacts, root)
+    _verify_lineage(
+        manifest,
+        artifacts,
+        root,
+        validate_current_contracts=validate_current_contracts,
+    )
     return BundleVerification(
         path=root,
         bundle_sha256=actual_bundle_hash,
@@ -271,6 +277,8 @@ def _verify_lineage(
     manifest: dict[str, Any],
     artifacts: dict[str, Any],
     root: Path,
+    *,
+    validate_current_contracts: bool,
 ) -> None:
     run_manifest = _object_artifact(artifacts, "run_manifest")
     packet = _object_artifact(artifacts, "valuation_packet")
@@ -281,23 +289,24 @@ def _verify_lineage(
     collection = _object_artifact(artifacts, "collection_result")
     assembly_input = artifacts.get("assembly_input")
     llm_usage = artifacts.get("llm_usage")
-    try:
-        validate_contract("run_manifest_v1", run_manifest)
-        validate_contract("collection_result_v1", collection)
-        validate_contract("valuation_packet_v1", packet)
-        validate_contract("llm_judgment_v1", judgment)
-        validate_contract("calculation_trace_v1", trace)
-        validate_contract("validation_report_v1", validation)
-        validate_v1_2_card(card)
-        if assembly_input is not None:
-            validate_contract("card_assembly_input_v1", assembly_input)
-        if llm_usage is not None:
-            validate_contract("llm_usage_v1", llm_usage)
-    except (PacketContractError, CardContractError) as exc:
-        raise PublicationError(
-            "bundle_artifact_contract_failed",
-            str(exc),
-        ) from exc
+    if validate_current_contracts:
+        try:
+            validate_contract("run_manifest_v1", run_manifest)
+            validate_contract("collection_result_v1", collection)
+            validate_contract("valuation_packet_v1", packet)
+            validate_contract("llm_judgment_v1", judgment)
+            validate_contract("calculation_trace_v1", trace)
+            validate_contract("validation_report_v1", validation)
+            validate_v1_2_card(card)
+            if assembly_input is not None:
+                validate_contract("card_assembly_input_v1", assembly_input)
+            if llm_usage is not None:
+                validate_contract("llm_usage_v1", llm_usage)
+        except (PacketContractError, CardContractError) as exc:
+            raise PublicationError(
+                "bundle_artifact_contract_failed",
+                str(exc),
+            ) from exc
 
     for key, payload in (
         ("run_manifest", run_manifest),
@@ -387,13 +396,14 @@ def _verify_lineage(
                 "bundle_lineage_mismatch",
                 f"model_results[{index}] belongs to another run",
             )
-        try:
-            validate_contract("model_result_v1", result)
-        except PacketContractError as exc:
-            raise PublicationError(
-                "bundle_artifact_contract_failed",
-                f"model_results[{index}]: {exc}",
-            ) from exc
+        if validate_current_contracts:
+            try:
+                validate_contract("model_result_v1", result)
+            except PacketContractError as exc:
+                raise PublicationError(
+                    "bundle_artifact_contract_failed",
+                    f"model_results[{index}]: {exc}",
+                ) from exc
         _verify_model_hashes(result, index)
     trace_models = trace.get("models")
     if not isinstance(trace_models, list):

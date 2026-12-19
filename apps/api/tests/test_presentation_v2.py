@@ -347,6 +347,33 @@ def test_cyclical_section_includes_position_chart_and_metric_cards() -> None:
     assert "evidence_refs" not in section["blocks"][-1]["text"]
 
 
+def test_cyclical_section_supports_distress_recovery_primary_model() -> None:
+    section = _cycle_section(
+        {
+            "industry": "房地产-房地产开发",
+            "path": "cyclical",
+            "cycle_stage": "衰退期",
+            "cycle_position": 20.0,
+        },
+        {"path_decision": {"reason": "负净资产，使用困境回收模型。"}},
+        [
+            {
+                "model_id": "distress_recovery",
+                "market": None,
+                "outputs": {},
+            }
+        ],
+    )
+
+    cards = next(
+        block for block in section["blocks"] if block["type"] == "metric_cards"
+    )
+    valuation_path = next(
+        item for item in cards["items"] if item["label"] == "估值路径"
+    )
+    assert valuation_path["value"] == "困境回收估值"
+
+
 def test_price_chart_bounds_always_include_current_and_fair_range() -> None:
     for current, low, mid, high in (
         (42.78, 43.77, 46.69, 50.02),

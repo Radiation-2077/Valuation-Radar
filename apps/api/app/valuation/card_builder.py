@@ -965,7 +965,10 @@ def _build_market(
     fair_mid = resolved["fair_mid_ref"].value
     fair_high = resolved["fair_high_ref"].value
     safety_margin_pct = _ratio_to_pct(resolved["safety_margin_ref"].value)
-    expected_margin = (fair_mid - price.value) / fair_mid * 100
+    if fair_mid > 0:
+        expected_margin = (fair_mid - price.value) / fair_mid * 100
+    else:
+        expected_margin = -100.0 if price.value > 0 else 0.0
     if abs(expected_margin - safety_margin_pct) > 0.2:
         issues.append(
             AssemblyIssue(

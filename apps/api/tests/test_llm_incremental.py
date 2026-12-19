@@ -793,6 +793,187 @@ def test_incremental_validation_accepts_refs_from_affected_evidence() -> None:
     }
 
 
+def test_distress_assumption_aliases_are_normalized() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    judgment["model_selection"] = [
+        {"model_id": "distress_recovery", "reason": "test"}
+    ]
+    judgment["assumptions"].extend(
+        [
+            {
+                "key": "survival_probability",
+                "value": 45.0,
+                "unit": "%",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "going_concern_pb",
+                "value": 0.4,
+                "unit": "x",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "liquidation_recovery_rate",
+                "value": 30.0,
+                "unit": "%",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+        ]
+    )
+
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summarize_packet(load_fixture("financial_packet")),
+    )
+    values = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+    units = {
+        item["key"]: item["unit"]
+        for item in normalized["assumptions"]
+    }
+
+    assert values["survival_probability_low"] == pytest.approx(0.30)
+    assert values["survival_probability_mid"] == pytest.approx(0.45)
+    assert values["survival_probability_high"] == pytest.approx(0.60)
+    assert values["liquidation_recovery_pct"] == pytest.approx(0.30)
+    assert units["liquidation_recovery_pct"] == "fraction"
+    assert values["going_concern_pb"] == pytest.approx(0.40)
+
+
+def test_distress_canonical_percentages_are_normalized() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    judgment["model_selection"] = [
+        {"model_id": "distress_recovery", "reason": "test"}
+    ]
+    judgment["assumptions"].extend(
+        [
+            {
+                "key": "survival_probability_low",
+                "value": 5.0,
+                "unit": "%",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "survival_probability_mid",
+                "value": 20.0,
+                "unit": "%",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "survival_probability_high",
+                "value": 40.0,
+                "unit": "%",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "going_concern_pb",
+                "value": 0.4,
+                "unit": "x",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "liquidation_recovery_pct",
+                "value": 0.0,
+                "unit": "%",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+        ]
+    )
+
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summarize_packet(load_fixture("financial_packet")),
+    )
+    assumptions = {
+        item["key"]: item
+        for item in normalized["assumptions"]
+    }
+
+    assert assumptions["survival_probability_low"]["value"] == pytest.approx(
+        0.05
+    )
+    assert assumptions["survival_probability_mid"]["value"] == pytest.approx(
+        0.20
+    )
+    assert assumptions["survival_probability_high"]["value"] == pytest.approx(
+        0.40
+    )
+    assert assumptions["liquidation_recovery_pct"]["value"] == pytest.approx(
+        0.0
+    )
+    assert assumptions["liquidation_recovery_pct"]["unit"] == "fraction"
+
+
+def test_distress_canonical_fractions_are_preserved() -> None:
+    judgment = copy.deepcopy(load_fixture("llm_judgment"))
+    judgment["model_selection"] = [
+        {"model_id": "distress_recovery", "reason": "test"}
+    ]
+    judgment["assumptions"].extend(
+        [
+            {
+                "key": "survival_probability_low",
+                "value": 0.05,
+                "unit": "fraction",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "survival_probability_mid",
+                "value": 0.20,
+                "unit": "fraction",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "survival_probability_high",
+                "value": 0.40,
+                "unit": "fraction",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "going_concern_pb",
+                "value": 0.4,
+                "unit": "x",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "liquidation_recovery_pct",
+                "value": 0.0,
+                "unit": "fraction",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+        ]
+    )
+
+    normalized = normalize_required_return_assumptions(
+        judgment,
+        packet_summary=summarize_packet(load_fixture("financial_packet")),
+    )
+    values = {
+        item["key"]: item["value"]
+        for item in normalized["assumptions"]
+    }
+
+    assert values["survival_probability_low"] == pytest.approx(0.05)
+    assert values["survival_probability_mid"] == pytest.approx(0.20)
+    assert values["survival_probability_high"] == pytest.approx(0.40)
+    assert values["liquidation_recovery_pct"] == pytest.approx(0.0)
+
+
 def test_judgment_validation_checks_path_models_ranges_and_refs() -> None:
     packet_summary = summarize_packet(load_fixture("financial_packet"))
     allowed_registry = {

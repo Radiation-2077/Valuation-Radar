@@ -138,9 +138,11 @@ def risk_free_rate(context: SecurityContext) -> float:
 
 
 def effective_margin(context: SecurityContext, current_price: float | None = None) -> float | None:
-    if not context.fair_mid:
+    if context.fair_mid < 0:
         return None
     price = current_price if current_price is not None else context.price
+    if context.fair_mid == 0:
+        return -100.0 if price > 0 else 0.0
     return (context.fair_mid - price) / context.fair_mid * 100
 
 

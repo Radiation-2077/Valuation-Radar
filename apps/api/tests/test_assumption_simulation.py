@@ -8,6 +8,8 @@ import pytest
 
 from app.services.assumption_simulation import (
     _apply_overrides,
+    _backfill_packet_for_simulation,
+    _normalize_frozen_judgment,
     simulation_controls,
 )
 
@@ -16,6 +18,12 @@ FIXTURES = Path(__file__).parent / "fixtures" / "valuation"
 
 def _judgment() -> dict:
     return json.loads((FIXTURES / "llm_judgment.json").read_text(encoding="utf-8"))
+
+
+def _packet() -> dict:
+    return json.loads(
+        (FIXTURES / "financial_packet.json").read_text(encoding="utf-8")
+    )
 
 
 def test_simulation_controls_expose_editable_model_assumptions() -> None:
@@ -96,3 +104,63 @@ def test_override_derives_h_required_return() -> None:
     }
 
     assert values["required_return_h"] == pytest.approx(11.0)
+
+
+def test_frozen_judgment_normalizes_retired_quality_gate() -> None:
+    judgment = copy.deepcopy(_judgment())
+    judgment["model_selection"] = [
+        {"model_id": "gordon_reverse", "reason": "test"},
+        {"model_id": "peg", "reason": "test"},
+    ]
+    judgment["quality_judgment"]["gate_pass"] = True
+    judgment["assumptions"] = [
+        item
+        for item in judgment.get("assumptions", [])
+        if item.get("key") != "target_peg"
+    ]
+
+    normalized = _normalize_frozen_judgment(judgment, _packet())
+    assumptions = {
+        item["key"]: item
+        for item in normalized["assumptions"]
+    }
+
+    assert "gate_pass" not in normalized["quality_judgment"]
+    assert assumptions["target_peg"]["value"] == pytest.approx(1.0)
+    assert assumptions["target_peg"]["unit"] == "x"
+
+
+def test_frozen_packet_backfills_legacy_normalized_eps_fact() -> None:
+    judgment = copy.deepcopy(_judgment())
+    judgment["model_selection"] = [
+        {
+            "model_id": "normalized_earnings_pe",
+            "reason": "历史周期利润正常化",
+        }
+    ]
+    judgment["assumptions"].append(
+        {
+            "key": "normalized_eps",
+            "value": 2.526,
+            "unit": "CNY/share",
+            "reason": "历史冻结运行已提供的正常化 EPS",
+            "evidence_refs": ["fact:eps"],
+        }
+    )
+    packet = _packet()
+    packet["facts"] = [
+        fact
+        for fact in packet["facts"]
+        if fact.get("metric_code") != "normalized_eps_cycle"
+    ]
+
+    backfilled = _backfill_packet_for_simulation(packet, judgment)
+    facts = [
+        fact
+        for fact in backfilled["facts"]
+        if fact.get("metric_code") == "normalized_eps_cycle"
+    ]
+
+    assert len(facts) == 1
+    assert facts[0]["fact_id"] == "fact:simulation-normalized-eps"
+    assert facts[0]["value"] == pytest.approx(2.526)

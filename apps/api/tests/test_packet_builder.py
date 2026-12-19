@@ -283,6 +283,99 @@ def test_stale_quote_blocks_without_packet(tmp_path: Path) -> None:
         validate_contract("collection_result_v1", result.collection_result)
 
 
+def test_stale_optional_metric_is_omitted_instead_of_blocking(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    with session:
+        instrument.path = "cyclical"
+        instrument.industry = "煤炭行业"
+        source_fact = session.scalar(
+            select(FactObservation).where(
+                FactObservation.instrument_id == instrument.id,
+            )
+        )
+        assert source_fact is not None
+        session.add(
+            FactObservation(
+                fact_key="stale-normalized-roe",
+                instrument_id=instrument.id,
+                provider="test",
+                adapter_id="test.cyclical",
+                metric_code="normalized_roe_3y",
+                period_start=date(2023, 1, 1),
+                period_end=date(2024, 12, 31),
+                period_type="annual",
+                frequency="annual",
+                basis="derived",
+                currency="CNY",
+                unit="%",
+                numeric_value=10.0,
+                observed_at=date(2024, 12, 31),
+                available_at=date(2025, 3, 1),
+                available_at_basis="notice_date",
+                source_snapshot_id=source_fact.source_snapshot_id,
+                source_attempt_id=source_fact.source_attempt_id,
+                source_locator="test.normalized_roe_3y",
+                parser_version="1.0.0",
+                quality_status="single_source",
+                metadata_json={},
+            )
+        )
+        session.commit()
+
+        result = build_valuation_packet(
+            session,
+            instrument_id=instrument.id,
+            as_of=AS_OF,
+            run_id="run:stale-optional",
+            storage_root=tmp_path,
+        )
+
+        assert result.status == "accepted"
+        assert result.packet is not None
+        assert not any(
+            issue.metric_code == "normalized_roe_3y"
+            for issue in result.quality.issues
+        )
+        assert any(
+            omission["metric_code"] == "normalized_roe_3y"
+            and "已过期" in omission["reason"]
+            for omission in result.quality.omissions
+        )
+
+
+def test_negative_book_value_builds_packet_without_fake_pb(
+    tmp_path: Path,
+) -> None:
+    session, instrument = create_dataset(tmp_path)
+    with session:
+        bps = session.scalar(
+            select(FactObservation).where(
+                FactObservation.instrument_id == instrument.id,
+                FactObservation.metric_code == "book_value_per_share",
+            )
+        )
+        assert bps is not None
+        bps.numeric_value = -1.0
+        session.commit()
+
+        result = build_valuation_packet(
+            session,
+            instrument_id=instrument.id,
+            as_of=AS_OF,
+            run_id="run:negative-book",
+            storage_root=tmp_path,
+        )
+
+        assert result.status == "accepted"
+        assert result.packet is not None
+        assert not any(
+            metric["metric_code"] == "pb"
+            for metric in result.packet["derived_metrics"]
+        )
+
+
 def test_new_h_listing_is_excluded_while_a_market_still_builds(
     tmp_path: Path,
 ) -> None:

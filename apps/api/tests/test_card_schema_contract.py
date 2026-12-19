@@ -106,6 +106,18 @@ def test_old_presentation_is_rejected() -> None:
         validate_card(card)
 
 
+def test_zero_recovery_range_is_accepted() -> None:
+    card = _card()
+    market = card["markets"][0]
+    market["fair_low"] = 0.0
+    market["fair_mid"] = 0.0
+    market["fair_high"] = 0.0
+    market["safety_margin_pct"] = -100.0
+
+    _validator().validate(card)
+    validate_card(card)
+
+
 def test_card_schema_matches_selectable_models_for_each_stock_path() -> None:
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     allowed_by_path: dict[str, set[str]] = {}

@@ -1199,6 +1199,19 @@ def test_zero_recovery_value_produces_full_downside_margin() -> None:
     )
     assert result["outputs"]["safety_margin"] == pytest.approx(-1.0)
 
+
+def test_zero_stress_value_produces_full_drawdown() -> None:
+    result = run_model(
+        get_model("maximum_drawdown"),
+        ModelInputs(
+            values={"stress_value": 0.0, "current_price": 5.0},
+            refs=refs("stress_value", "current_price"),
+        ),
+        run_id="run:distress",
+    )
+    assert result["outputs"]["max_drawdown_pct"] == pytest.approx(-100.0)
+
+
 def test_financial_etf_and_cross_market_models() -> None:
     pev = run_model(
         get_model("pev_sensitivity"),

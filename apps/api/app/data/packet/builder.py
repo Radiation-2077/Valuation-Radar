@@ -592,9 +592,12 @@ def _derived_metrics(
     )
     if bps is None or quote is None:
         return []
+    book_value_per_share = float(bps.numeric_value or 0)
+    if book_value_per_share <= 0:
+        return []
     value = price_to_book(
         current_price=float(quote["value"]),
-        book_value_per_share=float(bps.numeric_value or 0),
+        book_value_per_share=book_value_per_share,
     )
     input_refs = [f"fact:{bps.id}", quote["fact_id"]]
     output_hash = _sha256(

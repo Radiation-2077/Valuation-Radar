@@ -174,21 +174,48 @@ def evaluate_quality(
                 if fact.quality_status != "single_source"
             ]
         if not latest_facts:
-            issues.append(
-                QualityIssue(
-                    "missing_required_fact",
-                    f"{requirement.metric_code} 的最新期间不符合口径要求",
-                    requirement.metric_code,
-                )
+            message = (
+                f"{requirement.metric_code} 的最新期间不符合口径要求"
             )
+            if requirement.optional:
+                warnings.append(f"可选指标未采用：{message}")
+                omissions.append(
+                    {
+                        "metric_code": requirement.metric_code,
+                        "reason": message,
+                    }
+                )
+            else:
+                issues.append(
+                    QualityIssue(
+                        "missing_required_fact",
+                        message,
+                        requirement.metric_code,
+                    )
+                )
             resolved[requirement.metric_code] = ResolvedMetric(requirement)
             continue
         age_days = max((as_of - latest_period).days, 0)
         if age_days > requirement.max_age_days:
+            message = (
+                f"{requirement.metric_code} 已过期 {age_days} 天"
+            )
+            if requirement.optional:
+                warnings.append(f"可选指标未采用：{message}")
+                omissions.append(
+                    {
+                        "metric_code": requirement.metric_code,
+                        "reason": message,
+                    }
+                )
+                resolved[requirement.metric_code] = ResolvedMetric(
+                    requirement
+                )
+                continue
             issues.append(
                 QualityIssue(
                     "stale_data",
-                    f"{requirement.metric_code} 已过期 {age_days} 天",
+                    message,
                     requirement.metric_code,
                 )
             )

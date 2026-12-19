@@ -11,7 +11,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.llm.judgment import DEFAULT_ASSUMPTION_RANGES
+from app.data.packet.builder import summarize_packet
+from app.llm.judgment import (
+    DEFAULT_ASSUMPTION_RANGES,
+    normalize_required_return_assumptions,
+)
 from app.models import ValuationMarket, ValuationReport, ValuationRun
 from app.services.pipeline import _normalize_stress_assumptions
 from app.services.run_details import resolve_run_bundle_path
@@ -222,6 +226,7 @@ def simulate_valuation_assumptions(
         verification = verify_publication_bundle(
             bundle_path,
             expected_sha256=run.bundle_sha256,
+            validate_current_contracts=False,
         )
     except Exception as exc:
         raise HTTPException(
@@ -229,7 +234,19 @@ def simulate_valuation_assumptions(
             detail={"message": f"冻结运行无法验证：{exc}"},
         ) from exc
     packet = verification.artifacts["valuation_packet"]
-    judgment = copy.deepcopy(verification.artifacts["llm_judgment"])
+    try:
+        judgment = _normalize_frozen_judgment(
+            verification.artifacts["llm_judgment"],
+            packet,
+        )
+        packet = _backfill_packet_for_simulation(packet, judgment)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": f"旧版冻结判断不兼容当前模拟器：{exc}",
+            },
+        ) from exc
     unknown = sorted(set(overrides) - set(EDITABLE_ASSUMPTIONS))
     if unknown:
         raise HTTPException(
@@ -366,6 +383,188 @@ def _apply_overrides(
         required_h["value"] = float(return_a["value"]) + float(premium["value"])
         required_h["reason"] = "由用户设定的 A 股必要回报率加 H 股风险溢价自动推导。"
     judgment["assumptions"] = assumptions
+
+
+def _normalize_frozen_judgment(
+    judgment: dict[str, Any],
+    packet: dict[str, Any],
+) -> dict[str, Any]:
+    normalized = copy.deepcopy(judgment)
+    quality = normalized.get("quality_judgment")
+    if isinstance(quality, dict):
+        quality.pop("gate_pass", None)
+    normalized = normalize_required_return_assumptions(
+        normalized,
+        packet_summary=summarize_packet(packet),
+    )
+    _backfill_model_assumptions(normalized, packet)
+    return _normalize_stress_assumptions(normalized, packet)
+
+
+def _backfill_model_assumptions(
+    judgment: dict[str, Any],
+    packet: dict[str, Any],
+) -> None:
+    assumptions = judgment.setdefault("assumptions", [])
+    by_key = {
+        str(item.get("key") or ""): item
+        for item in assumptions
+        if isinstance(item, dict)
+    }
+
+    def ensure(
+        key: str,
+        value: float,
+        *,
+        unit: str,
+        reason: str,
+        source_key: str | None = None,
+    ) -> None:
+        if key in by_key:
+            return
+        source = by_key.get(source_key) if source_key else None
+        refs = (
+            list(source.get("evidence_refs", []))
+            if source is not None
+            else [
+                str(fact["fact_id"])
+                for fact in packet.get("facts", [])
+                if isinstance(fact, dict)
+                and isinstance(fact.get("fact_id"), str)
+            ][:1]
+        )
+        item = {
+            "key": key,
+            "value": value,
+            "unit": unit,
+            "reason": reason,
+            "evidence_refs": refs,
+        }
+        assumptions.append(item)
+        by_key[key] = item
+
+    model_ids = {
+        str(item.get("model_id") or "")
+        for item in judgment.get("model_selection", [])
+        if isinstance(item, dict)
+    }
+    if "peg" in model_ids:
+        ensure(
+            "target_peg",
+            1.0,
+            unit="x",
+            reason=(
+                "历史冻结运行未记录目标 PEG，模拟回放按 1.0x "
+                "中性基线补全。"
+            ),
+            source_key="growth_pct",
+        )
+    if "H" not in (packet.get("codes") or {}):
+        return
+    if "peg" in model_ids:
+        ensure(
+            "target_peg_h",
+            float(by_key["target_peg"]["value"]),
+            unit="x",
+            reason="沿用历史 A 股目标 PEG 作为 H 股回放基线。",
+            source_key="target_peg",
+        )
+    mappings = {
+        "normalized_earnings_pe": (
+            ("fair_pe_low", "fair_pe_h_low"),
+            ("fair_pe_mid", "fair_pe_h_mid"),
+            ("fair_pe_high", "fair_pe_h_high"),
+        ),
+        "pev_sensitivity": (
+            ("pev_low", "pev_h_low"),
+            ("pev_mid", "pev_h_mid"),
+            ("pev_high", "pev_h_high"),
+        ),
+        "growth_scenario": (
+            ("fair_ps_low", "fair_ps_h_low"),
+            ("fair_ps_mid", "fair_ps_h_mid"),
+            ("fair_ps_high", "fair_ps_h_high"),
+        ),
+    }
+    for model_id, pairs in mappings.items():
+        if model_id not in model_ids:
+            continue
+        for source_key, target_key in pairs:
+            source = by_key.get(source_key)
+            if source is None:
+                continue
+            ensure(
+                target_key,
+                float(source["value"]),
+                unit=str(source.get("unit") or "x"),
+                reason="历史冻结运行未区分 A/H 倍数，沿用原倍数回放。",
+                source_key=source_key,
+            )
+
+
+def _backfill_packet_for_simulation(
+    packet: dict[str, Any],
+    judgment: dict[str, Any],
+) -> dict[str, Any]:
+    model_ids = {
+        str(item.get("model_id") or "")
+        for item in judgment.get("model_selection", [])
+        if isinstance(item, dict)
+    }
+    if "normalized_earnings_pe" not in model_ids:
+        return packet
+    facts = packet.get("facts", [])
+    if any(
+        isinstance(fact, dict)
+        and fact.get("metric_code") == "normalized_eps_cycle"
+        for fact in facts
+    ):
+        return packet
+    normalized_eps = next(
+        (
+            item
+            for item in judgment.get("assumptions", [])
+            if isinstance(item, dict)
+            and item.get("key") == "normalized_eps"
+        ),
+        None,
+    )
+    value = normalized_eps.get("value") if normalized_eps is not None else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return packet
+    template = next(
+        (
+            fact
+            for fact in facts
+            if isinstance(fact, dict)
+            and fact.get("metric_code") == "eps_ttm_deduct_basic"
+        ),
+        None,
+    ) or next(
+        (
+            fact
+            for fact in facts
+            if isinstance(fact, dict)
+            and isinstance(fact.get("value"), (int, float))
+        ),
+        None,
+    )
+    if template is None:
+        return packet
+    updated = copy.deepcopy(packet)
+    fact = copy.deepcopy(template)
+    fact.update(
+        {
+            "fact_id": "fact:simulation-normalized-eps",
+            "metric_code": "normalized_eps_cycle",
+            "value": float(value),
+            "unit": "CNY/share",
+            "period_start": None,
+            "period_type": "annual",
+        }
+    )
+    updated.setdefault("facts", []).append(fact)
+    return updated
 
 
 def _market_result(*, card: dict[str, Any], market: str) -> dict[str, Any]:
