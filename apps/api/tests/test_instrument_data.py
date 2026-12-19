@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -264,3 +265,99 @@ def test_a_plus_h_evidence_queries_both_markets(
     assert ("ingest_eastmoney_financials", "A", "601318") in calls
     assert ("ingest_hk_financials", "H", "02318") in calls
     assert crosschecks == [instrument.id]
+
+
+@pytest.mark.parametrize(
+    ("name", "industry", "path", "expect_bank_disclosures"),
+    [
+        ("贵州茅台", "食品饮料-饮料-白酒", "stable", False),
+        ("测试银行", "银行", "financial", True),
+    ],
+)
+def test_a_share_runs_bank_disclosures_only_for_banks(
+    tmp_path: Path,
+    monkeypatch,
+    name: str,
+    industry: str,
+    path: str,
+    expect_bank_disclosures: bool,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'bank-routing.db'}")
+    Base.metadata.create_all(engine)
+    settings = Settings(storage_root=tmp_path / "storage")
+    calls: list[str] = []
+
+    def source(label: str):
+        def run(*args, **kwargs):
+            calls.append(label)
+            return SimpleNamespace(
+                status="accepted",
+                facts=[],
+                attempt_ids=[1],
+                error_code=None,
+                message=None,
+                reports=[],
+            )
+
+        return run
+
+    for attr, label in (
+        ("ingest_eastmoney_financials", "financials"),
+        ("ingest_eastmoney_business", "business"),
+        ("ingest_eastmoney_bank_disclosures", "bank_disclosures"),
+        ("ingest_eastmoney_dividends", "dividends"),
+        ("ingest_eastmoney_forecasts", "forecasts"),
+        ("ingest_eastmoney_valuation_history", "valuation_history"),
+    ):
+        monkeypatch.setattr(instrument_data, attr, source(label))
+    monkeypatch.setattr(
+        instrument_data,
+        "refresh_macro_observations",
+        lambda *args, **kwargs: SimpleNamespace(
+            issues=[],
+            observations=[],
+            reused_keys=[],
+            attempt_ids=[9],
+        ),
+    )
+    monkeypatch.setattr(
+        instrument_data,
+        "crosscheck_facts",
+        lambda *args, **kwargs: None,
+    )
+
+    with Session(engine) as session:
+        instrument = Instrument(
+            name=name,
+            asset_type="stock",
+            path=path,
+            industry=industry,
+        )
+        session.add(instrument)
+        session.flush()
+        session.add(
+            Listing(
+                instrument_id=instrument.id,
+                market="A",
+                code=(
+                    "600036.SH"
+                    if expect_bank_disclosures
+                    else "600519.SH"
+                ),
+                currency="CNY",
+            )
+        )
+        session.commit()
+
+        result = instrument_data.refresh_instrument_evidence(
+            session,
+            settings=settings,
+            instrument_id=instrument.id,
+            run_id="instrument-data:bank-routing",
+            as_of=date(2026, 12, 7),
+        )
+
+    source_names = {source["source"] for source in result["sources"]}
+    assert result["status"] == "accepted"
+    assert ("bank_disclosures:A" in source_names) is expect_bank_disclosures
+    assert ("bank_disclosures" in calls) is expect_bank_disclosures

@@ -77,5 +77,5 @@ def classify_asset_profile(
     if path == "cyclical":
         return "cyclical"
     if path == "financial":
-        return "bank"
+        return "financial"
     return "stable"

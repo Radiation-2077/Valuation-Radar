@@ -42,6 +42,11 @@ INTERIM_TEXT = """
 本集团2026年第二季度净稳定资金比例季末时点值为141.95%。
 """
 
+INTERIM_WITHOUT_NSFR_TEXT = """
+归属于本行股东的净利润 76,445 74,930 2.02
+风险加权资产（高级法下考虑资本底线要求） 7,928,939 7,540,202 5.16
+"""
+
 ANNUAL_SUMMARY_TEXT = """
 本公司连续两年获评明晟ESG评级最高等级“AAA”级。
 """
@@ -81,6 +86,24 @@ def test_bank_disclosure_normalizer_extracts_reported_bank_metrics() -> None:
     assert values["msci_esg_rating_level"].numeric_value == 3
     assert values["rorwa"].basis == "derived"
     assert all(draft.source_snapshot_id > 0 for draft in drafts)
+
+
+def test_bank_disclosure_interim_without_nsfr_still_extracts_risk_assets() -> None:
+    reports = [
+        _report("interim", date(2026, 6, 30), INTERIM_WITHOUT_NSFR_TEXT),
+    ]
+    drafts = normalize_bank_disclosure_reports(
+        reports,
+        instrument_id=2,
+        snapshot_attempt_by_kind={"interim": (12, 22)},
+    )
+    values = {draft.metric_code: draft for draft in drafts}
+
+    assert values["risk_weighted_assets"].numeric_value == 7_928_939_000_000
+    assert values["rorwa"].numeric_value == pytest.approx(
+        152_890_000_000 / 7_734_570_500_000 * 100
+    )
+    assert "net_stable_funding_ratio" not in values
 
 
 def test_bank_disclosure_adapter_selects_latest_reports_and_pdf_text() -> None:

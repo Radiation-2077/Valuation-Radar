@@ -159,7 +159,7 @@ def _parse_interim(report: BankDisclosureReport) -> list[ParsedMetric]:
             )
         )
 
-        risk_assets = _risk_weighted_assets(text)
+    risk_assets = _risk_weighted_assets(text)
     if risk_assets is not None:
         current, prior = risk_assets
         metrics.append(

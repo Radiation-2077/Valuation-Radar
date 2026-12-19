@@ -75,6 +75,11 @@ def test_non_bank_quality_profiles_have_five_deterministic_dimensions(
     assert quality_profile_for(path, industry) == profile
 
 
+def test_general_financial_path_is_not_assumed_to_be_bank() -> None:
+    assert quality_profile_for("financial", "食品饮料") == "financial"
+    assert quality_profile_for("financial", "银行") == "bank"
+
+
 def test_failed_quality_gate_explains_lowest_dimensions() -> None:
     packet = _packet()
     next(

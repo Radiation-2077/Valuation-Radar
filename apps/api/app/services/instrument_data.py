@@ -181,7 +181,10 @@ def refresh_instrument_evidence(
             extra={"as_of": as_of},
         )
         _sync_instrument_profile(session, instrument)
-        if quality_profile_for("financial", str(instrument.industry or "")) == "bank":
+        if quality_profile_for(
+            instrument.path,
+            str(instrument.industry or ""),
+        ) == "bank":
             run_source(
                 "bank_disclosures:A",
                 ingest_eastmoney_bank_disclosures,
