@@ -59,6 +59,17 @@
         "path": {
           "type": "string"
         },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "stable",
+            "cyclical",
+            "bank",
+            "broker",
+            "insurance",
+            "etf"
+          ]
+        },
         "industry": {
           "type": "string"
         }

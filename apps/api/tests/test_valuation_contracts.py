@@ -22,6 +22,7 @@ SCHEMA_NAMES = {
     "validation_report_v1",
     "llm_task_blocked_v1",
     "llm_task_result_v1",
+    "asset_classification_v1",
     "valuation_packet_v1",
     "valuation_packet_summary_v1",
     "change_set_v1",

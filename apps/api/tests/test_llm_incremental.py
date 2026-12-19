@@ -133,6 +133,34 @@ def test_new_ttm_financial_metric_requires_judgment_refresh() -> None:
     assert "market_valuation_metrics" in change["affected_models"]
 
 
+def test_cycle_normalized_eps_change_requires_judgment_refresh() -> None:
+    previous = load_fixture("financial_packet")
+    current = copy.deepcopy(previous)
+    current["packet_sha256"] = "sha256:packet-cycle-eps"
+    normalized = copy.deepcopy(current["facts"][0])
+    normalized.update(
+        {
+            "fact_id": "fact:normalized-eps-cycle",
+            "metric_code": "normalized_eps_cycle",
+            "period_end": "2026-09-30",
+            "period_type": "annual",
+            "value": 1.93,
+        }
+    )
+    current["facts"].append(normalized)
+
+    change_set = detect_packet_changes(previous, current)
+
+    assert change_set["requires_judgment_llm"] is True
+    change = next(
+        item
+        for item in change_set["changes"]
+        if item["change_type"] == "new_financial_period"
+    )
+    assert "normalized_eps_cycle" in change["affected_metrics"]
+    assert "normalized_earnings_pe" in change["affected_models"]
+
+
 def test_initial_analysis_and_post_model_narrative_flags() -> None:
     packet = load_fixture("financial_packet")
     initial = detect_packet_changes(None, packet)
@@ -508,6 +536,32 @@ def test_judgment_context_excludes_deterministic_card_models() -> None:
     assert "position_tranches" not in context.allowed_model_registry
     assert context.affected_evidence
     assert all(value is not None for value in context.affected_evidence.values())
+
+
+def test_judgment_context_compacts_evidence_storage_metadata() -> None:
+    packet = load_fixture("financial_packet")
+    fact = packet["facts"][0]
+    ref = str(fact["fact_id"])
+    evidence_by_ref = {
+        ref: {
+            **fact,
+            "source_attempt_id": "attempt:1",
+            "source_snapshot_id": "snap:1",
+            "backtest_eligible": False,
+        }
+    }
+
+    context = build_judgment_context(
+        packet_summary=summarize_packet(packet),
+        pre_model_change_set=detect_packet_changes(None, packet),
+        evidence_by_ref=evidence_by_ref,
+        max_input_tokens=8000,
+    )
+
+    assert '"source_attempt_id"' not in context.prompt
+    assert '"source_snapshot_id"' not in context.prompt
+    assert '"backtest_eligible"' not in context.prompt
+    assert context.affected_evidence[ref]["source_attempt_id"] == "attempt:1"
 
 
 def test_selected_analysis_model_requires_its_own_assumptions() -> None:

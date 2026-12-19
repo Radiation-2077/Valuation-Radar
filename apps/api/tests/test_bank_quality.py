@@ -160,13 +160,15 @@ def test_insurance_financial_normalizer_maps_operating_metrics() -> None:
     )
 
 
-def test_cyclical_normalized_eps_uses_annual_median_not_current_eps() -> None:
+def test_cyclical_normalized_eps_applies_cycle_roe_to_latest_book_value() -> None:
     drafts = normalize_financial_rows(
         [
             {
                 "REPORT_DATE": "2025-12-31 00:00:00",
                 "NOTICE_DATE": "2026-03-20 00:00:00",
                 "CURRENCY": "CNY",
+                "ROEKCJQ": 9.0,
+                "ROEJQ": 10.0,
                 "EPSKCJB": 9.0,
                 "EPSJB": 10.0,
             },
@@ -174,6 +176,8 @@ def test_cyclical_normalized_eps_uses_annual_median_not_current_eps() -> None:
                 "REPORT_DATE": "2024-12-31 00:00:00",
                 "NOTICE_DATE": "2025-03-20 00:00:00",
                 "CURRENCY": "CNY",
+                "ROEKCJQ": 2.0,
+                "ROEJQ": 3.0,
                 "EPSKCJB": 2.0,
                 "EPSJB": 2.5,
             },
@@ -181,6 +185,8 @@ def test_cyclical_normalized_eps_uses_annual_median_not_current_eps() -> None:
                 "REPORT_DATE": "2023-12-31 00:00:00",
                 "NOTICE_DATE": "2024-03-20 00:00:00",
                 "CURRENCY": "CNY",
+                "ROEKCJQ": 1.0,
+                "ROEJQ": 2.0,
                 "EPSKCJB": 1.0,
                 "EPSJB": 1.2,
             },
@@ -188,6 +194,7 @@ def test_cyclical_normalized_eps_uses_annual_median_not_current_eps() -> None:
                 "REPORT_DATE": "2026-09-30 00:00:00",
                 "NOTICE_DATE": "2026-10-31 00:00:00",
                 "CURRENCY": "CNY",
+                "BPS": 10.0,
                 "EPSKCJB": 12.0,
             },
         ],
@@ -205,9 +212,11 @@ def test_cyclical_normalized_eps_uses_annual_median_not_current_eps() -> None:
         for draft in drafts
         if draft.metric_code == "normalized_eps_cycle"
     )
-    assert normalized.numeric_value == pytest.approx(2.0)
-    assert normalized.period_end == date(2025, 12, 31)
-    assert normalized.metadata["sample_size"] == 3
+    assert normalized.numeric_value == pytest.approx(0.2)
+    assert normalized.period_end == date(2026, 9, 30)
+    assert normalized.metadata["roe_sample_size"] == 3
+    assert normalized.metadata["cycle_roe_pct"] == pytest.approx(2.0)
+    assert normalized.metadata["latest_bps"] == pytest.approx(10.0)
 
 
 def test_financial_normalizer_derives_revenue_ttm_from_ytd_series() -> None:

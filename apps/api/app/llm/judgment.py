@@ -305,7 +305,9 @@ def validate_assessment_model_fit(
         judgment.get("path_decision", {}).get("path") or ""
     )
     packet_instrument = packet_summary.get("instrument") or {}
-    profile = classify_asset_profile(
+    profile = str(
+        packet_instrument.get("profile") or ""
+    ) or classify_asset_profile(
         path=selected_path,
         industry=str(packet_instrument.get("industry") or ""),
         name=str(packet_instrument.get("name") or ""),
@@ -785,7 +787,9 @@ def _normalize_distress_recovery_assumptions(
 
     def ratio(key: str) -> float | None:
         item = by_key.get(key)
-        value = item.get("value") if item is not None else None
+        if item is None:
+            return None
+        value = item.get("value")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         normalized = float(value)
@@ -871,11 +875,10 @@ def _normalize_distress_recovery_assumptions(
         reason="困境回收模型的乐观存活概率，由中间存活概率上调 15 个百分点。",
         source_key="survival_probability",
     )
+    going_concern_pb = numeric("going_concern_pb")
     ensure(
         "going_concern_pb",
-        numeric("going_concern_pb")
-        if numeric("going_concern_pb") is not None
-        else 0.50,
+        going_concern_pb if going_concern_pb is not None else 0.50,
         reason="困境回收模型的持续经营市净率基线。",
     )
     recovery = ratio("liquidation_recovery_pct")

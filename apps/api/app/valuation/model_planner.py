@@ -1478,7 +1478,9 @@ def _pb_roe_facts(
     candidate_path = (
         packet.get("path_candidates") or [{}]
     )[0].get("path")
-    profile = classify_asset_profile(
+    profile = str(
+        instrument.get("profile") or ""
+    ) or classify_asset_profile(
         path=str(instrument.get("path") or candidate_path or ""),
         industry=str(instrument.get("industry") or ""),
         name=str(instrument.get("name") or ""),

@@ -22,6 +22,8 @@ FINANCIAL_METRICS = {
     "roe_weighted",
     "roe_weighted_ytd",
     "roe_ttm",
+    "normalized_roe_3y",
+    "normalized_eps_cycle",
     "net_profit_ttm",
     "dividend.cash_per_share_ttm",
 }
@@ -42,6 +44,8 @@ METRIC_MODELS = {
     "roe_weighted": ("pb_roe",),
     "roe_weighted_ytd": ("pb_roe",),
     "roe_ttm": ("pb_roe",),
+    "normalized_roe_3y": ("pb_roe",),
+    "normalized_eps_cycle": ("normalized_earnings_pe",),
     "eps_ttm_deduct_basic": (
         "market_valuation_metrics",
         "normalized_earnings_pe",

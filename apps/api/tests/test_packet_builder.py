@@ -46,7 +46,11 @@ from app.models import (
     ValuationRun,
 )
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
-from app.services.pipeline import _normalize_stress_assumptions, run_valuation
+from app.services.pipeline import (
+    _normalize_previous_judgment,
+    _normalize_stress_assumptions,
+    run_valuation,
+)
 from app.services.valuation_errors import ValuationBlocked
 
 EASTMONEY_FIXTURES = Path(__file__).parent / "fixtures" / "eastmoney"
@@ -574,6 +578,17 @@ def test_path_requirements_are_explicit() -> None:
         asset_type="stock",
         industry="电工机械",
     )
+    fuyao = Instrument(
+        name="福耀玻璃",
+        asset_type="stock",
+        industry="汽车零部件",
+        path="cyclical",
+    )
+    building_glass = Instrument(
+        name="玻璃制造公司",
+        asset_type="stock",
+        industry="建材-玻璃制造",
+    )
     assert classify_path(bank) == "financial"
     assert classify_path(broker) == "financial"
     assert classify_path(coal) == "cyclical"
@@ -581,6 +596,8 @@ def test_path_requirements_are_explicit() -> None:
     assert classify_path(explicit_bank) == "financial"
     assert classify_path(explicit_insurer) == "financial"
     assert classify_path(non_insurer_with_pingan_name) == "stable"
+    assert classify_path(fuyao) == "stable"
+    assert classify_path(building_glass) == "cyclical"
     financial_codes = {
         requirement.metric_code for requirement in requirements_for("financial")
     }
@@ -1105,6 +1122,23 @@ def test_market_stress_prices_use_their_own_price_caps() -> None:
     assert assumptions["stress_price_h"] == pytest.approx(
         round(20.18 * 0.8556 * 0.75, 4)
     )
+
+
+def test_previous_judgment_drops_retired_quality_gate() -> None:
+    judgment = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "valuation"
+            / "llm_judgment.json"
+        ).read_text(encoding="utf-8")
+    )
+    judgment["quality_judgment"]["gate_pass"] = True
+
+    normalized = _normalize_previous_judgment(judgment)
+
+    assert normalized is not None
+    assert "gate_pass" not in normalized["quality_judgment"]
 
 
 def test_negative_peg_growth_is_blocked_without_changing_value() -> None:

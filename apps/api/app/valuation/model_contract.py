@@ -46,7 +46,7 @@ def analysis_models_for_packet(
         str(instrument.get("path") or "")
         or next(iter(sorted(candidates)), "")
     )
-    profile = classify_asset_profile(
+    profile = str(instrument.get("profile") or "") or classify_asset_profile(
         path=path,
         industry=str(instrument.get("industry") or ""),
         name=str(instrument.get("name") or ""),

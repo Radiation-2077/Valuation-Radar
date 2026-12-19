@@ -1137,7 +1137,9 @@ def _assessment_risk(
         and normalized_roe - ttm_roe >= 1.0
     ):
         instrument_path = str(instrument.get("path") or "")
-        profile = classify_asset_profile(
+        profile = str(
+            instrument.get("profile") or ""
+        ) or classify_asset_profile(
             path=instrument_path,
             industry=str(instrument.get("industry") or ""),
             name=name,

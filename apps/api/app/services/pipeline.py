@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 import uuid
@@ -15,6 +16,10 @@ from app.core.config import Settings
 from app.data.packet.builder import build_valuation_packet
 from app.data.packet.contracts import validate_contract
 from app.data.packet.requirements import missing_business_metrics
+from app.llm.asset_classification import (
+    AssetClassificationResult,
+    classify_instrument,
+)
 from app.llm.change_detector import (
     detect_packet_changes,
     detect_post_model_changes,
@@ -89,6 +94,8 @@ def _run_valuation_pipeline(
         )
     as_of = datetime.now(ZoneInfo(settings.timezone)).date()
     run_id = f"run:{job.id}:{uuid.uuid4().hex[:12]}"
+    output_root = settings.storage_root / "valuation_work" / f"job-{job.id}"
+    output_root.mkdir(parents=True, exist_ok=True)
     _append_progress(
         session,
         job,
@@ -115,11 +122,35 @@ def _run_valuation_pipeline(
             run_id=run_id,
             as_of=as_of,
         )
+    if instrument.asset_type != "etf":
+        _append_progress(
+            session,
+            job,
+            "classifying",
+            "AI 正在判定估值路径与资产类型",
+        )
+    classification = classify_instrument(
+        session,
+        instrument=instrument,
+        job_id=job.id,
+        as_of=as_of,
+        settings=settings,
+        run_id=run_id,
+        output_dir=output_root / "classification",
+    )
+    instrument.path = classification.path
+    session.flush()
+    classification_details = {
+        **(job.details or {}),
+        "classification": classification.as_dict(),
+    }
+    job.details = classification_details
+    classification_message = _classification_progress_message(classification)
     _append_progress(
         session,
         job,
         "building_packet",
-        "证据准备完成，开始构建估值输入包",
+        classification_message,
     )
     try:
         packet_result = build_valuation_packet(
@@ -129,6 +160,9 @@ def _run_valuation_pipeline(
             run_id=run_id,
             storage_root=settings.storage_root,
             fixture_provenance="valuation",
+            valuation_path=classification.path,
+            asset_profile=classification.profile,
+            path_classification=classification.as_dict(),
         )
     except Exception as exc:
         return _pipeline_failure(
@@ -169,8 +203,6 @@ def _run_valuation_pipeline(
         if packet_result.packet is not None
         else None
     )
-    output_root = settings.storage_root / "valuation_work" / f"job-{job.id}"
-    output_root.mkdir(parents=True, exist_ok=True)
     run_dir = output_root / run_id.replace(":", "_")
     staging = output_root / f".{run_dir.name}-{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
@@ -1053,6 +1085,27 @@ def _append_progress(
     session.commit()
 
 
+def _classification_progress_message(
+    result: AssetClassificationResult,
+) -> str:
+    path_label = {
+        "stable": "稳定型",
+        "cyclical": "周期型",
+        "financial": "金融型",
+        "etf": "ETF",
+    }.get(result.path, result.path)
+    if result.source == "fallback":
+        return f"AI 分类不可用，已用规则兜底：{path_label}"
+    if result.source == "cache":
+        return f"沿用已有 AI 分类：{path_label}，开始构建估值输入包"
+    if result.source == "system":
+        return f"{path_label} 直接使用对应估值路径，开始构建估值输入包"
+    return (
+        f"AI 分类完成：{path_label}"
+        f"（{result.confidence} 置信度），开始构建估值输入包"
+    )
+
+
 def _model_input_error(judgment: dict[str, Any]) -> dict[str, str] | None:
     selected_models = {
         str(item.get("model_id"))
@@ -1292,6 +1345,7 @@ def _previous_packet(
         verification = verify_publication_bundle(
             bundle_path,
             expected_sha256=previous_run.bundle_sha256,
+            validate_current_contracts=False,
         )
     except PublicationError:
         return {
@@ -1302,10 +1356,26 @@ def _previous_packet(
         }
     return {
         "packet": verification.artifacts["valuation_packet"],
-        "judgment": verification.artifacts["llm_judgment"],
+        "judgment": _normalize_previous_judgment(
+            verification.artifacts["llm_judgment"]
+        ),
         "bundle_sha256": verification.bundle_sha256,
         "run_id": previous_run.run_id,
     }
+
+
+def _normalize_previous_judgment(
+    judgment: dict[str, Any],
+) -> dict[str, Any] | None:
+    updated = copy.deepcopy(judgment)
+    quality = updated.get("quality_judgment")
+    if isinstance(quality, dict):
+        quality.pop("gate_pass", None)
+    try:
+        validate_contract("llm_judgment_v1", updated)
+    except Exception:
+        return None
+    return updated
 
 
 def _pipeline_failure(

@@ -28,7 +28,9 @@ def score_quality_profile(
 ) -> dict[str, Any]:
     instrument = packet.get("instrument")
     instrument = instrument if isinstance(instrument, dict) else {}
-    profile = quality_profile_for(
+    profile = str(
+        instrument.get("profile") or ""
+    ) or quality_profile_for(
         path,
         industry,
         str(instrument.get("name") or ""),

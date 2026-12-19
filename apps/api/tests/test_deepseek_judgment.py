@@ -155,6 +155,22 @@ def test_deepseek_judgment_retries_invalid_json(tmp_path: Path) -> None:
     client.close()
 
 
+def test_deepseek_judgment_can_disable_thinking_for_classification() -> None:
+    executor = DeepSeekJudgmentExecutor(
+        base_url="https://api.deepseek.com",
+        token="sk-test",
+        model="deepseek-flash",
+        max_output_tokens=2_048,
+        thinking=False,
+    )
+
+    payload = executor._request_payload("classify", "{}")
+
+    assert payload["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in payload
+    assert payload["max_tokens"] == 2_048
+
+
 def test_deepseek_judgment_does_not_retry_authentication_errors(
     tmp_path: Path,
 ) -> None:

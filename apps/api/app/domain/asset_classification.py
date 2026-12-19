@@ -59,8 +59,14 @@ def classify_asset_path(
         return "financial"
     if name.strip() in INSURANCE_EXACT_NAMES:
         return "financial"
-    if any(keyword in descriptor for keyword in CYCLICAL_KEYWORDS):
+    industry_text = industry.strip()
+    if industry_text and any(
+        keyword in industry_text
+        for keyword in CYCLICAL_KEYWORDS
+    ):
         return "cyclical"
+    if industry_text:
+        return "stable"
     if configured_path in {"financial", "stable", "cyclical", "etf"}:
         return configured_path
     return "stable"

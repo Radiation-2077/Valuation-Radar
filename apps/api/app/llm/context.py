@@ -17,10 +17,26 @@ from app.valuation.model_contract import analysis_models_for_packet
 from app.valuation.registry import MODEL_REGISTRY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
+PROMPT_EVIDENCE_FIELDS = (
+    "fact_id",
+    "metric_id",
+    "metric_code",
+    "value",
+    "unit",
+    "period_start",
+    "period_end",
+    "period_type",
+    "as_of",
+    "available_at",
+    "available_at_basis",
+    "quality_status",
+    "formula_id",
+    "formula_version",
+)
 
 SKILL_NAME = "valuation-judgment"
 SKILL_VERSION = "1.0.0"
-PROMPT_VERSION = "judgment.1.0.10"
+PROMPT_VERSION = "judgment.1.0.11"
 ALLOWED_TOOLS: list[dict[str, object]] = []
 
 
@@ -368,7 +384,12 @@ def _stable_prompt(*, previous: bool) -> str:
         "模型选择必须匹配资产子类型：银行优先 pb_roe；券商属于带杠杆的周期型"
         "标的，优先用正常化 ROE 的 pb_roe，并同时判断资本市场景气位置；"
         "保险有 EV per share 时选择 pev_sensitivity，没有时选择 pb_roe；"
-        "商品周期股优先 normalized_earnings_pe；"
+        "商品周期股主模型优先 normalized_earnings_pe，系统会以多年周期 ROE "
+        "中位数乘以最新每股净资产生成正常化 EPS，既剔除景气高点利润，也保留"
+        "当前产能和净资产扩张；不得把正常化理解为没有成长性，不得用单期 TTM "
+        "EPS 替代，并可追加 pb_roe 做资产口径交叉校验。有色金属等商品周期股"
+        "合理正常化 PE 中枢通常参考 12–18 倍，低于 10 倍必须给出明确的结构性"
+        "衰退证据；"
         "稳定型只有在已实施现金分红形成有意义的股息锚时才优先 "
         "gordon_reverse：税前股息率不得显著低于必要回报率与长期增长之差，"
         "且分红率应与持续经营、再投资需求相容。若股息率或分红率过低，"
@@ -378,7 +399,8 @@ def _stable_prompt(*, previous: bool) -> str:
         "使用公司自身 ROE 与每股净资产，不得为了使用 Gordon 或 PEG 猜测"
         "股息或增长率。\n"
         "pev_sensitivity 只能用于保险公司，不得用于银行、券商或其他公司；"
-        "normalized_earnings_pe 只能用于周期公司，且生产输入必须是多年正常化 EPS。\n"
+        "normalized_earnings_pe 只能用于周期公司，并使用系统生成的多年正常化 EPS，"
+        "不得用单期 EPS 覆盖。\n"
         "如果证券同时在 A/H 上市，并且选择 pev_sensitivity 或 "
         "normalized_earnings_pe，必须分别提供 pev_h_low、pev_h_mid、pev_h_high "
         "或 fair_pe_h_low、fair_pe_h_mid、fair_pe_h_high，不得让 H 股复用 A 股倍数。\n"
@@ -436,13 +458,28 @@ def _variable_context(
             ),
             "affected_evidence="
             + json.dumps(
-                evidence,
+                _prompt_evidence(evidence),
                 ensure_ascii=False,
                 sort_keys=True,
                 separators=(",", ":"),
             ),
         )
     )
+
+
+def _prompt_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
+    compact: dict[str, Any] = {}
+    for ref, item in evidence.items():
+        if not isinstance(item, dict):
+            compact[ref] = item
+            continue
+        selected = {
+            key: item[key]
+            for key in PROMPT_EVIDENCE_FIELDS
+            if key in item
+        }
+        compact[ref] = selected or item
+    return compact
 
 
 def _filter_previous_judgment(

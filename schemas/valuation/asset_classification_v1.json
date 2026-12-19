@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://valuation-radar.local/schemas/valuation/asset_classification_v1.json",
+  "title": "Asset classification v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "path",
+    "profile",
+    "confidence",
+    "reason",
+    "evidence_refs"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "path": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "cyclical",
+        "financial"
+      ]
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "cyclical",
+        "bank",
+        "broker",
+        "insurance"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 800
+    },
+    "evidence_refs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "path": {
+            "const": "stable"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "profile": {
+            "const": "stable"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "path": {
+            "const": "cyclical"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "profile": {
+            "const": "cyclical"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "path": {
+            "const": "financial"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "profile": {
+            "enum": [
+              "bank",
+              "broker",
+              "insurance"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

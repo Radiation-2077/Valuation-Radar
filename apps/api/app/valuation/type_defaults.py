@@ -95,7 +95,7 @@ def asset_type_defaults(packet_summary: dict[str, Any]) -> AssetTypeDefaults:
             if isinstance(first, dict):
                 path = str(first.get("path") or "")
     name = str(instrument.get("name") or "")
-    profile = classify_asset_profile(
+    profile = str(instrument.get("profile") or "") or classify_asset_profile(
         path=path,
         industry=industry,
         name=name,

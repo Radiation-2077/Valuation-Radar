@@ -35,6 +35,8 @@ class DeepSeekJudgmentExecutor:
         model: str,
         timeout_seconds: float = 300,
         max_output_tokens: int = 32_768,
+        thinking: bool = True,
+        reasoning_effort: str = "high",
         max_attempts: int = 2,
         retry_backoff_seconds: float = 1.0,
         client: httpx.Client | None = None,
@@ -44,6 +46,8 @@ class DeepSeekJudgmentExecutor:
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.max_output_tokens = max_output_tokens
+        self.thinking = thinking
+        self.reasoning_effort = reasoning_effort
         self.max_attempts = max(1, max_attempts)
         self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
         self._client = client
@@ -145,7 +149,7 @@ class DeepSeekJudgmentExecutor:
         prompt: str,
         schema_text: str,
     ) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {
@@ -161,11 +165,15 @@ class DeepSeekJudgmentExecutor:
                 {"role": "user", "content": prompt},
             ],
             "response_format": {"type": "json_object"},
-            "thinking": {"type": "enabled"},
-            "reasoning_effort": "high",
+            "thinking": {
+                "type": "enabled" if self.thinking else "disabled"
+            },
             "max_tokens": self.max_output_tokens,
             "stream": False,
         }
+        if self.thinking:
+            payload["reasoning_effort"] = self.reasoning_effort
+        return payload
 
     def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
         client = self._client or httpx.Client(timeout=self.timeout_seconds)

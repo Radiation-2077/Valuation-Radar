@@ -46,6 +46,9 @@ def build_valuation_packet(
     run_id: str,
     storage_root: Path,
     fixture_provenance: str = "live_run",
+    valuation_path: str | None = None,
+    asset_profile: str | None = None,
+    path_classification: dict[str, Any] | None = None,
 ) -> PacketBuildResult:
     instrument = session.get(Instrument, instrument_id)
     if instrument is None:
@@ -63,7 +66,7 @@ def build_valuation_packet(
         listings=all_listings,
         as_of=as_of,
     )
-    path = classify_path(instrument)
+    path = valuation_path or classify_path(instrument)
     requirement_items = list(requirements_for(path))
     if {"A", "H"}.issubset({listing.market for listing in listings}):
         requirement_items.extend(AH_PREMIUM_REQUIREMENTS)
@@ -134,18 +137,25 @@ def build_valuation_packet(
         )
     )
     derived_metrics = _derived_metrics(quality, packet_facts)
-    path_candidate = _path_candidate(path, packet_facts)
+    path_candidate = _path_candidate(
+        path,
+        packet_facts,
+        classification=path_classification,
+    )
+    instrument_payload: dict[str, Any] = {
+        "id": instrument.id,
+        "name": instrument.name,
+        "asset_type": instrument.asset_type,
+        "path": path,
+        "industry": instrument.industry,
+    }
+    if asset_profile:
+        instrument_payload["profile"] = asset_profile
     model_inputs = _model_inputs(quality, packet_facts)
     packet: dict[str, Any] = {
         "schema_version": "1.0",
         "run_id": run_id,
-        "instrument": {
-            "id": instrument.id,
-            "name": instrument.name,
-            "asset_type": instrument.asset_type,
-            "path": path,
-            "industry": instrument.industry,
-        },
+        "instrument": instrument_payload,
         "as_of": as_of.isoformat(),
         "analysis_date": as_of.isoformat(),
         "timezone": "Asia/Shanghai",
@@ -238,17 +248,20 @@ def _valuation_listings(
 
 
 def summarize_packet(packet: dict[str, Any]) -> dict[str, Any]:
+    instrument = {
+        "name": packet["instrument"]["name"],
+        "asset_type": packet["instrument"]["asset_type"],
+        "codes": packet["codes"],
+        "path": packet["instrument"].get("path", ""),
+        "industry": packet["instrument"].get("industry", ""),
+    }
+    if packet["instrument"].get("profile"):
+        instrument["profile"] = str(packet["instrument"]["profile"])
     summary: dict[str, Any] = {
         "schema_version": "1.0",
         "packet_sha256": packet["packet_sha256"],
         "summary_sha256": "",
-        "instrument": {
-            "name": packet["instrument"]["name"],
-            "asset_type": packet["instrument"]["asset_type"],
-            "codes": packet["codes"],
-            "path": packet["instrument"].get("path", ""),
-            "industry": packet["instrument"].get("industry", ""),
-        },
+        "instrument": instrument,
         "as_of": packet["as_of"],
         "data_quality": {
             "status": packet["data_quality"]["status"],
@@ -624,13 +637,36 @@ def _derived_metrics(
     ]
 
 
-def _path_candidate(path: str, facts: list[dict[str, Any]]) -> dict[str, Any]:
+def _path_candidate(
+    path: str,
+    facts: list[dict[str, Any]],
+    *,
+    classification: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     labels = {
         "financial": "行业匹配金融估值路径",
         "stable": "利润和现金流特征匹配稳定增长路径",
         "cyclical": "利润波动特征匹配周期路径",
         "etf": "资产类型为 ETF",
     }
+    fact_ids = {str(fact["fact_id"]) for fact in facts}
+    if classification and classification.get("path") == path:
+        confidence = str(classification.get("confidence") or "low")
+        score = {"high": 100, "medium": 85, "low": 70}.get(confidence, 70)
+        refs = [
+            str(ref)
+            for ref in classification.get("evidence_refs", [])
+            if str(ref) in fact_ids
+        ]
+        reason = str(classification.get("reason") or labels[path])
+        source = str(classification.get("source") or "")
+        prefix = "AI 分类" if source in {"ai", "cache"} else "规则兜底"
+        return {
+            "path": path,
+            "score": score,
+            "reasons": [f"{prefix}：{reason}"],
+            "evidence_refs": refs or [fact["fact_id"] for fact in facts[:3]],
+        }
     return {
         "path": path,
         "score": 100,

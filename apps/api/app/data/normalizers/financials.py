@@ -6,7 +6,7 @@ from typing import Any
 
 from app.data.facts import FactDraft
 
-FINANCIAL_PARSER_VERSION = "eastmoney.financials.1.1.0"
+FINANCIAL_PARSER_VERSION = "eastmoney.financials.1.1.1"
 
 INDICATOR_METRICS = (
     ("TOTALOPERATEREVE", "revenue", "CNY", 1.0),
@@ -254,36 +254,48 @@ def _normalized_eps_cycle_drafts(
         ),
         reverse=True,
     )
-    selected: list[tuple[date, dict[str, Any], str, float]] = []
-    for field_name in ("EPSKCJB", "EPSJB"):
-        selected = [
+    selected_roe: list[tuple[date, dict[str, Any], str, float]] = []
+    for field_name in ("ROEKCJQ", "ROEJQ"):
+        selected_roe = [
             (report_date, row, field_name, float(value))
             for report_date, row in annual_rows
             if (value := _number(row.get(field_name))) is not None
         ][:5]
-        if len(selected) >= 3:
+        if len(selected_roe) >= 3:
             break
-    if len(selected) < 3:
+    latest_bps = max(
+        (
+            (report_date, row, float(value))
+            for report_date, row in rows_by_date.items()
+            if (value := _number(row.get("BPS"))) is not None
+            and value > 0
+        ),
+        key=lambda item: item[0],
+        default=None,
+    )
+    if len(selected_roe) < 3 or latest_bps is None:
         return []
-    latest_date, latest_row, field_name, _ = selected[0]
-    notice_date = _date_or_none(latest_row.get("NOTICE_DATE"))
-    values = [item[3] for item in selected]
+    bps_date, bps_row, bps_value = latest_bps
+    latest_roe_date, _, roe_field, _ = selected_roe[0]
+    roe_values = [item[3] for item in selected_roe]
+    normalized_eps = (median(roe_values) / 100) * bps_value
+    notice_date = _date_or_none(bps_row.get("NOTICE_DATE"))
     return [
         FactDraft(
             instrument_id=instrument_id,
             provider="eastmoney",
             adapter_id=adapter_id,
             metric_code="normalized_eps_cycle",
-            period_start=date(min(item[0].year for item in selected), 1, 1),
-            period_end=latest_date,
+            period_start=date(min(item[0].year for item in selected_roe), 1, 1),
+            period_end=bps_date,
             period_type="annual",
             frequency="annual",
             basis="derived",
-            currency=str(latest_row.get("CURRENCY") or "CNY"),
+            currency=str(bps_row.get("CURRENCY") or "CNY"),
             unit="CNY/share",
-            numeric_value=median(values),
+            numeric_value=normalized_eps,
             text_value=None,
-            observed_at=latest_date,
+            observed_at=bps_date,
             available_at=notice_date or fallback_available_at,
             available_at_basis=(
                 "notice_date"
@@ -298,14 +310,21 @@ def _normalized_eps_cycle_drafts(
             quality_status="single_source",
             metadata={
                 "formula": (
-                    f"median of latest {len(values)} annual {field_name} values"
+                    "median through-cycle ROE × latest book value per share"
                 ),
                 "report_name": "RPT_F10_FINANCE_MAINFINADATA",
-                "raw_field": field_name,
-                "sample_size": len(values),
+                "roe_field": roe_field,
+                "roe_sample_size": len(roe_values),
+                "cycle_roe_pct": median(roe_values),
+                "latest_bps": bps_value,
+                "latest_bps_period_end": bps_date.isoformat(),
+                "latest_roe_period_end": latest_roe_date.isoformat(),
                 "components": [
-                    {"period_end": report_date.isoformat(), "value": value}
-                    for report_date, _, _, value in selected
+                    {
+                        "period_end": report_date.isoformat(),
+                        "roe_pct": value,
+                    }
+                    for report_date, _, _, value in selected_roe
                 ],
             },
         )
