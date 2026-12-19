@@ -29,12 +29,10 @@ from app.llm.evidence import (
     get_metric,
     get_snapshot_snippet,
 )
-from app.llm.executor import (
-    JudgmentExecutorResult,
-    build_codex_judgment_command,
-)
+from app.llm.executor import JudgmentExecutorResult
 from app.llm.judgment import (
     InvalidPatch,
+    JudgmentValidationError,
     PatchBaseMismatch,
     apply_judgment_patch,
     normalize_required_return_assumptions,
@@ -827,6 +825,75 @@ def test_fake_judgment_service_writes_first_and_incremental_results(
     assert (tmp_path / "incremental" / "llm_judgment_patch.json").is_file()
 
 
+def test_judgment_service_binds_patch_hashes_on_the_server(
+    tmp_path: Path,
+) -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    change_set = detect_packet_changes(None, packet)
+    judgment = load_fixture("llm_judgment")
+    patch = load_fixture("llm_judgment_patch")
+    patch.pop("base_judgment_sha256")
+    patch.pop("packet_sha256")
+    context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=change_set,
+        previous_judgment=judgment,
+    )
+
+    result = run_judgment_task(
+        context=context,
+        base_judgment=judgment,
+        output_dir=tmp_path / "server-bound",
+        executor=FakeJudgmentExecutor(patch),
+    )
+
+    assert result.patch is not None
+    assert result.patch["base_judgment_sha256"] == sha256_json(judgment)
+    assert result.patch["packet_sha256"] == summary["packet_sha256"]
+
+
+def test_judgment_response_usage_survives_validation_failure(
+    tmp_path: Path,
+) -> None:
+    packet = load_fixture("financial_packet")
+    summary = summarize_packet(packet)
+    change_set = detect_packet_changes(None, packet)
+    judgment = load_fixture("llm_judgment")
+    patch = load_fixture("llm_judgment_patch")
+    patch["operations"][0]["evidence_refs"] = ["fact:not-owned"]
+    context = build_judgment_context(
+        packet_summary=summary,
+        pre_model_change_set=change_set,
+        previous_judgment=judgment,
+    )
+    ai_run = AiRun(
+        job_id=1,
+        instrument_id=1,
+        status="running",
+        model_name="deepseek-flash",
+        call_type="judgment",
+        metadata_json={},
+    )
+
+    with pytest.raises(JudgmentValidationError):
+        run_judgment_task(
+            context=context,
+            base_judgment=judgment,
+            output_dir=tmp_path / "invalid-patch",
+            executor=FakeJudgmentExecutor(patch),
+            ai_run=ai_run,
+            model_name="deepseek-flash",
+            model_version="deepseek-flash",
+        )
+
+    assert ai_run.call_type == "judgment_response"
+    assert ai_run.input_tokens is not None
+    assert ai_run.input_tokens > 0
+    assert ai_run.output_tokens is not None
+    assert ai_run.output_tokens > 0
+
+
 def test_fake_judgment_service_preserves_blocked_result(tmp_path: Path) -> None:
     packet = load_fixture("financial_packet")
     summary = summarize_packet(packet)
@@ -906,20 +973,6 @@ def test_judgment_service_rejects_nonaccepted_packet_summary(tmp_path: Path) -> 
             packet_summary=summary,
             pre_model_change_set=change_set,
         )
-
-
-def test_codex_judgment_command_disables_network() -> None:
-    command = build_codex_judgment_command(
-        binary="codex",
-        cwd=Path("/tmp/run"),
-        prompt="prompt",
-        output_schema=Path("/tmp/run/schema.json"),
-        output_path=Path("/tmp/run/result.json"),
-    )
-    assert "sandbox_workspace_write.network_access=false" in command
-    assert "--sandbox" in command
-    assert "workspace-write" in command
-    assert command[-1] == "prompt"
 
 
 def test_llm_usage_is_persisted_on_ai_run() -> None:

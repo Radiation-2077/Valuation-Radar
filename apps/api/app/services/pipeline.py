@@ -20,13 +20,18 @@ from app.llm.change_detector import (
     detect_post_model_changes,
 )
 from app.llm.context import build_judgment_context
-from app.llm.executor import CodexJudgmentExecutor, JudgmentExecutor
+from app.llm.deepseek_judgment import DeepSeekJudgmentExecutor
+from app.llm.executor import JudgmentExecutor
 from app.llm.judgment import (
     carry_forward_judgment,
     normalize_required_return_assumptions,
     validate_analysis_model_selection,
 )
-from app.llm.service import JudgmentTaskBlocked, run_judgment_task
+from app.llm.service import (
+    JudgmentExecutionError,
+    JudgmentTaskBlocked,
+    run_judgment_task,
+)
 from app.models import (
     AiRun,
     Instrument,
@@ -36,6 +41,7 @@ from app.models import (
     ValuationReport,
     ValuationRun,
 )
+from app.services.ai_settings import load_deepseek_runtime
 from app.services.importer import import_valuation_card
 from app.services.instrument_data import (
     ensure_business_evidence,
@@ -550,6 +556,7 @@ def _run_judgment_and_models(
     judgment_status = "not_run"
     judgment_error = None
     llm_calls = 0
+    judgment_model = settings.ai_model_name
     token_usage = {
         "input_tokens": 0,
         "cached_input_tokens": 0,
@@ -594,7 +601,7 @@ def _run_judgment_and_models(
                 session,
                 job,
                 "judgment",
-                "Codex 开始分析业务质量与估值假设",
+                "DeepSeek 开始分析业务质量与估值假设",
             )
             judgment_change_set = change_set
             if (
@@ -653,7 +660,26 @@ def _run_judgment_and_models(
                 max_input_tokens=settings.judgment_context_max_tokens,
             )
             judgment_dir = staging / "judgment"
-            model_name = settings.ai_model_name
+            runtime = load_deepseek_runtime(settings)
+            model_name = runtime.judgment_model
+            judgment_model = model_name
+            executor = judgment_executor
+            if executor is None:
+                if runtime.token is None:
+                    raise JudgmentExecutionError(
+                        "尚未配置 DeepSeek API Token，无法执行估值判断"
+                    )
+                executor = DeepSeekJudgmentExecutor(
+                    base_url=runtime.base_url,
+                    token=runtime.token,
+                    model=runtime.judgment_model,
+                    timeout_seconds=(
+                        settings.deepseek_judgment_timeout_seconds
+                    ),
+                    max_output_tokens=(
+                        settings.deepseek_judgment_max_tokens
+                    ),
+                )
             ai_run = AiRun(
                 job_id=job.id,
                 instrument_id=_instrument_id(job.scope),
@@ -666,8 +692,16 @@ def _run_judgment_and_models(
                 output_path=str(judgment_dir / "llm_task_result.json"),
                 metadata_json={
                     "provider": "deepseek",
-                    "stdout_path": str(judgment_dir / "codex.stdout.jsonl"),
-                    "stderr_path": str(judgment_dir / "codex.stderr.log"),
+                    "endpoint": "chat/completions",
+                    "request_path": str(
+                        judgment_dir / "deepseek.request.json"
+                    ),
+                    "response_path": str(
+                        judgment_dir / "deepseek.response.json"
+                    ),
+                    "stderr_path": str(
+                        judgment_dir / "deepseek.error.log"
+                    ),
                 },
                 started_at=datetime.now(UTC).replace(tzinfo=None),
             )
@@ -678,12 +712,7 @@ def _run_judgment_and_models(
                 base_judgment=previous_judgment,
                 output_dir=judgment_dir,
                 ai_run=ai_run,
-                executor=judgment_executor
-                or CodexJudgmentExecutor(
-                    binary=settings.codex_binary,
-                    timeout_seconds=settings.codex_timeout_seconds,
-                    model=settings.codex_model,
-                ),
+                executor=executor,
                 model_name=model_name,
                 model_version=model_name,
                 required_assumptions=(
@@ -711,9 +740,9 @@ def _run_judgment_and_models(
                 job,
                 "judgment",
                 (
-                    "Codex 判断完成，已生成完整分析假设"
+                    "DeepSeek 判断完成，已生成完整分析假设"
                     if not previous_judgment
-                    else "Codex 重估判断完成，已更新分析假设"
+                    else "DeepSeek 重估判断完成，已更新分析假设"
                 ),
             )
             llm_calls = 1
@@ -746,7 +775,7 @@ def _run_judgment_and_models(
                 session,
                 job,
                 "judgment",
-                "Codex 判断受阻，等待失败原因处理",
+                "DeepSeek 判断受阻，等待失败原因处理",
             )
         except Exception as exc:
             if ai_run is not None:
@@ -764,7 +793,7 @@ def _run_judgment_and_models(
                 session,
                 job,
                 "judgment",
-                "Codex 判断执行失败",
+                "DeepSeek 判断执行失败",
             )
     if judgment is None and judgment_status != "blocked":
         judgment_status = "awaiting_judgment"
@@ -865,8 +894,8 @@ def _run_judgment_and_models(
                 [
                     {
                         "call_type": "judgment",
-                        "model_name": "codex",
-                        "model_version": settings.codex_model or "",
+                        "model_name": judgment_model,
+                        "model_version": judgment_model,
                         "input_tokens": token_usage["input_tokens"],
                         "cached_input_tokens": token_usage["cached_input_tokens"],
                         "output_tokens": token_usage["output_tokens"],

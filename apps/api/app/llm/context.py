@@ -20,7 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 SKILL_NAME = "valuation-judgment"
 SKILL_VERSION = "1.0.0"
-PROMPT_VERSION = "judgment.1.0.8"
+PROMPT_VERSION = "judgment.1.0.10"
 ALLOWED_TOOLS: list[dict[str, object]] = []
 
 
@@ -274,14 +274,15 @@ def estimate_tokens(text: str) -> int:
 def _stable_prompt(*, previous: bool) -> str:
     output = "llm_judgment_patch_v1" if previous else "llm_judgment_v1"
     patch_rule = (
-        "patch.base_judgment_sha256 必须等于 context_manifest."
-        "previous_judgment_sha256，patch.packet_sha256 必须等于当前 packet。\n"
+        "patch.base_judgment_sha256 与 patch.packet_sha256 由服务端绑定并在"
+        "校验前覆盖；不要自行计算这两个哈希，可统一填写 "
+        "\"server-managed\"。\n"
         if previous
         else ""
     )
     return (
-        "你是估值判断层。只能使用当前工作目录内的 packet summary、"
-        "change set、上一版相关 judgment 和按需查询的证据。\n"
+        "你是估值判断层。只能使用本次消息内联的 packet summary、"
+        "change set、上一版相关 judgment 和 affected_evidence。\n"
         "禁止联网，禁止猜测缺失事实，禁止输出模型计算的合理价格、"
         "安全边际、收益率或排名结果。\n"
         "packet_summary.evidence_index 是本轮可用证据索引；"
@@ -309,6 +310,8 @@ def _stable_prompt(*, previous: bool) -> str:
         "只输出 llm_task_result_v1 envelope："
         '{"schema_version":"1.0","status":"completed|blocked","payload":{}}。\n'
         f"completed payload 必须符合 {output}。所有关键判断必须带 evidence_refs。\n"
+        "packet_sha256 由服务端按当前 packet 绑定并覆盖，模型可填写 "
+        "\"server-managed\"。\n"
         "conclusion.summary 用一句 15-60 个汉字直接给出估值和操作判断，"
         "不写推导过程、证据编号或长篇论证；详细论证保留在 thesis。\n"
         "business_analysis 是重点章节，必须基于 company.profile、"
@@ -376,7 +379,8 @@ def _stable_prompt(*, previous: bool) -> str:
         "市场估值、汇率转换、安全边际、仓位和回撤等卡片模型由确定性计划器自动追加。\n"
         + patch_rule
         +
-        "证据查询失败时必须返回 status=blocked 和 llm_task_blocked payload。\n"
+        "证据不足、冲突或无法完成判断时必须返回 status=blocked "
+        "和 llm_task_blocked payload。\n"
         "只更新受到本次变更影响的字段；未变化内容不得重写。"
     )
 

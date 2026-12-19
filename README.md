@@ -6,7 +6,7 @@
 
 # 估值雷达
 
-估值雷达是一个以 AI 估值能力为核心、带完整 Web 界面的价值投资研究工作台。项目通过 Codex 驱动的估值流程，对个股与 ETF 进行系统化研究与估值，并结合市场行情、风险偏好和预期收益生成多套排名；估值过程、数据依据、发布结果与历史版本均可在 Web 应用中查询和追溯。页面内的“问 AI”通过 DeepSeek 官方 API 直连，支持流式回答、深度思考、联网搜索和标的历史对话。
+估值雷达是一个以 AI 估值能力为核心、带完整 Web 界面的价值投资研究工作台。项目通过 DeepSeek 官方 API 完成结构化的估值判断，再由确定性 Python 模型计算合理区间、仓位和预期收益；估值过程、数据依据、发布结果与历史版本均可在 Web 应用中查询和追溯。页面内的“问 AI”共用同一 DeepSeek API Token，支持流式回答、深度思考、联网搜索和标的历史对话。
 
 本机优先的估值分析工作台。项目把估值数据卡、三套风险偏好排名和估值报告升级为可查询、可追溯、按交易日更新的 Web 应用。
 
@@ -57,9 +57,9 @@
 - TTM 财务口径：EPS、归母净利润、ROE 和每股现金分红由已披露报表与近 365 天分红事件派生，模型优先使用 TTM 值，避免把季度 YTD 或单次分红当作年度值。
 - 宏观来源：自动采集中国 10Y、美国 10Y、USD/CNY 与 HKD/CNY；成功、重试失败和解析失败均保存 attempt，有响应体时同时保存原始快照，仅复用 10 天时效内的完整值且显式标记 `reused_keys`。
 - 增量判断边界：变更检测分 pre-model 与 post-model 两阶段，按输入哈希和模型版本复用章节，并支持受基准哈希保护的 judgment patch 与只读 evidence 查询。
-- 无网络判断执行：Codex judgment 使用独立执行器并禁用网络，只接受完整 judgment、增量 patch 或结构化 blocked envelope。
+- 结构化 API 判断：DeepSeek 判断执行器使用 JSON mode、独立模型配置和本地 JSON Schema 校验，只接受完整 judgment、增量 patch 或结构化 blocked envelope；结构不合法时有限重试。
 - judgment 准入校验：路径必须在 packet 候选内，模型必须属于当前路径 registry，假设必须落在配置范围，证据引用必须可解析。
-- 任务生命周期：失败、阻塞或中断任务可重新排队；运行中任务可直接终止并删除，同时记录累计执行时间。
+- 任务生命周期：失败、阻塞或中断任务可重新开始；重试会清空上一轮事件、AI 调用记录、错误状态与耗时，按本次执行重新计时。
 - 原子自动发布：卡片 schema、来源谱系、模型 trace 和 publication bundle 全部通过后，报告、run、标的资料与排名在同一事务中更新；任一步失败都会回滚并标记孤立 bundle。
 - ETF 数据约束：校验前十大成分权重、代表 PB 的调和平均、净值与价格同步日期、折溢价率及章节展示契约，减少不可审计的 ETF 估值结果。
 - 手动添加标的：主页可按名称创建估值任务，证券代码可选；未提供代码时由系统解析唯一 A/H listing 和行业，再自动进入资料更新与估值。
@@ -71,11 +71,11 @@
 - 后端：FastAPI、Pydantic v2、SQLAlchemy 2、Alembic
 - 数据库：SQLite（WAL）
 - 调度：独立 scheduler + 单实例 worker + 数据库任务表
-- 估值模型（可选）：Codex CLI `exec`，工作目录沙箱，不直接写生产数据库
-- 问 AI 模型：DeepSeek 官方 API，支持深度思考和服务器端联网搜索
+- 估值判断与问 AI：DeepSeek 官方 Chat Completions API，分别配置模型，共用 API Token
+- 估值计算：确定性 Python 模型，不接受 LLM 生成代码或计算结果
 
 架构细节见 [docs/architecture.md](docs/architecture.md)，数据卡契约见
-`.codex/skills/value-investing/references/card-v1.2.schema.json`。
+`schemas/value-investing/card-v1.2.schema.json`。
 
 视觉样式统一由 `apps/web/src/theme.ts` 和 `apps/web/src/styles/` 管理：主题 token、页面布局和少量品牌组件样式分别集中，不在页面组件中散落自定义视觉规则。
 
@@ -85,9 +85,9 @@
 |---|---|
 | [Quick Start](docs/QUICKSTART.md) | 从零安装依赖、初始化数据库并启动本地服务 |
 | [依赖说明](docs/DEPENDENCIES.md) | 开发环境版本、锁文件、外部服务与许可证边界 |
-| [Codex Skill 安装](docs/CODEX_SKILLS.md) | 项目级/全局 Skill 安装、登录与验证 |
+| [可选 Codex Skills](docs/CODEX_SKILLS.md) | 手工离线研究用的可选 Skill，主程序不依赖 |
 | [开发运维](docs/runbook.md) | 本地状态检查、任务处理与数据库迁移 |
-| [系统架构](docs/architecture.md) | 进程、数据边界与 Codex 估值任务链路 |
+| [系统架构](docs/architecture.md) | 进程、数据边界与 AI 估值任务链路 |
 
 ## TODO
 
@@ -97,7 +97,7 @@
 
 ## Quick Start
 
-基础界面、数据导入、排名和行情刷新需要 Python 3.12、Node.js 22+、pnpm 11.10 和 SQLite。只有在 Web 中发起 Codex 估值时才需要已安装并登录的 Codex CLI；问 AI 需要在更新中心配置 DeepSeek API Token。
+基础界面、数据导入、排名和行情刷新需要 Python 3.12、Node.js 22+、pnpm 11.10 和 SQLite。问 AI 和新的估值判断需要在更新中心配置 DeepSeek API Token；项目运行时不需要安装 Codex CLI。
 
 ```bash
 pnpm run bootstrap
@@ -110,7 +110,7 @@ pnpm dev
 - API：<http://127.0.0.1:8000>
 - OpenAPI：<http://127.0.0.1:8000/docs>
 
-完整的系统依赖安装、Codex 登录、Skill 安装、示例数据导入和常见问题见 [Quick Start](docs/QUICKSTART.md)。
+完整的系统依赖安装、DeepSeek 配置、示例数据导入和常见问题见 [Quick Start](docs/QUICKSTART.md)。
 
 ## 常用命令
 
@@ -135,9 +135,7 @@ SQLite 历史估值版本
 
 交易日收盘后 → scheduler → job_runs → worker
                                   ├─ 行情/宏观写入 → 排名重算
-                                  ├─ Codex 持久会话 ─┬─ 暂停 / 恢复
-                                  │                   ├─ 中断后续接
-                                  │                   └─ 终止并删除
+                                  ├─ DeepSeek 结构化判断 → Python 模型计算
                                   └─ 发布校验 → 原子发布并重算排名
 
 估值详情 → 问 AI → DeepSeek 官方 API
@@ -146,15 +144,15 @@ SQLite 历史估值版本
                          └─ 流式 Markdown 与来源回写
 ```
 
-最新行情只改变“当前安全边际”和排名，不改写历史合理中枢。Codex 结果只有在完整性校验全部通过后才会原子发布；校验失败不会进入当前排名。暂停、中断和恢复不会重置累计执行时间；只有当前工作目录或持久会话不可用时，才会回退为新的 Codex 会话。
+最新行情只改变“当前安全边际”和排名，不改写历史合理中枢。AI 判断和模型结果只有在完整性校验全部通过后才会原子发布；校验失败不会进入当前排名。重新开始任务会作为一次新的执行重新校验证据与依赖，并刷新界面中的状态和耗时。
 
 ## 数据与安全
 
 - Web 开发服务器监听 `0.0.0.0`，允许同一局域网内访问；API 仍仅监听 `127.0.0.1`，浏览器请求通过 Vite 的 `/api` 代理转发。
 - 数据库、日志、归档、原始响应快照和暂存目录均被 Git 忽略。
-- 模型在 `storage/staging/` 隔离目录执行，使用 `workspace-write` 沙箱。
-- 问 AI Token 保存在被 Git 忽略的 `storage/private/` 私有文件中，接口只返回脱敏尾号。
-- Codex 会话由本机 Codex CLI 持久化；任务删除会终止对应进程组并清理任务暂存目录。
+- 估值判断和问 AI 的上下文与响应记录保存在本地任务目录，模型请求不直接写生产数据库。
+- DeepSeek API Token 保存在被 Git 忽略的 `storage/private/` 私有文件中，接口只返回脱敏尾号。
+- 任务删除会清理对应的暂存目录和中间产物。
 - 新估值的必需数据或完整性校验缺失时立即终止，不发布卡片，也不修改排名。
 - 取数程序会记录每次请求、重试、换源和失败原因；超过配置体积的响应不会进入解析。
 - 应用目前没有内置身份认证，只应在本机开发环境使用，不要暴露到公网。

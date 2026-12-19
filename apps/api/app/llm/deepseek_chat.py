@@ -328,7 +328,7 @@ def _parse_stream_line(line: str) -> DeepSeekChatChunk | None:
     if not isinstance(payload, dict):
         return None
     raw_usage = payload.get("usage")
-    usage = _usage(raw_usage) if isinstance(raw_usage, dict) else None
+    usage = parse_token_usage(raw_usage) if isinstance(raw_usage, dict) else None
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
         return DeepSeekChatChunk(
@@ -372,7 +372,7 @@ def _parse_stream_line(line: str) -> DeepSeekChatChunk | None:
     )
 
 
-def _usage(payload: dict[str, Any]) -> TokenUsage:
+def parse_token_usage(payload: dict[str, Any]) -> TokenUsage:
     prompt_details = payload.get("prompt_tokens_details")
     completion_details = payload.get("completion_tokens_details")
     cached_tokens = (

@@ -26,11 +26,13 @@ def test_deepseek_token_panel_never_returns_full_token(
     assert empty.status_code == 200
     assert empty.json()["configured"] is False
     assert empty.json()["managed_by"] == "none"
+    assert empty.json()["judgment_model"] == "deepseek-flash"
 
     saved = client.patch(
         "/api/v1/ai-settings/deepseek",
         json={
             "model": "deepseek-flash",
+            "judgment_model": "deepseek-v4-pro",
             "token": "sk-test-deepseek-token-1234",
         },
     )
@@ -38,6 +40,7 @@ def test_deepseek_token_panel_never_returns_full_token(
     payload = saved.json()
     assert payload["configured"] is True
     assert payload["managed_by"] == "panel"
+    assert payload["judgment_model"] == "deepseek-v4-pro"
     assert payload["token_hint"] == "••••1234"
     assert "sk-test" not in saved.text
 
@@ -47,9 +50,14 @@ def test_deepseek_token_panel_never_returns_full_token(
 
     cleared = client.patch(
         "/api/v1/ai-settings/deepseek",
-        json={"model": "deepseek-v4-pro", "clear_token": True},
+        json={
+            "model": "deepseek-v4-pro",
+            "judgment_model": "deepseek-flash",
+            "clear_token": True,
+        },
     )
     assert cleared.status_code == 200
     assert cleared.json()["configured"] is False
     assert cleared.json()["model"] == "deepseek-v4-pro"
+    assert cleared.json()["judgment_model"] == "deepseek-flash"
     assert cleared.json()["token_hint"] == ""

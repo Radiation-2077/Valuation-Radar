@@ -51,7 +51,7 @@ def run_judgment_task(
     assumption_ranges: dict[str, tuple[float, float]] | None = None,
     required_assumptions: tuple[str, ...] = ("long_term_growth",),
     ai_run: AiRun | None = None,
-    model_name: str = "codex",
+    model_name: str = "deepseek",
     model_version: str = "",
 ) -> JudgmentRunResult:
     if (context.previous_judgment is None) != (base_judgment is None):
@@ -79,7 +79,11 @@ def run_judgment_task(
     if not output_path.is_file():
         raise JudgmentExecutionError("judgment executor did not write task result")
     envelope = read_envelope(output_path)
-    validate_contract("llm_task_result_v1", envelope)
+    envelope = _bind_server_managed_fields(
+        envelope,
+        context=context,
+        incremental=base_judgment is not None,
+    )
     usage = execution.usage or TokenUsage(
         input_tokens=int(context.manifest["estimated_input_tokens"]),
         cached_input_tokens=0,
@@ -87,6 +91,23 @@ def run_judgment_task(
             json.dumps(envelope, ensure_ascii=False, sort_keys=True)
         ),
     )
+    if ai_run is not None:
+        # Persist response usage before semantic validation. Successful and
+        # blocked outcomes overwrite call_type below.
+        record_llm_usage(
+            ai_run,
+            packet_sha256=context.packet_summary["packet_sha256"],
+            prompt=context.prompt,
+            output=envelope,
+            context_manifest=context.manifest,
+            context_manifest_path=str(output_dir / "context_manifest.json"),
+            token_usage=usage,
+            model_name=model_name,
+            model_version=model_version,
+            call_type="judgment_response",
+            affected_sections=context.change_set["affected_sections"],
+        )
+    validate_contract("llm_task_result_v1", envelope)
     if envelope["status"] == "blocked":
         blocked = envelope["payload"]
         if not isinstance(blocked, dict):
@@ -197,3 +218,23 @@ def _write_json(path: Path, payload: dict[str, Any]) -> Path:
     )
     temporary.replace(path)
     return path
+
+
+def _bind_server_managed_fields(
+    envelope: dict[str, object],
+    *,
+    context: ContextBundle,
+    incremental: bool,
+) -> dict[str, object]:
+    if envelope.get("status") != "completed":
+        return envelope
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        return envelope
+    bound = dict(payload)
+    bound["packet_sha256"] = context.packet_summary["packet_sha256"]
+    if incremental:
+        previous_hash = context.manifest.get("previous_judgment_sha256")
+        if isinstance(previous_hash, str) and previous_hash:
+            bound["base_judgment_sha256"] = previous_hash
+    return {**envelope, "payload": bound}

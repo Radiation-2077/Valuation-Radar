@@ -17,7 +17,6 @@ from app.llm.deepseek_chat import (
     DeepSeekChatError,
     build_chat_messages,
 )
-from app.llm.explain_executor import ExplanationExecutor
 from app.models import (
     AskCodexConversation,
     AskCodexMessage,
@@ -28,12 +27,9 @@ from app.models import (
 )
 from app.services.explain import (
     ExplanationBlocked,
-    ExplanationExecutionError,
     build_explanation_context,
-    explanation_content_blocks,
     public_explanation_text,
     retrieval_metric_codes,
-    run_explanation,
 )
 from app.valuation.engine import sha256_json
 
@@ -174,145 +170,6 @@ def rewind_conversation(
     )
     conversation.updated_at = datetime.now(UTC).replace(tzinfo=None)
     session.commit()
-
-
-def ask_codex(
-    session: Session,
-    *,
-    storage_root: Path,
-    instrument_id: int,
-    conversation_id: int,
-    question: str,
-    valuation_run_id: str,
-    selected_refs: list[str],
-    mode_hint: str | None,
-    executor: ExplanationExecutor,
-    model_name: str = "codex",
-    model_version: str = "",
-    max_input_tokens: int = 12_000,
-) -> AskCodexResult:
-    conversation = get_conversation(
-        session,
-        instrument_id=instrument_id,
-        conversation_id=conversation_id,
-    )
-    run = _published_run_for_instrument(
-        session,
-        instrument_id=instrument_id,
-        run_id=valuation_run_id,
-    )
-    user_message = AskCodexMessage(
-        conversation_id=conversation.id,
-        role="user",
-        content_blocks_json=[{"type": "paragraph", "text": question}],
-        valuation_run_id=run.id,
-        selected_ref=selected_refs[0] if selected_refs else "",
-        explanation_modes_json=[mode_hint] if mode_hint else [],
-        grounding_status="",
-        skill_name="",
-        skill_version="",
-        context_manifest_path="",
-        context_manifest_sha256="",
-        prompt_sha256="",
-        explanation_sha256="",
-        model_name="",
-        model_version="",
-        input_tokens=0,
-        output_tokens=0,
-        status="completed",
-        error_code=None,
-    )
-    session.add(user_message)
-    session.flush()
-    history = _conversation_history(conversation.messages, excluding_id=user_message.id)
-    try:
-        context = build_explanation_context(
-            session,
-            storage_root=storage_root,
-            instrument_id=instrument_id,
-            run_id=valuation_run_id,
-            question=question,
-            selected_refs=selected_refs,
-            mode_hint=mode_hint,
-            conversation_context=history,
-            max_input_tokens=max_input_tokens,
-        )
-        result = run_explanation(
-            context=context,
-            executor=executor,
-            model_name=model_name,
-            model_version=model_version,
-        )
-        explanation = result.explanation
-        assistant = AskCodexMessage(
-            conversation_id=conversation.id,
-            role="assistant",
-            content_blocks_json=explanation_content_blocks(explanation),
-            valuation_run_id=run.id,
-            selected_ref=",".join(explanation["selected_refs"]),
-            explanation_modes_json=list(explanation["modes"]),
-            grounding_status=explanation["grounding_status"],
-            skill_name=context.manifest["skill_name"],
-            skill_version=context.manifest["skill_version"],
-            context_manifest_path=str(
-                result.context_manifest_path.relative_to(storage_root)
-            ),
-            context_manifest_sha256=result.context_manifest_sha256,
-            prompt_sha256=result.prompt_sha256,
-            explanation_sha256=result.output_sha256,
-            model_name=model_name,
-            model_version=model_version,
-            input_tokens=result.token_usage.input_tokens,
-            output_tokens=result.token_usage.output_tokens,
-            status=explanation["status"],
-            error_code=None,
-        )
-    except (ExplanationBlocked, ExplanationExecutionError) as exc:
-        error_code = (
-            exc.code if isinstance(exc, ExplanationBlocked) else "explanation_execution_error"
-        )
-        assistant = AskCodexMessage(
-            conversation_id=conversation.id,
-            role="assistant",
-            content_blocks_json=[
-                {
-                    "type": "paragraph",
-                    "text": f"本次解释未完成：{exc}",
-                }
-            ],
-            valuation_run_id=run.id,
-            selected_ref=",".join(selected_refs),
-            explanation_modes_json=[mode_hint] if mode_hint else [],
-            grounding_status="blocked",
-            skill_name="valuation-explain",
-            skill_version="1.0.0",
-            context_manifest_path="",
-            context_manifest_sha256="",
-            prompt_sha256="",
-            explanation_sha256=sha256_json({"error": str(exc)}),
-            model_name=model_name,
-            model_version=model_version,
-            input_tokens=0,
-            output_tokens=0,
-            status="blocked",
-            error_code=error_code,
-        )
-    session.add(assistant)
-    now = datetime.now(UTC).replace(tzinfo=None)
-    conversation.latest_run_id = run.id
-    conversation.updated_at = now
-    session.commit()
-    messages = list(
-        session.scalars(
-            select(AskCodexMessage)
-            .where(AskCodexMessage.conversation_id == conversation.id)
-            .order_by(AskCodexMessage.id)
-        ).all()
-    )
-    return AskCodexResult(
-        conversation=conversation,
-        messages=tuple(messages),
-    )
 
 
 def stream_ask_codex_chat(

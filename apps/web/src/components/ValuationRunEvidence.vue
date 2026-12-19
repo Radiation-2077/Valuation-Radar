@@ -92,7 +92,7 @@ function runStageLabel(stage: string): string {
     initialized: "初始化",
     collecting: "采集证据",
     packet_ready: "输入包就绪",
-    judging: "Codex 判断",
+    judging: "AI 判断",
     modeling: "模型计算",
     card_ready: "数据卡就绪",
     card_completed: "数据卡完成",

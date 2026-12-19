@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import json
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import AiRun, Instrument, JobRun
@@ -42,7 +43,6 @@ def recover_interrupted_jobs(session: Session) -> int:
     for job in jobs:
         previous_phase = job.phase
         accumulate_execution_seconds(job, now)
-        session_id = _recover_codex_session_id(session, job)
         message = "服务重启时任务仍在执行，已停止；可恢复后继续"
         job.status = "interrupted"
         job.phase = "interrupted"
@@ -53,7 +53,6 @@ def recover_interrupted_jobs(session: Session) -> int:
             "failed_phase": previous_phase,
             "interruption_kind": "service_restart",
             "interrupted_at": now.isoformat(timespec="milliseconds") + "Z",
-            **({"codex_session_id": session_id} if session_id else {}),
         }
         append_job_event(job, "interrupted", message)
 
@@ -72,48 +71,14 @@ def recover_interrupted_jobs(session: Session) -> int:
     return len(jobs)
 
 
-def _recover_codex_session_id(session: Session, job: JobRun) -> str | None:
-    value = (job.details or {}).get("codex_session_id")
-    if isinstance(value, str) and value:
-        return value
-    latest_run = session.scalar(
-        select(AiRun)
-        .where(AiRun.job_id == job.id)
-        .order_by(AiRun.id.desc())
-        .limit(1)
-    )
-    if latest_run is None:
-        return None
-    metadata = dict(latest_run.metadata_json or {})
-    stored = metadata.get("thread_id")
-    if isinstance(stored, str) and stored:
-        return stored
-    stdout_path = metadata.get("stdout_path")
-    if not isinstance(stdout_path, str) or not stdout_path:
-        return None
-    try:
-        with open(stdout_path, encoding="utf-8", errors="replace") as file:
-            for line in file:
-                try:
-                    event = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if event.get("type") == "thread.started":
-                    thread_id = event.get("thread_id")
-                    if isinstance(thread_id, str) and thread_id:
-                        latest_run.metadata_json = {
-                            **metadata,
-                            "thread_id": thread_id,
-                        }
-                        return thread_id
-    except OSError:
-        return None
-    return None
-
-
-def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
+def resume_valuation_job(
+    session: Session,
+    job: JobRun,
+    *,
+    storage_root: Path | None = None,
+) -> JobRun:
     if job.job_type != "valuation_refresh":
-        raise ValueError("只有 Codex 估值任务支持恢复")
+        raise ValueError("只有估值任务支持恢复")
     if job.status not in RESUMABLE_VALUATION_STATUSES:
         raise ValueError("当前任务状态不能恢复")
 
@@ -138,30 +103,37 @@ def resume_valuation_job(session: Session, job: JobRun) -> JobRun:
     if active is not None:
         raise RuntimeError(f"该标的已有任务 #{active.id} 正在排队或执行")
 
-    details = dict(job.details or {})
-    for key in (
-        "errors",
-        "error_code",
-        "error_json",
-        "failed_phase",
-        "interrupted_at",
-        "report_id",
-        "published",
-        "ranking_modified",
-    ):
-        details.pop(key, None)
-    details["resume_count"] = int(details.get("resume_count") or 0) + 1
+    previous_details = dict(job.details or {})
+    details = {
+        key: previous_details[key]
+        for key in ("instrument", "valuation_kind", "prior_report_count")
+        if key in previous_details
+    }
+    details["instrument"] = (
+        details.get("instrument") or instrument.name
+    )
     details["data_policy"] = "refresh_evidence"
+    details["debug_events"] = []
+    now = datetime.now(UTC).replace(tzinfo=None)
 
     job.status = "queued"
     job.phase = "queued"
+    job.scheduled_for = now
     job.started_at = None
     job.finished_at = None
     job.error = ""
     job.error_code = None
     job.error_json = None
+    job.created_at = now
+    job.related_valuation_run_id = None
     job.details = details
-    append_job_event(job, "queued", "任务已恢复，等待 worker 重新执行")
+    session.execute(delete(AiRun).where(AiRun.job_id == job.id))
+    if storage_root is not None:
+        work_root = (storage_root / "valuation_work").resolve()
+        target = (work_root / f"job-{job.id}").resolve()
+        if target.parent == work_root and target.is_dir():
+            shutil.rmtree(target)
+    append_job_event(job, "queued", "任务已重新开始，等待 worker 执行")
     session.commit()
     session.refresh(job)
     return job

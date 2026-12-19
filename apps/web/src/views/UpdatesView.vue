@@ -50,6 +50,8 @@ import type {
   DeepSeekSettings,
   DeepSeekSettingsPatch,
   Job,
+  JobDebug,
+  JobList,
   Schedule,
   SchedulePatch,
 } from "@/api/types";
@@ -86,6 +88,7 @@ const form = reactive<SchedulePatch>({
 });
 const deepSeekForm = reactive<DeepSeekSettingsPatch>({
   model: "deepseek-flash",
+  judgment_model: "deepseek-flash",
 });
 const deepSeekToken = ref("");
 
@@ -109,6 +112,7 @@ watch(
   (settings?: DeepSeekSettings) => {
     if (!settings) return;
     deepSeekForm.model = settings.model;
+    deepSeekForm.judgment_model = settings.judgment_model;
     deepSeekToken.value = "";
   },
   { immediate: true },
@@ -137,6 +141,7 @@ const clearDeepSeekMutation = useMutation({
   mutationFn: () =>
     updateDeepSeekSettings({
       model: deepSeekForm.model ?? "deepseek-flash",
+      judgment_model: deepSeekForm.judgment_model ?? "deepseek-flash",
       clear_token: true,
     }),
   onSuccess: async (settings) => {
@@ -161,8 +166,30 @@ const refreshMutation = useMutation({
 const resumeMutation = useMutation({
   mutationFn: resumeJob,
   onSuccess: async (job) => {
-    await queryClient.invalidateQueries({ queryKey: ["jobs"] });
-    message.success(`任务 #${job.id} 已恢复并重新排队`);
+    queryClient.setQueryData<JobList>(["jobs"], (current) =>
+      current
+        ? {
+            ...current,
+            items: current.items.map((item) =>
+              item.id === job.id ? job : item,
+            ),
+          }
+        : current,
+    );
+    queryClient.setQueryData<JobDebug>(["job-debug", job.id], {
+      job,
+      events: [],
+      ai_runs: [],
+      current_action: "任务已重新开始，等待执行",
+      ai_events: [],
+    });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["job-debug", job.id],
+      }),
+    ]);
+    message.success(`任务 #${job.id} 已重新开始`);
   },
   onError: (error: Error) => {
     message.error(error.message || "任务恢复失败");
@@ -271,7 +298,6 @@ function jobActivityTime(job: Job): number {
 function durationLabel(
   job: Job,
   now = clock.value,
-  withCumulativePrefix = true,
 ): string {
   const savedSeconds = detailNumber(job, "execution_seconds");
   let totalSeconds =
@@ -290,19 +316,13 @@ function durationLabel(
   }
   if (totalSeconds <= 0) return job.status === "queued" ? "等待中" : "—";
   const seconds = Math.floor(totalSeconds);
-  const cumulative =
-    savedSeconds !== null ||
-    Number(job.details.resume_count ?? 0) > 0;
-  let label: string;
   if (seconds < 60) {
-    label = `${seconds} 秒`;
-  } else {
-    const minutes = Math.floor(seconds / 60);
-    const remaining = seconds % 60;
-    if (minutes < 60) label = `${minutes} 分 ${remaining} 秒`;
-    else label = `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+    return `${seconds} 秒`;
   }
-  return cumulative && withCumulativePrefix ? `累计 ${label}` : label;
+  const minutes = Math.floor(seconds / 60);
+  const remaining = seconds % 60;
+  if (minutes < 60) return `${minutes} 分 ${remaining} 秒`;
+  return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
 }
 
 const jobColumns = computed<DataTableColumns<Job>>(() => [
@@ -407,9 +427,7 @@ const workflowNotice = computed<WorkflowNotice | null>(() => {
       type: "warning",
       title: "本次更新受阻",
       message:
-        (typeof job.error_json?.message === "string"
-          ? job.error_json.message
-          : "") ||
+        job.error ||
         detail ||
         "必需数据未满足获取、时效或校验条件，上一版本保持可读。",
     };
@@ -423,7 +441,7 @@ const workflowNotice = computed<WorkflowNotice | null>(() => {
         job.details.interruption_kind === "service_restart"
           ? "服务重启导致任务中断"
           : "任务执行中断",
-      message: `任务在${phaseText}阶段中断，累计执行 ${durationLabel(job, clock.value, false)}；可点击“恢复”继续。`,
+      message: `任务在${phaseText}阶段中断，本次执行 ${durationLabel(job)}；可点击“重新开始”。`,
     };
   }
   if (job.status === "cancelled") {
@@ -455,7 +473,7 @@ const workflowSteps = computed<WorkflowStep[]>(() => {
 
   const titles =
     job.job_type === "valuation_refresh"
-      ? ["准备证据", "Codex 判断", "模型计算", "校验发布"]
+      ? ["准备证据", "AI 判断", "模型计算", "校验发布"]
       : job.job_type === "instrument_data_refresh"
         ? ["读取标的", "更新行情", "补充证据", "写入数据"]
       : ["交易日检查", "行情抓取", "写入快照", "排名处理"];
@@ -537,8 +555,8 @@ function valuationStepDescriptions(job: Job): string[] {
     trace.judgment_status === "carried_forward"
       ? "证据无实质变化，复用已有判断"
       : trace.judgment_status === "completed"
-        ? "Codex 分析判断已完成"
-        : "Codex 正在分析业务质量与估值假设",
+        ? "AI 分析判断已完成"
+        : "DeepSeek 正在分析业务质量与估值假设",
     modelIds.length
       ? `已完成 ${modelIds.length} 个估值模型`
       : "正在执行估值模型与数据卡计算",
@@ -632,6 +650,7 @@ function saveDeepSeek() {
   const token = deepSeekToken.value.trim();
   saveDeepSeekMutation.mutate({
     model: deepSeekForm.model ?? "deepseek-flash",
+    judgment_model: deepSeekForm.judgment_model ?? "deepseek-flash",
     ...(token ? { token } : {}),
   });
 }
@@ -723,7 +742,7 @@ function confirmDeleteJob() {
           <NSpace class="card-heading ai-settings-heading" align="center" justify="space-between">
             <div>
               <NH2>DeepSeek API 直连</NH2>
-              <NText depth="3">用于“问 AI”的流式聊天，不改变估值任务当前使用的 Codex 链路。</NText>
+              <NText depth="3">同一 API Token 同时用于“问 AI”和估值分析判断。</NText>
             </div>
             <NSpace align="center" :size="8">
               <NTag
@@ -754,7 +773,7 @@ function confirmDeleteJob() {
             :show-feedback="false"
             class="ai-settings-form"
           >
-            <NGrid responsive="screen" cols="1 s:2 l:3" :x-gap="20" :y-gap="12">
+            <NGrid responsive="screen" cols="1 s:2 l:4" :x-gap="20" :y-gap="12">
               <NGridItem>
                 <NFormItem label="服务商">
                   <NInput value="DeepSeek 官方 API" disabled />
@@ -774,6 +793,15 @@ function confirmDeleteJob() {
                     v-model:value="deepSeekForm.model"
                     :options="deepSeekModelOptions"
                     aria-label="DeepSeek 聊天模型"
+                  />
+                </NFormItem>
+              </NGridItem>
+              <NGridItem>
+                <NFormItem label="估值判断模型">
+                  <NSelect
+                    v-model:value="deepSeekForm.judgment_model"
+                    :options="deepSeekModelOptions"
+                    aria-label="DeepSeek 估值判断模型"
                   />
                 </NFormItem>
               </NGridItem>
@@ -819,7 +847,7 @@ function confirmDeleteJob() {
                     清除 Token
                   </NButton>
                 </template>
-                清除后将回退到 Codex 问答复，确定继续吗？
+                清除后“问 AI”和新的估值判断都将不可用，确定继续吗？
               </NPopconfirm>
             </NSpace>
             <NText depth="3">
@@ -895,7 +923,7 @@ function confirmDeleteJob() {
             </NButton>
           </NSpace>
           <NP depth="3">
-            自动更新会刷新行情、宏观缓存和当前排名。完整 Codex 估值按独立策略运行，不会未经校验覆盖当前估值。
+            自动更新会刷新行情、宏观缓存和当前排名。完整 AI 估值按独立策略运行，不会未经校验覆盖当前估值。
           </NP>
           </NSpace>
         </NCard>
@@ -1003,7 +1031,7 @@ function confirmDeleteJob() {
                 type="info"
                 :bordered="false"
               >
-                Codex
+                AI
               </NTag>
             </div>
             <NSpace :size="8">
@@ -1016,10 +1044,10 @@ function confirmDeleteJob() {
                   resumeMutation.isPending.value
                   && resumeMutation.variables.value === debugJob.id
                 "
-                :aria-label="`恢复任务 #${debugJob.id}`"
+                :aria-label="`重新开始任务 #${debugJob.id}`"
                 @click="resumeDebugJob"
               >
-                恢复任务
+                重新开始
               </NButton>
               <NButton
                 size="small"
@@ -1062,7 +1090,7 @@ function confirmDeleteJob() {
               <strong>{{ formatDateTime(debugJob.started_at ?? debugJob.created_at) }}</strong>
             </div>
             <div>
-              <span>累计耗时</span>
+              <span>本次耗时</span>
               <strong :data-job-duration="debugJob.id">
                 {{ detailDuration(debugJob) }}
               </strong>
@@ -1101,7 +1129,7 @@ function confirmDeleteJob() {
           title="任务正在执行"
           :bordered="false"
         >
-          确认后会立即终止 Codex 子进程，并删除该任务记录。此操作不可恢复。
+          确认后会请求取消当前任务并删除任务记录。此操作不可恢复。
         </NAlert>
         <NText type="error" strong>此操作不可恢复，确定永久删除吗？</NText>
       </NSpace>

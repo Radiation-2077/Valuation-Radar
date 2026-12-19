@@ -11,8 +11,10 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import best_match
 
-SKILL_ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_PATH = SKILL_ROOT / "references" / "card-v1.2.schema.json"
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+SCHEMA_PATH = (
+    PROJECT_ROOT / "schemas" / "value-investing" / "card-v1.2.schema.json"
+)
 SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
 

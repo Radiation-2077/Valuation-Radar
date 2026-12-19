@@ -45,7 +45,7 @@
 
 1. 从已入库数据构建 quality-gated valuation packet。
 2. 与上一版已发布 run 比较输入和模型变化。
-3. 需要时运行无网络 judgment；否则复用同一 packet 的有效 judgment。
+3. 需要时通过 DeepSeek JSON mode 生成 judgment，并在本地按完整 Schema 校验；否则复用同一 packet 的有效 judgment。
 4. 运行分析模型和确定性市场模型。
 5. 组装 schema 1.2、presentation 2.0 卡片。
 6. 校验 packet、judgment、模型、trace、卡片和来源快照。
@@ -80,13 +80,15 @@ ETF 仍由 worker 明确阻塞为 `unsupported_path`。
 
 ## 问 AI
 
-问 AI 使用 DeepSeek 官方 Chat Completions API 直连，不经过 Codex harness。估值任务仍使用 Codex CLI 和 `value-investing` skill，两条链路相互独立。
+问 AI 和估值判断都使用 DeepSeek 官方 Chat Completions API 直连。两者共用后端私有 Token，但分别配置聊天模型和估值判断模型；未配置 Token 时直接返回明确错误，不回退启动其他 CLI。
+
+估值判断关闭工具与联网检索，全部证据按 token 预算内联。请求使用 JSON mode，响应在本地依次通过 JSON Schema、证据引用、模型准入和假设边界校验；结构不合法时最多尝试两次（含一次重试），语义校验失败则形成可审计的诊断，不会进入模型计算或发布。
 
 Token 通过更新中心保存到后端私有文件，接口只返回脱敏尾号。对话按标的持久化，同一标的的 A/H 页面共享历史；用户可新建对话、继续历史、从任一用户节点修改重问，并删除整组对话。
 
 上下文按问题检索，而不是每次注入整份估值包。检索范围包括当前 run 的财务事实、假设、模型公式、计算结果、质量分项和评分规则；问题提到其他标的名称或代码时，会按需附加对方最新已发布估值摘要。最终聊天上下文有独立 token 上限。
 
-深度思考开启时使用 DeepSeek reasoning 模式；联网搜索开启时声明 `deepseek_web_search` 服务端工具，模型自行决定是否搜索，来源随回答保留。两者同时开启时使用深度搜索。
+问 AI 的深度思考开启时使用 DeepSeek reasoning 模式；联网搜索开启时声明 `deepseek_web_search` 服务端工具，模型自行决定是否搜索，来源随回答保留。两者同时开启时使用深度搜索。估值判断固定启用高强度推理，以保证模型选择和假设质量。
 
 回答采用流式 Markdown，禁止原始 HTML。正文不得出现 `fact:`、`model:`、`assumption:` 等内部引用。服务端持久化输入/输出 Token、首字等待和流式输出时长，前端据此显示输出速度，并提供自动滚动、轮次导航和节点重问。
 

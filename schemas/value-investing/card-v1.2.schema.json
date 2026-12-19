@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://valuation-radar.local/skills/value-investing/card-v1.2.schema.json",
+  "$id": "https://valuation-radar.local/schemas/value-investing/card-v1.2.schema.json",
   "title": "Valuation Radar value-investing card v1.2",
   "description": "Canonical structured valuation card shared by Codex output, backend import and Web rendering.",
   "type": "object",

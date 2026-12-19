@@ -288,6 +288,7 @@ export interface DeepSeekSettings {
   provider: "deepseek";
   base_url: string;
   model: "deepseek-flash" | "deepseek-v4-pro";
+  judgment_model: "deepseek-flash" | "deepseek-v4-pro";
   configured: boolean;
   token_hint: string;
   managed_by: "panel" | "environment" | "none";
@@ -296,6 +297,7 @@ export interface DeepSeekSettings {
 
 export interface DeepSeekSettingsPatch {
   model: DeepSeekSettings["model"];
+  judgment_model?: DeepSeekSettings["judgment_model"] | null;
   token?: string | null;
   clear_token?: boolean;
 }
@@ -364,7 +366,7 @@ export interface AiRunDebug {
   cost_estimate: AiCostEstimate | null;
 }
 
-export interface CodexMilestone {
+export interface AiMilestone {
   sequence: number;
   kind: string;
   message: string;
@@ -375,7 +377,7 @@ export interface JobDebug {
   events: JobDebugEvent[];
   ai_runs: AiRunDebug[];
   current_action: string;
-  codex_events: CodexMilestone[];
+  ai_events: AiMilestone[];
 }
 
 export interface ClearJobsResult {

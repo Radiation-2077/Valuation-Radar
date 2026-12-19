@@ -6,7 +6,7 @@
 
 # Operations Runbook
 
-This document covers local development startup, health checks, and common failures. See [Quick Start](QUICKSTART.md) for first-time installation, [Dependencies](DEPENDENCIES.md) for version details, and [Codex Skill setup](CODEX_SKILLS.md) for Skill installation.
+This document covers local development startup, health checks, and common failures. See [Quick Start](QUICKSTART.md) for first-time installation, [Dependencies](DEPENDENCIES.md) for version details, and [Codex Skills](CODEX_SKILLS.md) for optional offline skills.
 
 > **Scope:** The project is currently developed and validated primarily for the A-share market and Linux. The commands below primarily target Linux. The AI valuation logic itself is not market-specific, but non-A-share markets and non-Linux environments have not been tested; verify commands such as `date` and SQLite backups for your shell and platform, and use other configurations at your own risk. The project follows a long-term value-investing approach: buy good companies at reasonable or cheap prices and hold them for the long term; it is not intended for short-term speculation.
 
@@ -68,38 +68,36 @@ If Tencent is unavailable, the worker tries the approved Sina price fallback onl
 
 ## Configure Ask AI
 
-Open **Update Center** and configure the token in **DeepSeek API direct connection**. Changes apply to the next Ask AI request without restarting the API.
+Open **Update Center** and configure the token, chat model, and valuation judgment model in **DeepSeek API direct connection**. Changes apply to the next Ask AI or valuation judgment without restarting the API.
 
 ```bash
 curl -s http://127.0.0.1:8000/api/v1/ai-settings/deepseek
 ```
 
-The response exposes only `configured`, `token_hint`, the model, and timestamps; it never returns the full token. The token file is stored at:
+The response exposes only `configured`, `token_hint`, both model names, and timestamps; it never returns the full token. The token file is stored at:
 
 ```text
 storage/private/deepseek.json
 ```
 
-Ask AI supports streaming Markdown, deep thinking, web search, on-demand context, cross-instrument lookup, history, and node-level regeneration. New answers record input/output tokens, first-token latency, and output speed. Without a token, the panel falls back to the Codex conversation path.
+Ask AI supports streaming Markdown, deep thinking, web search, on-demand context, cross-instrument lookup, history, and node-level regeneration. New answers record input/output tokens, first-token latency, and output speed. Without a token, the endpoint returns a clear error instead of falling back to another CLI.
 
-## Re-value with Codex
+## Re-value with AI
 
-Select **Request Codex re-valuation** in the valuation details. When data, models, the card, and the publication bundle all pass validation, the valuation is published directly and rankings are rebuilt; failures leave the previous ranking intact.
+Select **Re-value** in the valuation details. The DeepSeek response is validated locally against the schema and business rules before deterministic models, card assembly, and publication validation run. If everything passes, the valuation is published and rankings are rebuilt; failures leave the previous ranking intact.
 
-Check the CLI, login state, and Skills:
+Check the API token, chat model, and valuation judgment model:
 
 ```bash
-codex --version
-codex login status
-test -f "$HOME/.codex/skills/value-investing/SKILL.md"
-test -f "$HOME/.codex/skills/investment-ranking/SKILL.md"
+curl -s http://127.0.0.1:8000/api/v1/ai-settings/deepseek
 ```
 
 Job logs are stored at:
 
 ```text
-storage/staging/job-{id}/{instrument-name}/codex.stdout.jsonl
-storage/staging/job-{id}/{instrument-name}/codex.stderr.log
+storage/valuation_work/job-{id}/*/judgment/deepseek.response.json
+storage/valuation_work/job-{id}/*/judgment/deepseek.request.json
+storage/valuation_work/job-{id}/*/judgment/deepseek.error.log
 ```
 
 ## Prepare a valuation packet
@@ -174,8 +172,8 @@ pnpm test:e2e
 | A section cache entry is not reusable | Check input hashes, model versions, and `invalidated_at`; do not reuse by section key alone |
 | A judgment is blocked | Inspect `llm_task_blocked.json` for evidence refs, hashes, or context scope; no judgment is produced |
 | A judgment process attempts network access | Confirm the command includes `sandbox_workspace_write.network_access=false` |
-| Codex exits with a non-zero code | Inspect `codex.stderr.log`, `ai_runs`, and `codex login status` |
-| Codex reports that a Skill cannot be found | Check global links using [Codex Skill setup](CODEX_SKILLS.md) |
+| DeepSeek returns 401/403 | Re-save or clear the token and verify balance, model access, and service status |
+| The judgment fails schema validation | Inspect `deepseek.response.json`, `deepseek.error.log`, and the corresponding `ai_runs` record |
 | The API is unreachable | Check `127.0.0.1:8000/health` and the `pnpm dev:api` logs |
 | The page is unreachable | Check `127.0.0.1:5173` and the `pnpm dev:web` logs |
 | A valuation is missing from rankings | Inspect the job's `blocked`/`failed` reason, the run status, and publication-bundle verification |

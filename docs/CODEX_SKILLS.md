@@ -4,16 +4,16 @@
   <a href="./en/CODEX_SKILLS.md">English</a>
 </p>
 
-# Codex Skill 安装
+# 可选 Codex Skills（手工离线研究）
 
-估值雷达包含两个版本化的项目 Skill：
+估值雷达运行时不再调用 Codex，也不读取 `.codex/skills/`。以下两个版本化 Skill 仅保留给手工离线研究、抽样复核和开发对照：
 
 | Skill | 路径 | 职责 |
 |---|---|---|
 | `value-investing` | `.codex/skills/value-investing/` | 检索证据、估值、生成并校验 schema 1.2 数据卡 |
 | `investment-ranking` | `.codex/skills/investment-ranking/` | 读取数据卡，生成三套风险偏好的离线排序 JSON |
 
-Codex 的官方 Skill 说明见 <https://developers.openai.com/codex/skills>。本文只说明本地开发时如何让 CLI 和 worker 找到这两个 Skill。
+Codex 的官方 Skill 说明见 <https://developers.openai.com/codex/skills>。本文只说明手工使用 Codex 时如何找到这两个 Skill；部署和使用 Web 应用本身不需要它们。
 
 > **适用范围：** 当前主要开发和验证目标是 A 股市场与 Linux。AI 估值逻辑本身不挑市场；非 A 股市场及非 Linux 环境尚未经过测试，请自行验证并承担风险。项目基于长线价值投资逻辑，强调以合理或便宜的价格买入好公司并长期持有，不适合短线投机使用。
 
@@ -25,7 +25,7 @@ Codex 的入口文件必须命名为 `SKILL.md`，目录名与 frontmatter 里�
 
 ## 2. 安装到当前开发账户
 
-后端 worker 会把 Codex 的当前目录设为 `storage/staging/job-*`。为保证子目录执行时也能发现 Skill，推荐把仓库中的两个 Skill 链接到当前开发账户的全局目录：
+如果希望在任意目录手工调用 Codex，可以把仓库中的两个 Skill 链接到当前开发账户的全局目录：
 
 ```bash
 mkdir -p "$HOME/.codex/skills"
@@ -42,7 +42,7 @@ ln -sfn "$PWD/.codex/skills/investment-ranking" \
 
 两个 Skill 应一起安装。`investment-ranking` 通过相邻的 `value-investing` 目录加载 schema 和校验脚本；只安装其中一个会导致离线排序或校验路径失败。
 
-## 3. 登录 Codex
+## 3. 手工运行准备
 
 Codex CLI 的安装方式以官方文档为准：<https://developers.openai.com/codex/>。
 
@@ -52,13 +52,7 @@ codex login
 codex login status
 ```
 
-AI 估值任务使用启动 worker 的账户所持有的 Codex 登录态。开发时通常就是当前登录用户，不需要额外切换账户。
-
-不要把 `$CODEX_HOME`、`auth.json`、shell 历史或导出令牌写入仓库和日志。若 `.env` 中需要指定 CLI 路径，可使用：
-
-```dotenv
-CODEX_BINARY=/absolute/path/to/codex
-```
+手工调用时使用当前账户的 Codex 登录态。不要把 `$CODEX_HOME`、`auth.json`、shell 历史或导出令牌写入仓库和日志。Web 应用不使用 Codex 登录态，也不需要 `CODEX_BINARY` 配置。
 
 ## 4. 验证安装
 
@@ -69,7 +63,7 @@ test -f "$HOME/.codex/skills/value-investing/SKILL.md"
 test -f "$HOME/.codex/skills/investment-ranking/SKILL.md"
 ```
 
-项目的 schema 校验脚本依赖 `.venv` 中的 `jsonschema`：
+项目的 schema 校验脚本依赖 `.venv` 中的 `jsonschema`，正式 Schema 位于 `schemas/value-investing/card-v1.2.schema.json`：
 
 ```bash
 node scripts/python.mjs .codex/skills/value-investing/scripts/scorecard.py list \
@@ -82,20 +76,21 @@ node scripts/python.mjs .codex/skills/value-investing/scripts/scorecard.py list 
 请使用 $value-investing 对测试标的做一次完整估值，并输出 schema 1.2 数据卡。
 ```
 
-后端任务的 prompt 已经显式要求使用 `value-investing`。自动触发描述主要用于手工对话。
+后端任务不会读取或调用 `value-investing`；本 Skill 只影响手工 Codex 对话。
 
 ## 5. 修改 Skill
 
 | 修改内容 | 文件 |
 |---|---|
 | 触发描述、主流程、硬性输出规则 | `SKILL.md` |
-| 数据卡 schema 与 presentation 契约 | `references/` |
+| 正式数据卡 Schema | `schemas/value-investing/card-v1.2.schema.json` |
+| presentation 契约与参考资料 | `references/` |
 | 校验、评分、缓存脚本 | `scripts/` |
 | 展示名和默认提示 | `agents/openai.yaml` |
 
 修改 `SKILL.md` 或 `references/` 后无需重新编译。使用符号链接安装时会直接读取新文件。
 
-Skill 与 Web 后端共同消费 schema 1.2。修改 schema、评分字段或展示区块时，必须同步运行：
+Skill 与 Web 后端共同消费 `schemas/value-investing/card-v1.2.schema.json`。修改 schema、评分字段或展示区块时，必须同步运行：
 
 ```bash
 pnpm test:api
@@ -115,7 +110,5 @@ pnpm typecheck
 | 分支切换后 Skill 未更新 | 确认全局位置是指向当前仓库的符号链接 |
 | Skill 脚本报缺少 `jsonschema` | 使用 `node scripts/python.mjs`，并重新执行 `pnpm run bootstrap` |
 | Codex 无网络 | 检查代理、DNS、CA；先访问 `https://qt.gtimg.cn/q=sh600941` |
-| 旧会话恢复失败 | 检查 `thread_id`、原工作目录和 Codex 会话目录是否仍存在 |
-| 任务删除后仍有 Codex 子进程 | 查看对应 `codex.stderr.log`，并重启 `pnpm dev` |
 
 Skill 可以发现并读取文件，也可能按照其流程联网取证。只安装经过审查的 Skill，并保持 Codex 的 `workspace-write` 沙箱。

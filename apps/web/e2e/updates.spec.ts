@@ -63,13 +63,13 @@ test("shows schedule controls and update history", async ({ page }) => {
   const dialog = page.locator(".job-detail-drawer");
   await expect(dialog).toContainText("宁德时代 · 任务 #1000");
   await expect(page.getByText("任务事件流")).toBeVisible();
-  await expect(page.getByText("Codex 事件流")).toBeVisible();
-  await expect(page.getByText("Codex 当前动作")).toBeVisible();
+  await expect(page.getByText("模型调用事件")).toBeVisible();
+  await expect(page.getByText("AI 当前动作")).toBeVisible();
   await expect(page.getByRole("button", { name: "运行证据" })).toHaveCount(0);
   await expect(page.getByText("估值依据与计算过程", { exact: true })).toBeVisible();
   await expect(page.getByText("血缘与诊断", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "刷新 Debug" })).toBeVisible();
-  await expect(page.getByText("Codex 实时输出")).toHaveCount(0);
+  await expect(page.getByText("模型实时输出")).toHaveCount(0);
   const closeButton = dialog.locator(".n-drawer-header__close");
   await expect(closeButton).toBeVisible();
   await closeButton.click();
@@ -88,6 +88,7 @@ test("saves DeepSeek token from the updates settings panel", async ({ page }) =>
         provider: "deepseek",
         base_url: "https://api.deepseek.com",
         model: "deepseek-flash",
+        judgment_model: "deepseek-v4-pro",
         configured: true,
         token_hint: "••••5678",
         managed_by: "panel",
@@ -106,6 +107,7 @@ test("saves DeepSeek token from the updates settings panel", async ({ page }) =>
     .poll(() => patched?.token)
     .toBe("sk-panel-test-5678");
   expect(patched?.model).toBe("deepseek-flash");
+  expect(patched?.judgment_model).toBe("deepseek-flash");
   await expect(page.getByText("••••5678", { exact: true })).toBeVisible();
 });
 
@@ -230,11 +232,11 @@ test("shows publications directly without a manual review stage", async ({ page 
   await page.goto("/updates");
   const published = page.locator(".n-data-table-tr").filter({ hasText: "#801" });
   await expect(published).toContainText("发布完成");
-  await expect(page.getByText("待复核 Codex 估值")).toHaveCount(0);
+  await expect(page.getByText("待复核 AI 估值")).toHaveCount(0);
   await expect(page.getByText("已拒绝候选")).toHaveCount(0);
 });
 
-test("uses latest activity and shows cumulative execution time", async ({ page }) => {
+test("uses latest activity and shows current execution time", async ({ page }) => {
   const jobs = [
     {
       id: 902,
@@ -278,7 +280,7 @@ test("uses latest activity and shows cumulative execution time", async ({ page }
   await page
     .getByRole("button", { name: "查看任务 #901 详情" })
     .click();
-  await expect(page.locator('[data-job-duration="901"]')).toHaveText("累计 10 分 15 秒");
+  await expect(page.locator('[data-job-duration="901"]')).toHaveText("10 分 15 秒");
   await expect(page.getByText("服务重启导致任务中断")).toHaveCount(0);
 });
 
@@ -314,7 +316,7 @@ test("explains an interruption with its actual phase", async ({ page }) => {
   await page.goto("/updates");
   await expect(page.getByText("服务重启导致任务中断", { exact: true })).toBeVisible();
   await expect(
-    page.getByText("任务在发布校验阶段中断，累计执行 2 分 5 秒；可点击“恢复”继续。"),
+    page.getByText("任务在发布校验阶段中断，本次执行 2 分 5 秒；可点击“重新开始”。"),
   ).toBeVisible();
 });
 
@@ -358,12 +360,13 @@ test("shows blocked updates as recoverable data failures", async ({ page }) => {
   await page
     .getByRole("button", { name: "查看任务 #904 详情" })
     .click();
-  await expect(page.getByRole("button", { name: "恢复任务 #904" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新开始任务 #904" })).toBeVisible();
 });
 
-test("resumes an interrupted Codex valuation job", async ({ page }) => {
-  let resumedJob = 0;
-  const interruptedJob = {
+test("restarts an interrupted AI valuation job with fresh state", async ({ page }) => {
+  let currentJob: Record<string, unknown> & {
+    details: Record<string, unknown>;
+  } = {
     id: 808,
     job_type: "valuation_refresh",
     trigger: "manual",
@@ -377,26 +380,60 @@ test("resumes an interrupted Codex valuation job", async ({ page }) => {
     details: { instrument: "香港证券ETF", failed_phase: "valuing" },
     created_at: "2026-10-25T01:00:00",
   };
+  const resumedJob = {
+    ...currentJob,
+    status: "queued",
+    phase: "queued",
+    scheduled_for: "2026-10-26T01:00:00",
+    started_at: null,
+    finished_at: null,
+    error: "",
+    details: {
+      instrument: "香港证券ETF",
+      data_policy: "refresh_evidence",
+      debug_events: [
+        {
+          at: "2026-10-26T01:00:00.000Z",
+          phase: "queued",
+          message: "任务已重新开始，等待 worker 执行",
+        },
+      ],
+    },
+    created_at: "2026-10-26T01:00:00",
+  };
 
   await page.route("**/api/v1/jobs?limit=20", (route) =>
-    route.fulfill({ json: { items: [interruptedJob] } }),
+    route.fulfill({ json: { items: [currentJob] } }),
   );
   await page.route("**/api/v1/jobs/808/resume", (route) => {
-    resumedJob = 808;
+    currentJob = resumedJob;
     return route.fulfill({
       status: 202,
-      json: { ...interruptedJob, status: "queued", phase: "queued", error: "" },
+      json: resumedJob,
     });
   });
+  await page.route("**/api/v1/jobs/808/debug", (route) =>
+    route.fulfill({
+      json: {
+        job: currentJob,
+        events: currentJob.details.debug_events ?? [],
+        ai_runs: [],
+        current_action: "任务已重新开始，等待执行",
+        ai_events: [],
+      },
+    }),
+  );
 
   await page.goto("/updates");
   const row = page.locator(".n-data-table-tr").filter({ hasText: "#808" });
   await expect(row).toContainText("已中断");
   await row.getByRole("button", { name: "查看任务 #808 详情" }).click();
-  await page.getByRole("button", { name: "恢复任务 #808" }).click();
+  await page.getByRole("button", { name: "重新开始任务 #808" }).click();
 
-  expect(resumedJob).toBe(808);
-  await expect(page.getByText("任务 #808 已恢复并重新排队")).toBeVisible();
+  await expect(page.getByText("任务 #808 已重新开始")).toBeVisible();
+  await expect(page.locator(".job-detail-drawer")).toContainText("排队中");
+  await expect(page.locator('[data-job-duration="808"]')).toHaveText("等待中");
+  await expect(page.getByText("上一次运行记录")).toHaveCount(0);
 });
 
 test("confirms a running job deletion in one modal", async ({ page }) => {
@@ -431,7 +468,7 @@ test("confirms a running job deletion in one modal", async ({ page }) => {
     .click();
   await page.getByRole("button", { name: "删除任务 #804" }).click();
   await expect(page.getByText("确认删除任务", { exact: true })).toBeVisible();
-  await expect(page.getByText("确认后会立即终止 Codex 子进程")).toBeVisible();
+  await expect(page.getByText("确认后会请求取消当前任务并删除任务记录")).toBeVisible();
   await expect(page.getByText("此操作不可恢复，确定永久删除吗？")).toBeVisible();
   expect(deleteCalls).toBe(0);
 
@@ -469,12 +506,12 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
       message: `实时事件 ${index + 1}`,
     }));
     const milestoneStart = Math.max(0, debugCalls - 3);
-    const codexEvents = Array.from(
+    const aiEvents = Array.from(
       { length: Math.min(debugCalls, 3) },
       (_, index) => ({
         sequence: milestoneStart + index + 1,
-        kind: "milestone",
-        message: `Codex milestone ${milestoneStart + index + 1}`,
+        kind: index % 2 === 0 ? "info" : "success",
+        message: `DeepSeek API 调用事件 ${milestoneStart + index + 1}`,
       }),
     );
     await route.fulfill({
@@ -486,12 +523,15 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
             id: 1,
             status: "completed",
             model: "deepseek-flash",
-            cli_version: "codex-test",
+            cli_version: "",
             exit_code: -3,
             prompt_path: "",
             output_path: "",
             stderr: "",
-            metadata: { thread_id: "thread-test" },
+            metadata: {
+              provider: "deepseek",
+              endpoint: "chat/completions",
+            },
             started_at: startedAt,
             finished_at: startedAt,
             token_usage: {
@@ -517,14 +557,14 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
             id: 2,
             status: "running",
             model: "deepseek-flash",
-            cli_version: "codex-test",
+            cli_version: "",
             exit_code: null,
             prompt_path: "",
             output_path: "",
             stderr: "",
             metadata: {
-              thread_id: "thread-test",
-              resume_session_id: "thread-test",
+              provider: "deepseek",
+              endpoint: "chat/completions",
             },
             started_at: startedAt,
             finished_at: null,
@@ -549,7 +589,7 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
           },
         ],
         current_action: `正在核验第 ${debugCalls} 批数据`,
-        codex_events: codexEvents,
+        ai_events: aiEvents,
       },
     });
   });
@@ -569,9 +609,9 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
   expect(nextDuration).toBeGreaterThan(initialDuration);
 
   const eventStream = page.locator(".debug-events--task");
-  const codexStream = page.locator(".debug-events--codex");
-  await expect(page.getByText("Codex 当前动作")).toBeVisible();
-  await expect(page.getByText("Codex 会话", { exact: true })).toHaveCount(0);
+  const aiStream = page.locator(".debug-events--ai");
+  await expect(page.getByText("AI 当前动作")).toBeVisible();
+  await expect(page.getByText("模型会话", { exact: true })).toHaveCount(0);
   await expect(page.getByText("DeepSeek 用量与费用", { exact: true })).toBeVisible();
   await expect(page.getByText("低谷时段", { exact: true })).toBeVisible();
   await expect(page.getByText("折合人民币", { exact: true })).toBeVisible();
@@ -594,39 +634,39 @@ test("shows live elapsed time and stable parallel debug streams", async ({ page 
     expect(cardBox!.height).toBeLessThan(150);
   }
   await expect(page.getByText("共 2 次调用", { exact: true })).toBeVisible();
-  await expect(page.getByText("Codex 运行", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("模型运行", { exact: false })).toHaveCount(0);
   await expect(page.getByText("输入 Token", { exact: true })).toBeVisible();
   await expect(page.getByText("1,500", { exact: true })).toBeVisible();
-  await expect(page.getByText("Codex 实时输出")).toHaveCount(0);
+  await expect(page.getByText("模型实时输出")).toHaveCount(0);
   const refreshButton = page.getByRole("button", { name: "刷新 Debug" });
   await expect(eventStream).toBeVisible();
-  await expect(codexStream).toBeVisible();
+  await expect(aiStream).toBeVisible();
 
   const before = {
     events: await eventStream.boundingBox(),
-    codex: await codexStream.boundingBox(),
-    codexCount: await codexStream.locator(".n-timeline-item").count(),
-    firstCodex: await codexStream.locator(".n-timeline-item").first().innerText(),
+    ai: await aiStream.boundingBox(),
+    aiCount: await aiStream.locator(".n-timeline-item").count(),
+    firstAi: await aiStream.locator(".n-timeline-item").first().innerText(),
     button: await refreshButton.boundingBox(),
     calls: debugCalls,
   };
   await expect.poll(() => debugCalls).toBeGreaterThan(before.calls + 1);
-  await expect(codexStream).toContainText(before.firstCodex);
-  expect(await codexStream.locator(".n-timeline-item").count()).toBeGreaterThan(
-    before.codexCount,
+  await expect(aiStream).toContainText(before.firstAi);
+  expect(await aiStream.locator(".n-timeline-item").count()).toBeGreaterThan(
+    before.aiCount,
   );
   const after = {
     events: await eventStream.boundingBox(),
-    codex: await codexStream.boundingBox(),
+    ai: await aiStream.boundingBox(),
     button: await refreshButton.boundingBox(),
   };
 
   if ((page.viewportSize()?.width ?? 0) > 960) {
-    expect(after.events?.y).toBeCloseTo(after.codex?.y ?? 0, 0);
-    expect(after.events?.x ?? 0).toBeLessThan(after.codex?.x ?? 0);
+    expect(after.events?.y).toBeCloseTo(after.ai?.y ?? 0, 0);
+    expect(after.events?.x ?? 0).toBeLessThan(after.ai?.x ?? 0);
   }
   expect(after.events?.height).toBeCloseTo(before.events?.height ?? 0, 0);
-  expect(after.codex?.height).toBeCloseTo(before.codex?.height ?? 0, 0);
+  expect(after.ai?.height).toBeCloseTo(before.ai?.height ?? 0, 0);
   expect(after.button?.width).toBeCloseTo(before.button?.width ?? 0, 0);
 });
 
@@ -712,7 +752,7 @@ test("uses a distinct debug layout for market refresh jobs", async ({ page }) =>
         ],
         ai_runs: [],
         current_action: "任务已完成",
-        codex_events: [],
+        ai_events: [],
       },
     }),
   );
@@ -725,8 +765,8 @@ test("uses a distinct debug layout for market refresh jobs", async ({ page }) =>
   await expect(page.locator(".job-detail-drawer")).toContainText("全市场 · 任务 #1001");
   await expect(page.getByText("刷新结果", { exact: true })).toBeVisible();
   await expect(page.getByText(/^有效行情/)).toBeVisible();
-  await expect(page.getByText("Codex 当前动作", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Codex 事件流", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("AI 当前动作", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("模型调用事件", { exact: true })).toHaveCount(0);
 });
 
 test("opens one task detail drawer at a time and closes from the top-right x", async ({ page }) => {
@@ -755,8 +795,8 @@ test("opens one task detail drawer at a time and closes from the top-right x", a
           job,
           events: [],
           ai_runs: [],
-          current_action: "Codex 执行完成",
-          codex_events: [],
+          current_action: "AI 执行完成",
+          ai_events: [],
         },
       }),
     );

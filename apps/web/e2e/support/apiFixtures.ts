@@ -565,6 +565,7 @@ export function installDefaultApiRoutes(page: Page): void {
           provider: "deepseek",
           base_url: "https://api.deepseek.com",
           model: "deepseek-flash",
+          judgment_model: "deepseek-flash",
           configured: true,
           token_hint: "••••9abc",
           managed_by: "panel",
@@ -582,7 +583,13 @@ export function installDefaultApiRoutes(page: Page): void {
           events: [{ at: "2026-12-01T10:00:00", phase: "valuing", message: "正在估值" }],
           ai_runs: [],
           current_action: "读取冻结证据",
-          codex_events: [{ sequence: 1, kind: "message", message: "分析已完成" }],
+          ai_events: [
+            {
+              sequence: 1,
+              kind: "info",
+              message: "DeepSeek API 请求已发送 · POST /chat/completions · deepseek-flash",
+            },
+          ],
         },
       });
     }

@@ -21,7 +21,7 @@
 | Node.js | 22+，推荐 22 LTS |
 | pnpm | 11.10.0，由 `packageManager` 声明 |
 | SQLite | Python 自带；`sqlite3` CLI 可选 |
-| Codex CLI | 仅 AI 估值需要 |
+| DeepSeek API Token | 估值判断与问 AI 需要 |
 
 Ubuntu 24.04 可先安装基础工具：
 
@@ -53,7 +53,7 @@ npm install --global pnpm@11.10.0
 pnpm --version
 ```
 
-项目命令通过 Node 启动器兼容 Linux、macOS 和原生 Windows 的虚拟环境目录。由于 Codex 后台任务使用 POSIX 进程组管理，Windows 上执行 AI 估值仍建议使用 WSL2。
+项目命令通过 Node 启动器兼容 Linux、macOS 和原生 Windows 的虚拟环境目录；当前完整测试基线仍以 Linux 为主。
 
 ## 2. 获取代码
 
@@ -85,46 +85,21 @@ pnpm run bootstrap
 
 bootstrap 会隔离 shell 中已有的 `PYTHONPATH` 和 `PYTHONHOME`，避免 ROS、Conda 或其他 Python 环境把包注入项目虚拟环境。
 
-## 4. 准备 Codex Skill（可选）
+## 4. 配置 DeepSeek API
 
-如果只开发排名、详情和普通行情刷新，可以先跳过本节。发起新的 Codex 估值需要：
-
-```bash
-codex --version
-codex login
-codex login status
-```
-
-项目 Skill 位于 `.codex/skills/`。从仓库根目录使用 Codex 时通常可以直接读取；为保证 worker 在 `storage/staging/` 子目录执行任务时也能找到两个 Skill，建议给当前开发账户安装全局符号链接：
-
-```bash
-mkdir -p "$HOME/.codex/skills"
-ln -sfn "$PWD/.codex/skills/value-investing" \
-  "$HOME/.codex/skills/value-investing"
-ln -sfn "$PWD/.codex/skills/investment-ranking" \
-  "$HOME/.codex/skills/investment-ranking"
-```
-
-验证：
-
-```bash
-test -f "$HOME/.codex/skills/value-investing/SKILL.md"
-test -f "$HOME/.codex/skills/investment-ranking/SKILL.md"
-codex login status
-```
-
-Codex CLI 的安装方式以官方文档为准：<https://developers.openai.com/codex/>。项目 Skill 的详细说明见 [Codex Skill 安装](CODEX_SKILLS.md)。
-
-## 5. 配置问 AI 直连（可选）
-
-问 AI 与估值任务相互独立：估值仍可使用 Codex CLI，问 AI 则直接调用 DeepSeek 官方 API。启动服务后进入“更新中心”，在“DeepSeek API 直连”面板粘贴 Token 并保存即可。
+启动服务后进入“更新中心”的“DeepSeek API 直连”面板，粘贴 Token 并分别选择聊天模型和估值判断模型。
 
 - 支持 `deepseek-flash` 和 `deepseek-v4-pro`。
-- Token 写入被 Git 忽略的 `storage/private/`，接口只返回脱敏尾号。
-- 也可以在启动前设置 `DEEPSEEK_API_KEY`，但面板配置会覆盖环境变量。
-- 面板还支持深度思考和联网搜索。联网搜索由 DeepSeek 服务端执行，具体可用性受账户权限和服务条款约束。
+- 同一个 Token 同时用于估值判断和问 AI，两个模型可独立选择。
+- Token 写入被 Git 忽略的 `storage/private/deepseek.json`，接口只返回脱敏尾号。
+- 也可以在启动前设置 `DEEPSEEK_MODEL`、`DEEPSEEK_JUDGMENT_MODEL` 和 `DEEPSEEK_API_KEY`；面板配置会覆盖环境变量。
+- 面板还支持深度思考和联网搜索；联网搜索由 DeepSeek 服务端执行，具体可用性受账户权限和服务条款约束。
 
-未配置 Token 时，问 AI 面板会回退到原有 Codex 对话链路。
+未配置 Token 时，问 AI 和需要重新判断的估值任务会直接提示配置错误，不会回退到其他 CLI。
+
+## 5. 可选：Codex Skills
+
+项目运行时不需要 Codex CLI，也不会读取 `.codex/skills/`。该目录仅为手工离线研究保留，安装和使用方式见 [可选 Codex Skills](CODEX_SKILLS.md)。
 
 ## 6. 启动开发服务
 
@@ -200,8 +175,8 @@ pnpm test:e2e
 | pnpm 报版本不匹配 | 执行 `corepack prepare pnpm@11.10.0 --activate`，不要混用多个 pnpm 版本 |
 | `../data` 不存在 | 正常，安装会跳过历史导入；也可修改 `LEGACY_DATA_DIR` |
 | 5173 或 8000 端口被占用 | 停止旧进程，或临时修改对应启动命令中的端口 |
-| Codex 提示 `Not logged in` | 执行 `codex login`，再检查 `codex login status` |
-| Codex 找不到 Skill | 确认两个 Skill 都在 `$HOME/.codex/skills/`，且入口文件名为 `SKILL.md` |
+| 模型接口返回 401/403 | 重新保存或清除 DeepSeek API Token，并检查账户权限 |
+| 判断提示上下文超限 | 检查 `JUDGMENT_CONTEXT_MAX_TOKENS` 或对应 packet 的证据规模 |
 | `bootstrap` 找不到 Python | 设置 `PYTHON` 指向 Python 3.12 可执行文件，或检查 Windows 的 `py -3.12 --version` |
 | pip 报 `launch-ros` 等外部依赖冲突 | 确认使用最新 bootstrap；不要手动把 ROS 的 site-packages 加进项目 `PYTHONPATH` |
 | 页面一直加载失败 | 确认 `pnpm dev` 的四个进程都在运行，并检查 API `/health` |

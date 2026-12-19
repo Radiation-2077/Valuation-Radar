@@ -18,7 +18,7 @@ import {
 import { computed, nextTick, ref, watch } from "vue";
 
 import { fetchJobDebug } from "@/api/client";
-import type { AiCostEstimate, CodexMilestone, TokenUsage } from "@/api/types";
+import type { AiCostEstimate, AiMilestone, TokenUsage } from "@/api/types";
 import { formatDateTime } from "@/lib/format";
 import ValuationRunEvidence from "@/components/ValuationRunEvidence.vue";
 
@@ -33,10 +33,10 @@ const debugQuery = useQuery({
     ["queued", "running"].includes(query.state.data?.job.status ?? "") ? 1_500 : false,
 });
 const manualRefreshing = ref(false);
-const codexEvents = ref<CodexMilestone[]>([]);
+const aiEvents = ref<AiMilestone[]>([]);
 const taskScrollbar = ref<ScrollbarInst | null>(null);
-const codexScrollbar = ref<ScrollbarInst | null>(null);
-const isCodexJob = computed(
+const aiScrollbar = ref<ScrollbarInst | null>(null);
+const isValuationJob = computed(
   () => debugQuery.data.value?.job.job_type === "valuation_refresh",
 );
 const marketErrors = computed(() => {
@@ -45,38 +45,38 @@ const marketErrors = computed(() => {
     ? errors.filter((item): item is string => typeof item === "string")
     : [];
 });
-const codexEmptyDescription = computed(() => {
+const aiEmptyDescription = computed(() => {
   const data = debugQuery.data.value;
-  if (!data) return "暂无 Codex milestone";
+  if (!data) return "暂无模型事件";
   if (
     !data.ai_runs.length
     && ["blocked", "failed"].includes(data.job.status)
   ) {
-    return "任务在进入 Codex 前已受阻，因此没有生成 milestone";
+    return "任务在调用 AI 判断前已受阻，因此没有模型事件";
   }
   if (!data.ai_runs.length) {
     if (["queued", "running"].includes(data.job.status)) {
-      return "Codex 尚未启动；若无需重新判断，将复用已有分析";
+      return "AI 判断尚未启动；若无需重新判断，将复用已有分析";
     }
-    return "本次任务复用了已有判断，没有新建 Codex 会话";
+    return "本次任务复用了已有判断，没有发起新的模型调用";
   }
-  return "暂无 Codex milestone";
+  return "暂无模型 API 调用事件";
 });
 
 watch(
   () => props.jobId,
   () => {
-    codexEvents.value = [];
+    aiEvents.value = [];
   },
   { immediate: true },
 );
 
 watch(
-  () => debugQuery.data.value?.codex_events ?? [],
+  () => debugQuery.data.value?.ai_events ?? [],
   async (incoming) => {
-    codexEvents.value = incoming;
+    aiEvents.value = incoming;
     await nextTick();
-    codexScrollbar.value?.scrollTo({ top: 999_999 });
+    aiScrollbar.value?.scrollTo({ top: 999_999 });
   },
   { immediate: true },
 );
@@ -141,7 +141,7 @@ function detailMetric(key: string): string {
   return "—";
 }
 
-interface CodexSessionSummary {
+interface AiSessionSummary {
   attemptCount: number;
   model: string;
   tokenUsage: TokenUsage | null;
@@ -153,7 +153,7 @@ interface CodexSessionSummary {
   costNote: string;
 }
 
-const codexSession = computed<CodexSessionSummary | null>(() => {
+const aiSession = computed<AiSessionSummary | null>(() => {
   const runs = debugQuery.data.value?.ai_runs ?? [];
   if (!runs.length) return null;
   const latest = runs[runs.length - 1];
@@ -226,7 +226,7 @@ const codexSession = computed<CodexSessionSummary | null>(() => {
 });
 
 function tokenCount(
-  session: CodexSessionSummary,
+  session: AiSessionSummary,
   key: keyof TokenUsage,
 ): string {
   const value = session.tokenUsage?.[key];
@@ -275,66 +275,66 @@ function money(value: number | null, currency: "CNY" | "USD"): string {
 
       <NAlert
         type="info"
-        :title="isCodexJob ? 'Codex 当前动作' : '当前动作'"
+        :title="isValuationJob ? 'AI 当前动作' : '当前动作'"
         :bordered="false"
       >
         {{ debugQuery.data.value.current_action }}
       </NAlert>
 
       <section
-        v-if="isCodexJob && codexSession"
+        v-if="isValuationJob && aiSession"
         class="ai-usage-card"
       >
         <div class="ai-usage-heading">
           <div>
             <NText strong>DeepSeek 用量与费用</NText>
             <NTag size="small" type="info" :bordered="false">
-              {{ codexSession.model }}
+              {{ aiSession.model }}
             </NTag>
             <NTag size="small" :bordered="false">
-              {{ codexSession.periodLabel }}
+              {{ aiSession.periodLabel }}
             </NTag>
           </div>
           <NText depth="3">
-            共 {{ codexSession.attemptCount }} 次调用
+            共 {{ aiSession.attemptCount }} 次调用
           </NText>
         </div>
         <div class="ai-usage-grid">
           <div>
             <span>输入 Token</span>
-            <strong>{{ tokenCount(codexSession, "input_tokens") }}</strong>
+            <strong>{{ tokenCount(aiSession, "input_tokens") }}</strong>
           </div>
           <div>
             <span>缓存命中</span>
-            <strong>{{ tokenCount(codexSession, "cached_input_tokens") }}</strong>
+            <strong>{{ tokenCount(aiSession, "cached_input_tokens") }}</strong>
           </div>
           <div>
             <span>缓存未命中</span>
-            <strong>{{ codexSession.cacheMissTokens.toLocaleString("zh-CN") }}</strong>
+            <strong>{{ aiSession.cacheMissTokens.toLocaleString("zh-CN") }}</strong>
           </div>
           <div>
             <span>输出 Token</span>
-            <strong>{{ tokenCount(codexSession, "output_tokens") }}</strong>
+            <strong>{{ tokenCount(aiSession, "output_tokens") }}</strong>
           </div>
           <div>
             <span>其中推理</span>
-            <strong>{{ tokenCount(codexSession, "reasoning_output_tokens") }}</strong>
+            <strong>{{ tokenCount(aiSession, "reasoning_output_tokens") }}</strong>
           </div>
           <div class="ai-usage-cost">
             <span>折合人民币</span>
             <div class="ai-usage-cost-value">
-              <strong>{{ money(codexSession.costCny, "CNY") }}</strong>
+              <strong>{{ money(aiSession.costCny, "CNY") }}</strong>
               <small>
-                {{ money(codexSession.costUsd, "USD") }}
-                <template v-if="codexSession.usdCnyRate !== null">
-                  · USD/CNY {{ codexSession.usdCnyRate.toFixed(4) }}
+                {{ money(aiSession.costUsd, "USD") }}
+                <template v-if="aiSession.usdCnyRate !== null">
+                  · USD/CNY {{ aiSession.usdCnyRate.toFixed(4) }}
                 </template>
               </small>
             </div>
           </div>
         </div>
         <NText depth="3" class="ai-usage-note">
-          {{ codexSession.costNote }}
+          {{ aiSession.costNote }}
         </NText>
       </section>
 
@@ -367,23 +367,23 @@ function money(value: number | null, currency: "CNY" | "USD"): string {
             <NEmpty v-else size="small" description="任务尚未产生结构化事件" />
           </section>
         </div>
-        <div v-if="isCodexJob">
+        <div v-if="isValuationJob">
           <section class="debug-stream-card">
             <div class="debug-stream-heading">
-              <NText strong>Codex 事件流</NText>
-              <NTag v-if="codexEvents.length" size="small" :bordered="false">
-                {{ codexEvents.length }} 条
+              <NText strong>模型调用事件</NText>
+              <NTag v-if="aiEvents.length" size="small" :bordered="false">
+                {{ aiEvents.length }} 条
               </NTag>
             </div>
             <NScrollbar
-              v-if="codexEvents.length"
-              ref="codexScrollbar"
-              class="debug-events debug-events--codex"
+              v-if="aiEvents.length"
+              ref="aiScrollbar"
+              class="debug-events debug-events--ai"
               :x-scrollable="false"
             >
               <NTimeline>
                 <NTimelineItem
-                  v-for="event in codexEvents"
+                  v-for="event in aiEvents"
                   :key="event.sequence"
                   :type="eventType(event.kind)"
                 >
@@ -394,7 +394,7 @@ function money(value: number | null, currency: "CNY" | "USD"): string {
             <NEmpty
               v-else
               size="small"
-              :description="codexEmptyDescription"
+              :description="aiEmptyDescription"
             />
           </section>
         </div>
@@ -435,7 +435,7 @@ function money(value: number | null, currency: "CNY" | "USD"): string {
 
       <ValuationRunEvidence
         v-if="
-          isCodexJob
+          isValuationJob
           && debugQuery.data.value.job.valuation_run_id
         "
         :run-id="debugQuery.data.value.job.valuation_run_id"

@@ -71,7 +71,10 @@ def test_schedule_and_manual_job_api(tmp_path: Path) -> None:
         app.dependency_overrides.clear()
 
 
-def test_resume_interrupted_valuation_job(tmp_path: Path) -> None:
+def test_resume_interrupted_valuation_job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'resume-job.db'}")
     Base.metadata.create_all(engine)
     with Session(engine) as setup:
@@ -90,9 +93,27 @@ def test_resume_interrupted_valuation_job(tmp_path: Path) -> None:
                 "instrument": instrument.name,
                 "failed_phase": "valuing",
                 "errors": ["服务重启导致任务中断"],
+                "execution_seconds": 45.0,
+                "resume_count": 2,
+                "debug_events": [
+                    {
+                        "at": "2026-10-22T01:00:00.000Z",
+                        "phase": "judging",
+                        "message": "上一次运行记录",
+                    }
+                ],
             },
         )
         setup.add(job)
+        setup.flush()
+        setup.add(
+            AiRun(
+                job_id=job.id,
+                instrument_id=instrument.id,
+                status="interrupted",
+                model_name="deepseek-flash",
+            )
+        )
         setup.commit()
         job_id = job.id
 
@@ -100,7 +121,9 @@ def test_resume_interrupted_valuation_job(tmp_path: Path) -> None:
         with Session(engine) as session:
             yield session
 
+    settings = Settings(storage_root=tmp_path / "storage")
     app.dependency_overrides[get_db] = override_db
+    monkeypatch.setattr("app.api.v1.router.get_settings", lambda: settings)
     try:
         client = TestClient(app)
         resumed = client.post(f"/api/v1/jobs/{job_id}/resume")
@@ -109,17 +132,27 @@ def test_resume_interrupted_valuation_job(tmp_path: Path) -> None:
         assert payload["status"] == "queued"
         assert payload["phase"] == "queued"
         assert payload["error"] == ""
-        assert payload["details"]["resume_count"] == 1
+        assert "resume_count" not in payload["details"]
+        assert "execution_seconds" not in payload["details"]
         assert "errors" not in payload["details"]
         assert "failed_phase" not in payload["details"]
+        assert len(payload["details"]["debug_events"]) == 1
         assert payload["details"]["debug_events"][-1]["message"] == (
-            "任务已恢复，等待 worker 重新执行"
+            "任务已重新开始，等待 worker 执行"
         )
+        with Session(engine) as probe:
+            assert (
+                probe.query(AiRun).filter_by(job_id=job_id).count()
+                == 0
+            )
     finally:
         app.dependency_overrides.clear()
 
 
-def test_resume_blocked_valuation_job(tmp_path: Path) -> None:
+def test_resume_blocked_valuation_job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'resume-blocked-job.db'}")
     Base.metadata.create_all(engine)
     with Session(engine) as setup:
@@ -144,6 +177,15 @@ def test_resume_blocked_valuation_job(tmp_path: Path) -> None:
                 "instrument": instrument.name,
                 "error_code": "incomplete_batch",
                 "attempt_ids": [1, 2],
+                "execution_seconds": 80.0,
+                "resume_count": 3,
+                "debug_events": [
+                    {
+                        "at": "2026-10-22T01:00:00.000Z",
+                        "phase": "blocked",
+                        "message": "上一次运行记录",
+                    }
+                ],
             },
         )
         setup.add(job)
@@ -154,7 +196,9 @@ def test_resume_blocked_valuation_job(tmp_path: Path) -> None:
         with Session(engine) as session:
             yield session
 
+    settings = Settings(storage_root=tmp_path / "storage")
     app.dependency_overrides[get_db] = override_db
+    monkeypatch.setattr("app.api.v1.router.get_settings", lambda: settings)
     try:
         client = TestClient(app)
         blocked = client.get(f"/api/v1/jobs/{job_id}")
@@ -168,7 +212,8 @@ def test_resume_blocked_valuation_job(tmp_path: Path) -> None:
         assert payload["status"] == "queued"
         assert payload["phase"] == "queued"
         assert payload["error"] == ""
-        assert payload["details"]["resume_count"] == 1
+        assert "resume_count" not in payload["details"]
+        assert "execution_seconds" not in payload["details"]
         assert "error_code" not in payload["details"]
     finally:
         app.dependency_overrides.clear()
@@ -237,12 +282,6 @@ def test_delete_running_job_waits_for_worker_termination(tmp_path: Path) -> None
 def test_recover_running_jobs_after_worker_restart(tmp_path: Path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'recover-jobs.db'}")
     Base.metadata.create_all(engine)
-    stdout_path = tmp_path / "codex.stdout.jsonl"
-    stdout_path.write_text(
-        '{"type":"thread.started","thread_id":"recoverable-thread"}\n',
-        encoding="utf-8",
-    )
-
     with Session(engine) as session:
         instrument = Instrument(name="中断测试标的")
         session.add(instrument)
@@ -265,7 +304,7 @@ def test_recover_running_jobs_after_worker_restart(tmp_path: Path) -> None:
                 job_id=job.id,
                 instrument_id=instrument.id,
                 status="running",
-                metadata_json={"stdout_path": str(stdout_path)},
+                metadata_json={"provider": "deepseek"},
             )
         )
         session.commit()
@@ -276,7 +315,6 @@ def test_recover_running_jobs_after_worker_restart(tmp_path: Path) -> None:
         assert job.phase == "interrupted"
         assert job.details["failed_phase"] == "valuing"
         assert job.details["interruption_kind"] == "service_restart"
-        assert job.details["codex_session_id"] == "recoverable-thread"
         assert job.details["execution_seconds"] >= 19
         assert job.details["debug_events"][-1]["phase"] == "interrupted"
         ai_run = session.query(AiRun).filter_by(job_id=job.id).one()
@@ -331,21 +369,6 @@ def test_job_debug_and_clear_history(
     Base.metadata.create_all(engine)
     storage = tmp_path / "storage"
     storage.mkdir()
-    stdout_path = storage / "codex.stdout.jsonl"
-    stderr_path = storage / "codex.stderr.log"
-    stdout_path.write_text(
-        "\n".join(
-            [
-                '{"type":"turn.started"}',
-                '{"type":"item.started","item":{"type":"command_execution","command":"curl -s https://example.com"}}',
-                '{"type":"item.completed","item":{"type":"agent_message","text":"行情数据已完成交叉核验"}}',
-                '{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":900,"output_tokens":80,"reasoning_output_tokens":20}}',
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    stderr_path.write_text("live stderr\n", encoding="utf-8")
     settings = Settings(storage_root=storage)
 
     with Session(engine) as setup:
@@ -371,7 +394,7 @@ def test_job_debug_and_clear_history(
                     {
                         "at": "2026-10-22T01:00:00.000Z",
                         "phase": "valuing",
-                        "message": "Codex 子进程已启动",
+                        "message": "DeepSeek 开始分析业务质量与估值假设",
                     }
                 ]
             },
@@ -383,15 +406,20 @@ def test_job_debug_and_clear_history(
                 job_id=debug_job.id,
                 instrument_id=instrument.id,
                 status="rejected",
-                model="test-model",
-                cli_version="codex-test",
+                model="deepseek-flash",
+                model_name="deepseek-flash",
+                cli_version="",
                 exit_code=2,
                 prompt_path=str(storage / "prompt.md"),
                 output_path=str(storage / "manifest.json"),
                 stderr="候选校验失败",
+                input_tokens=1200,
+                cached_input_tokens=900,
+                output_tokens=80,
                 metadata_json={
-                    "stdout_path": str(stdout_path),
-                    "stderr_path": str(stderr_path),
+                    "provider": "deepseek",
+                    "endpoint": "chat/completions",
+                    "reasoning_output_tokens": 20,
                 },
                 started_at=datetime.now(UTC).replace(tzinfo=None),
                 finished_at=datetime.now(UTC).replace(tzinfo=None),
@@ -417,15 +445,20 @@ def test_job_debug_and_clear_history(
         debug = client.get(f"/api/v1/jobs/{debug_job_id}/debug")
         assert debug.status_code == 200
         payload = debug.json()
-        assert payload["events"][0]["message"] == "Codex 子进程已启动"
-        assert payload["current_action"] == "Codex 执行完成"
+        assert payload["events"][0]["message"] == "DeepSeek 开始分析业务质量与估值假设"
+        assert payload["current_action"] == "正在执行数据卡完整性校验"
+        assert "Codex" not in debug.text
         assert any(
-            item["message"] == "行情数据已完成交叉核验"
-            for item in payload["codex_events"]
+            item["message"] == "DeepSeek API 请求已发送 · POST /chat/completions · deepseek-flash"
+            for item in payload["ai_events"]
+        )
+        assert any(
+            item["message"] == "判断结果未通过本地校验"
+            for item in payload["ai_events"]
         )
         assert "stdout" not in payload
         assert "stderr" not in payload
-        assert payload["ai_runs"][0]["model"] == "test-model"
+        assert payload["ai_runs"][0]["model"] == "deepseek-flash"
         assert payload["ai_runs"][0]["exit_code"] == 2
         assert payload["ai_runs"][0]["token_usage"] == {
             "input_tokens": 1200,
@@ -433,7 +466,7 @@ def test_job_debug_and_clear_history(
             "output_tokens": 80,
             "reasoning_output_tokens": 20,
         }
-        assert payload["ai_runs"][0]["cost_estimate"] is None
+        assert payload["ai_runs"][0]["cost_estimate"] is not None
 
         with Session(engine) as session:
             active = session.get(JobRun, active_job_id)

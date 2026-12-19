@@ -74,7 +74,7 @@ function submit() {
   <NModal
     :show="show"
     preset="card"
-    title="添加标的并请求 Codex 估值"
+    title="添加标的并请求 AI 估值"
     style="width: min(520px, calc(100vw - 32px))"
     :mask-closable="!mutation.isPending.value"
     :closable="!mutation.isPending.value"
@@ -82,7 +82,7 @@ function submit() {
   >
     <NSpace vertical :size="16">
       <NAlert type="info" :bordered="false">
-        添加后会立即创建估值任务。Codex 完成并通过完整性校验后，结果直接发布并进入排名。
+        添加后会立即创建估值任务。AI 判断与模型计算完成并通过完整性校验后，结果直接发布并进入排名。
       </NAlert>
       <NFormItem label="标的名称" required>
         <NInput

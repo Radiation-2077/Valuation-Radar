@@ -200,7 +200,7 @@ def import_valuation_card(
     session: Session,
     card_path: Path,
     *,
-    source: str = "codex",
+    source: str = "import",
 ) -> ValuationReport:
     card = json.loads(card_path.read_text(encoding="utf-8"))
     validate_card(card, card_path)

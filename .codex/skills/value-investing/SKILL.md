@@ -13,7 +13,7 @@ metadata:
 
 1. **只输出结构化数据卡。** 文件固定为 `data/{标的名}_{YYYY-MM-DD}.json`，不生成单标的 HTML、Markdown 或图片。默认直接保存，完成后告知文件路径。
 2. **数据卡同时服务排名和 Web 详情。** 排名所需数字放在顶层与 `markets[]`；详情页内容放在 `presentation.sections[].blocks[]`。两处必须同源同值。
-3. **使用 schema 1.2。** 完整字段、section role 与模块注册表按 [references/数据卡规范.md](references/数据卡规范.md)，可用控件块按 [references/报告区块规范.md](references/报告区块规范.md)，机器契约以 [references/card-v1.2.schema.json](references/card-v1.2.schema.json) 为准。不要自造 HTML class、CSS、内联样式或前端组件名。
+3. **使用 schema 1.2。** 完整字段、section role 与模块注册表按 [references/数据卡规范.md](references/数据卡规范.md)，可用控件块按 [references/报告区块规范.md](references/报告区块规范.md)，机器契约以项目根目录的 [schemas/value-investing/card-v1.2.schema.json](../../../schemas/value-investing/card-v1.2.schema.json) 为准。不要自造 HTML class、CSS、内联样式或前端组件名。
 4. **质量章使用当前 new 链路的 `quality_radar`。** 必须包含五个确定性维度，每个维度给出分数、状态、指标名、指标值、单位和缺口；不得只写“按 N 项公开指标评分”。
 5. **公司业务与护城河单独成章。** 每个标的在仪表盘之后、质量章之前必须有一个 `role: "business"`、`market: "common"` 的章节，简要说明公司具体业务、怎么赚钱、护城河在哪里；内容必须来自本轮证据或公司公开业务事实。
 6. **产业周期章用两张独立图表达。** `cycle` 章节的第一个 block 必须是 `industry_lifecycle`，`stage` 只能是 `导入/爆发期`、`平台增长期`、`成熟期`、`衰退期`，并与顶层 `cycle_stage` 一致。`path: "cyclical"` 时第二个 block 必须是 `industry_cycle`，`position` 为 0–100 并与顶层 `cycle_position` 一致，同时写明 `phase` 和 `direction`：0–25 为 `recovery/up`（低谷回暖）、25–50 为 `upswing/up`（景气上行）、50–75 为 `pullback/down`（高位回落）、75–100 为 `downswing/down`（下行探底）。非周期行业可以省略第二张景气曲线。不得把两个周期混成一个控件，也不得只用公式或段落代替图形。

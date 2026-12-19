@@ -17,15 +17,20 @@ from app.llm.context import (
     build_judgment_context,
     write_context_bundle,
 )
+from app.llm.deepseek_judgment import DeepSeekJudgmentExecutor
 from app.llm.evidence import (
     EvidenceLookupError,
     get_fact,
     get_metric,
     get_snapshot_snippet,
 )
-from app.llm.executor import CodexJudgmentExecutor
-from app.llm.service import JudgmentTaskBlocked, run_judgment_task
+from app.llm.service import (
+    JudgmentExecutionError,
+    JudgmentTaskBlocked,
+    run_judgment_task,
+)
 from app.models import JobRun, ValuationReport, ValuationRun
+from app.services.ai_settings import load_deepseek_runtime
 from app.services.backtest import BacktestConfig, UniversePoint, run_backtest
 from app.services.pipeline import run_valuation
 from app.services.run_diagnostics import explain_blocked_run
@@ -103,7 +108,7 @@ def _add_valuation_commands(
     judge.add_argument(
         "--dry-run",
         action="store_true",
-        help="只构造成本与上下文文件，不启动 Codex",
+        help="只构造上下文与结果 Schema，不调用 DeepSeek",
     )
 
     calculate = subparsers.add_parser(
@@ -248,6 +253,11 @@ def _run_prepare(args: argparse.Namespace) -> None:
 
 def _run_judge(args: argparse.Namespace) -> None:
     settings = get_settings()
+    runtime = load_deepseek_runtime(settings)
+    if runtime.token is None:
+        raise JudgmentExecutionError(
+            "尚未配置 DeepSeek API Token，无法执行估值判断"
+        )
     bundle = build_judgment_context(
         packet_summary=_load_json(args.packet_summary),
         pre_model_change_set=_load_json(args.change_set),
@@ -282,13 +292,15 @@ def _run_judge(args: argparse.Namespace) -> None:
             else None
         ),
         output_dir=args.out,
-        executor=CodexJudgmentExecutor(
-            binary=settings.codex_binary,
-            timeout_seconds=settings.codex_timeout_seconds,
-            model=settings.codex_model,
+        executor=DeepSeekJudgmentExecutor(
+            base_url=runtime.base_url,
+            token=runtime.token,
+            model=runtime.judgment_model,
+            timeout_seconds=settings.deepseek_judgment_timeout_seconds,
+            max_output_tokens=settings.deepseek_judgment_max_tokens,
         ),
-        model_name="codex",
-        model_version=settings.codex_model or "",
+        model_name=runtime.judgment_model,
+        model_version=runtime.judgment_model,
     )
     _print_json(
         {

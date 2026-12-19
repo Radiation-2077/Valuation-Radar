@@ -23,17 +23,19 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     database_url: str = f"sqlite:///{PROJECT_ROOT / 'storage' / 'app.db'}"
     timezone: str = "Asia/Shanghai"
-    codex_binary: str = "codex"
-    codex_timeout_seconds: int = 1_200
-    codex_model: str | None = None
     deepseek_model: str = "deepseek-flash"
+    deepseek_judgment_model: str = "deepseek-flash"
     deepseek_api_key: SecretStr | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_chat_timeout_seconds: int = Field(default=120, gt=0, le=600)
+    deepseek_judgment_timeout_seconds: int = Field(default=300, gt=0, le=1_200)
+    deepseek_judgment_max_tokens: int = Field(
+        default=16_384,
+        gt=0,
+        le=32_768,
+    )
     deepseek_chat_context_max_tokens: int = Field(default=16_000, gt=0)
     deepseek_usd_cny_rate: float = Field(default=7.1, gt=0)
-    codex_debug: bool = False
-    codex_trace: bool = False
     valuation_llm_enabled: bool = True
     force_judgment: bool = False
     valuation_auto_retry_attempts: int = Field(default=2, ge=0, le=5)
@@ -65,7 +67,7 @@ class Settings(BaseSettings):
 
     @property
     def ai_model_name(self) -> str:
-        return self.codex_model or self.deepseek_model
+        return self.deepseek_judgment_model
 
     @field_validator("storage_root")
     @classmethod

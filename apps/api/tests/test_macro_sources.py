@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import parse_qs
 
 import httpx
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.data.macro_sources import _fetch_china_10y, refresh_macro_observations
+from app.data.macro_sources import (
+    _fetch_china_10y,
+    _fetch_fred_us10,
+    refresh_macro_observations,
+)
 from app.data.packet.builder import _macro_packet_facts
 from app.data.policies import RetryPolicy, SnapshotLimits
 from app.db.base import Base
@@ -27,9 +30,9 @@ def test_china_bond_uses_recent_business_day_on_weekend() -> None:
     requested_dates: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        work_date = parse_qs(request.content.decode())["workTime"][0]
+        work_date = request.url.params.get("workTime")
         requested_dates.append(work_date)
-        assert work_date == "2026-12-04"
+        assert work_date == ""
         return httpx.Response(
             200,
             text="<table><tr><td>10.0y</td><td>1.56</td></tr></table>",
@@ -46,7 +49,37 @@ def test_china_bond_uses_recent_business_day_on_weekend() -> None:
     assert result.error_code is None
     assert result.observed_at == date(2026, 12, 4)
     assert result.items == [("rf_cny", 1.56, "%")]
-    assert requested_dates == ["2026-12-04"]
+    assert requested_dates == [""]
+
+
+def test_us_10y_falls_back_to_treasury_when_fred_is_denied() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "fred.stlouisfed.org" in str(request.url):
+            return httpx.Response(403, content=b"denied")
+        if "home.treasury.gov" in str(request.url):
+            return httpx.Response(
+                200,
+                text=(
+                    'Date,"1 Yr","10 Yr","30 Yr"\n'
+                    "12/18/2026,4.74,4.98,5.37\n"
+                    "12/17/2026,4.73,4.99,5.38\n"
+                ),
+                headers={"content-type": "text/csv"},
+            )
+        raise AssertionError(f"unexpected URL: {request.url}")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = _fetch_fred_us10(
+            client,
+            as_of=date(2026, 12, 19),
+            max_age_days=10,
+        )
+
+    assert result.error_code is None
+    assert result.provider == "us_treasury"
+    assert result.source == "us_treasury.dgs10"
+    assert result.observed_at == date(2026, 12, 18)
+    assert result.items == [("rf_usd", 4.98, "%")]
 
 
 def test_macro_sources_persist_cn_us_rates_and_fx(tmp_path: Path) -> None:
@@ -283,6 +316,7 @@ def test_packet_excludes_stale_macro_observations(tmp_path: Path) -> None:
 def test_failed_source_reuses_only_in_policy_cache(tmp_path: Path) -> None:
     fail = False
     as_of = date.today()
+    fresh_date = (as_of - timedelta(days=1)).isoformat()
 
     def handler(request: httpx.Request) -> httpx.Response:
         if fail:
@@ -295,14 +329,14 @@ def test_failed_source_reuses_only_in_policy_cache(tmp_path: Path) -> None:
         if "fred.stlouisfed.org" in str(request.url):
             return httpx.Response(
                 200,
-                text="observation_date,DGS10\n2026-11-27,4.94\n",
+                text=f"observation_date,DGS10\n{fresh_date},4.94\n",
             )
         if "frankfurter.dev" in str(request.url):
             return httpx.Response(
                 200,
                 json={
                     "base": "USD",
-                    "date": "2026-11-27",
+                    "date": fresh_date,
                     "rates": {"CNY": 6.6544, "HKD": 7.8282},
                 },
             )

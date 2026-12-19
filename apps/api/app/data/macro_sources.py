@@ -273,123 +273,139 @@ def _fetch_china_10y(
 ) -> _Fetch:
     started = datetime.now(UTC).replace(tzinfo=None)
     url = "https://yield.chinabond.com.cn/cbweb-mn/yc/ycDetail"
-    candidates = _recent_weekdays(as_of, max_age_days)
-    response: httpx.Response | None = None
-    for candidate in candidates:
-        form = {
-            "ycDefIds": CHINA_BOND_YC_DEF_ID,
-            "zblx": "txy",
-            "workTime": candidate.isoformat(),
-            "dxbj": "0",
-            "qxlx": "0,1,10",
-            "yqqxN": "N",
-            "yqqxK": "K",
-            "wrjxCBFlag": "0",
-            "locale": "zh_CN",
-        }
-        try:
-            response = client.post(url, data=form)
-        except httpx.TimeoutException as exc:
-            return _exception_fetch(
-                "china_bond",
-                "china_bond.yield",
-                "china_bond.cn10y",
-                url,
-                "POST",
-                form,
-                started,
-                ErrorCode.SOURCE_TIMEOUT,
-                str(exc) or "ChinaBond request timed out",
-            )
-        except httpx.HTTPError as exc:
-            return _exception_fetch(
-                "china_bond",
-                "china_bond.yield",
-                "china_bond.cn10y",
-                url,
-                "POST",
-                form,
-                started,
-                ErrorCode.NETWORK_UNAVAILABLE,
-                str(exc) or "ChinaBond request failed",
-            )
-        finished = datetime.now(UTC).replace(tzinfo=None)
-        http_error = _http_error_code(response.status_code)
-        if http_error is not None:
-            return _response_error(
-                "china_bond",
-                "china_bond.yield",
-                "china_bond.cn10y",
-                url,
-                "POST",
-                form,
-                started,
-                finished,
-                response,
-                http_error,
-                f"ChinaBond returned HTTP {response.status_code}",
-            )
-        text = response.content.decode("utf-8", errors="replace")
-        match = re.search(
-            r"<td>\s*10\.0y\s*</td>\s*<td>\s*([0-9]+(?:\.[0-9]+)?)\s*</td>",
-            text,
-            flags=re.IGNORECASE,
-        )
-        if match is None:
-            continue
-        value = float(match.group(1))
-        if not _valid_rate(value):
-            return _response_error(
-                "china_bond",
-                "china_bond.yield",
-                "china_bond.cn10y",
-                url,
-                "POST",
-                form,
-                started,
-                finished,
-                response,
-                ErrorCode.RESPONSE_SCHEMA_CHANGED,
-                f"ChinaBond 10Y yield is outside the accepted range: {value}",
-            )
-        return _success_fetch(
-            provider="china_bond",
-            adapter_id="china_bond.yield",
-            source="china_bond.cn10y",
-            url=url,
-            method="POST",
-            params=form,
-            started=started,
-            finished=finished,
-            response=response,
-            observed=candidate,
-            items=[("rf_cny", value, "%")],
-        )
-    if response is None:
+    params = {
+        "ycDefIds": CHINA_BOND_YC_DEF_ID,
+        "zblx": "txy",
+        "workTime": "",
+        "dxbj": "",
+        "qxlx": "",
+        "yqqxN": "",
+        "yqqxK": "",
+        "wrjxCBFlag": "0",
+        "locale": "zh_CN",
+    }
+    try:
+        response = client.post(url, params=params)
+    except httpx.TimeoutException as exc:
         return _exception_fetch(
             "china_bond",
             "china_bond.yield",
             "china_bond.cn10y",
             url,
             "POST",
-            {},
+            params,
             started,
-            ErrorCode.EMPTY_RESPONSE,
-            "ChinaBond request had no business-date candidates",
+            ErrorCode.SOURCE_TIMEOUT,
+            str(exc) or "ChinaBond request timed out",
         )
-    return _response_error(
-        "china_bond",
-        "china_bond.yield",
-        "china_bond.cn10y",
-        url,
-        "POST",
-        {"workTime": candidates[-1].isoformat()},
-        started,
-        datetime.now(UTC).replace(tzinfo=None),
-        response,
-        ErrorCode.RESPONSE_SCHEMA_CHANGED,
-        "ChinaBond 10Y yield was not found in the recent business dates",
+    except httpx.HTTPError as exc:
+        return _exception_fetch(
+            "china_bond",
+            "china_bond.yield",
+            "china_bond.cn10y",
+            url,
+            "POST",
+            params,
+            started,
+            ErrorCode.NETWORK_UNAVAILABLE,
+            str(exc) or "ChinaBond request failed",
+        )
+    finished = datetime.now(UTC).replace(tzinfo=None)
+    http_error = _http_error_code(response.status_code)
+    if http_error is not None:
+        return _response_error(
+            "china_bond",
+            "china_bond.yield",
+            "china_bond.cn10y",
+            url,
+            "POST",
+            params,
+            started,
+            finished,
+            response,
+            http_error,
+            f"ChinaBond returned HTTP {response.status_code}",
+        )
+    text = response.content.decode("utf-8", errors="replace")
+    match = re.search(
+        r"<td>\s*10\.0y\s*</td>\s*<td>\s*([0-9]+(?:\.[0-9]+)?)\s*</td>",
+        text,
+        flags=re.IGNORECASE,
     )
+    if match is None:
+        return _response_error(
+            "china_bond",
+            "china_bond.yield",
+            "china_bond.cn10y",
+            url,
+            "POST",
+            params,
+            started,
+            finished,
+            response,
+            ErrorCode.RESPONSE_SCHEMA_CHANGED,
+            "ChinaBond 10Y yield was not found in the response",
+        )
+    value = float(match.group(1))
+    if not _valid_rate(value):
+        return _response_error(
+            "china_bond",
+            "china_bond.yield",
+            "china_bond.cn10y",
+            url,
+            "POST",
+            params,
+            started,
+            finished,
+            response,
+            ErrorCode.RESPONSE_SCHEMA_CHANGED,
+            f"ChinaBond 10Y yield is outside the accepted range: {value}",
+        )
+    observed = _china_bond_observed_date(text) or _recent_weekdays(
+        as_of,
+        max_age_days,
+        limit=1,
+    )[0]
+    if observed > as_of or (as_of - observed).days > max_age_days:
+        return _response_error(
+            "china_bond",
+            "china_bond.yield",
+            "china_bond.cn10y",
+            url,
+            "POST",
+            params,
+            started,
+            finished,
+            response,
+            ErrorCode.STALE_DATA,
+            f"ChinaBond latest yield is dated {observed.isoformat()}",
+        )
+    return _success_fetch(
+        provider="china_bond",
+        adapter_id="china_bond.yield",
+        source="china_bond.cn10y",
+        url=url,
+        method="POST",
+        params=params,
+        started=started,
+        finished=finished,
+        response=response,
+        observed=observed,
+        items=[("rf_cny", value, "%")],
+    )
+
+
+def _china_bond_observed_date(text: str) -> date | None:
+    match = re.search(
+        r"workTime=([0-9]{4}-[0-9]{2}-[0-9]{2})",
+        text,
+    )
+    if match is None:
+        return None
+    try:
+        return date.fromisoformat(match.group(1))
+    except ValueError:
+        return None
 
 
 def _recent_weekdays(as_of: date, max_age_days: int, limit: int = 5) -> list[date]:
@@ -445,18 +461,10 @@ def _fetch_fred_us10(
     finished = datetime.now(UTC).replace(tzinfo=None)
     http_error = _http_error_code(response.status_code)
     if http_error is not None:
-        return _response_error(
-            "fred",
-            "fred.series",
-            "fred.dgs10",
-            url,
-            "GET",
-            params,
-            started,
-            finished,
-            response,
-            http_error,
-            f"FRED returned HTTP {response.status_code}",
+        return _fetch_treasury_us10(
+            client,
+            as_of=as_of,
+            max_age_days=max_age_days,
         )
     rows = list(csv.DictReader(io.StringIO(response.text)))
     observations: list[tuple[date, float]] = []
@@ -496,6 +504,111 @@ def _fetch_fred_us10(
         provider="fred",
         adapter_id="fred.series",
         source="fred.dgs10",
+        url=url,
+        method="GET",
+        params=params,
+        started=started,
+        finished=finished,
+        response=response,
+        observed=observed,
+        items=[("rf_usd", value, "%")],
+    )
+
+
+def _fetch_treasury_us10(
+    client: httpx.Client,
+    *,
+    as_of: date,
+    max_age_days: int,
+) -> _Fetch:
+    started = datetime.now(UTC).replace(tzinfo=None)
+    url = (
+        "https://home.treasury.gov/resource-center/data-chart-center/"
+        "interest-rates/daily-treasury-rates.csv/"
+        f"{as_of.year}/all"
+    )
+    params = {
+        "type": "daily_treasury_yield_curve",
+        "field_tdr_date_value": str(as_of.year),
+        "page": "",
+        "_format": "csv",
+    }
+    try:
+        response = client.get(url, params=params)
+    except httpx.TimeoutException as exc:
+        return _exception_fetch(
+            "us_treasury",
+            "us_treasury.yield",
+            "us_treasury.dgs10",
+            url,
+            "GET",
+            params,
+            started,
+            ErrorCode.SOURCE_TIMEOUT,
+            str(exc) or "US Treasury request timed out",
+        )
+    except httpx.HTTPError as exc:
+        return _exception_fetch(
+            "us_treasury",
+            "us_treasury.yield",
+            "us_treasury.dgs10",
+            url,
+            "GET",
+            params,
+            started,
+            ErrorCode.NETWORK_UNAVAILABLE,
+            str(exc) or "US Treasury request failed",
+        )
+    finished = datetime.now(UTC).replace(tzinfo=None)
+    http_error = _http_error_code(response.status_code)
+    if http_error is not None:
+        return _response_error(
+            "us_treasury",
+            "us_treasury.yield",
+            "us_treasury.dgs10",
+            url,
+            "GET",
+            params,
+            started,
+            finished,
+            response,
+            http_error,
+            f"US Treasury returned HTTP {response.status_code}",
+        )
+    observations: list[tuple[date, float]] = []
+    for row in csv.DictReader(io.StringIO(response.text)):
+        raw_date = str(row.get("Date") or "").strip()
+        raw_value = str(row.get("10 Yr") or "").strip()
+        if not raw_date or not raw_value:
+            continue
+        try:
+            observed = datetime.strptime(raw_date, "%m/%d/%Y").date()
+            value = float(raw_value)
+        except ValueError:
+            continue
+        if observed > as_of or (as_of - observed).days > max_age_days:
+            continue
+        if _valid_rate(value):
+            observations.append((observed, value))
+    if not observations:
+        return _response_error(
+            "us_treasury",
+            "us_treasury.yield",
+            "us_treasury.dgs10",
+            url,
+            "GET",
+            params,
+            started,
+            finished,
+            response,
+            ErrorCode.EMPTY_RESPONSE,
+            "US Treasury 10Y had no fresh numeric observation",
+        )
+    observed, value = max(observations, key=lambda item: item[0])
+    return _success_fetch(
+        provider="us_treasury",
+        adapter_id="us_treasury.yield",
+        source="us_treasury.dgs10",
         url=url,
         method="GET",
         params=params,

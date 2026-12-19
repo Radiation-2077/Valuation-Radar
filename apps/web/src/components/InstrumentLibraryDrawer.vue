@@ -190,7 +190,7 @@ function confirmPurge() {
                 </NTag>
               </NSpace>
               <div class="instrument-library-markets">
-                <span v-if="!instrument.listings.length">市场待 Codex 检索</span>
+                <span v-if="!instrument.listings.length">市场待检索</span>
                 <span v-for="listing in instrument.listings" :key="listing.code">
                   {{ marketLabels[listing.market] ?? listing.market }} · {{ listing.code }}
                 </span>

@@ -13,10 +13,8 @@ from app.services.importer import CardValidationError, validate_card
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = (
     PROJECT_ROOT
-    / ".codex"
-    / "skills"
+    / "schemas"
     / "value-investing"
-    / "references"
     / "card-v1.2.schema.json"
 )
 EXAMPLE_PATH = (

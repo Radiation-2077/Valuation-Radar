@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
@@ -83,9 +82,7 @@ def test_weekend_peak_clock_is_billed_off_peak() -> None:
     assert estimate.period == "off_peak"
 
 
-def test_ai_run_debug_payload_contains_token_and_cny_cost(
-    tmp_path: Path,
-) -> None:
+def test_ai_run_debug_payload_contains_token_and_cny_cost() -> None:
     run = AiRun(
         id=1,
         job_id=1,
@@ -107,7 +104,6 @@ def test_ai_run_debug_payload_contains_token_and_cny_cost(
 
     payload = _ai_run_debug_out(
         run,
-        tmp_path,
         usd_cny_rate=7.1,
         fx_source="test",
     )

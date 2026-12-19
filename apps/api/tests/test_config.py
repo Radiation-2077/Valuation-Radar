@@ -15,8 +15,12 @@ def test_valuation_settings_have_no_legacy_mode_switch() -> None:
 
     assert settings.valuation_llm_enabled is True
     assert settings.force_judgment is False
+    assert settings.deepseek_judgment_model == "deepseek-flash"
+    assert settings.deepseek_judgment_timeout_seconds == 300
+    assert settings.deepseek_judgment_max_tokens == 16_384
     assert not hasattr(settings, "valuation_pipeline_mode")
     assert not hasattr(settings, "shadow_llm_enabled")
+    assert not hasattr(settings, "codex_binary")
 
 
 def test_snapshot_and_retry_policy_settings_are_typed() -> None:
@@ -33,6 +37,8 @@ def test_snapshot_and_retry_policy_settings_are_typed() -> None:
         quote_retry_max_attempts=3,
         quote_retry_backoff_seconds=[0.1, 0.2],
         judgment_context_max_tokens=9000,
+        deepseek_judgment_timeout_seconds=420,
+        deepseek_judgment_max_tokens=20_000,
     )
 
     assert settings.snapshot_limits.max_response_bytes == 128
@@ -44,3 +50,5 @@ def test_snapshot_and_retry_policy_settings_are_typed() -> None:
     assert settings.quote_retry_policy.max_attempts == 3
     assert settings.quote_retry_policy.backoff_seconds == (0.1, 0.2)
     assert settings.judgment_context_max_tokens == 9000
+    assert settings.deepseek_judgment_timeout_seconds == 420
+    assert settings.deepseek_judgment_max_tokens == 20_000

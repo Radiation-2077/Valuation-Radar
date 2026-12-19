@@ -16,7 +16,7 @@ const PHASE_LABELS: Record<string, string> = {
   loading_evidence: "更新证据",
   building_packet: "构建输入",
   valuing: "分析判断",
-  judgment: "Codex 判断",
+  judgment: "AI 判断",
   calculating: "模型计算",
   assembling: "组装数据卡",
   validating: "发布校验",
@@ -98,9 +98,9 @@ export function jobTypeLabel(job: Job): string {
 
 export function valuationKindLabel(job: Job): string {
   const kind = valuationTaskKind(job);
-  if (kind === "initial") return "首次 Codex 估值";
-  if (kind === "revaluation") return "Codex 重新估值";
-  return "Codex 估值";
+  if (kind === "initial") return "首次 AI 估值";
+  if (kind === "revaluation") return "AI 重新估值";
+  return "AI 估值";
 }
 
 export function isResumableValuation(job: Job): boolean {

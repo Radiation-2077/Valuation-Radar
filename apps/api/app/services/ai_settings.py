@@ -23,6 +23,7 @@ class AISettingsError(ValueError):
 class DeepSeekRuntimeConfig:
     base_url: str
     model: str
+    judgment_model: str
     token: str | None
     managed_by: str
     updated_at: datetime | None
@@ -38,9 +39,11 @@ def deepseek_settings_path(settings: Settings) -> Path:
 
 def load_deepseek_runtime(settings: Settings) -> DeepSeekRuntimeConfig:
     stored = _read_stored_settings(settings)
-    model = str(stored.get("model") or settings.deepseek_model)
-    if model not in DEEPSEEK_MODELS:
-        model = DEFAULT_DEEPSEEK_MODEL
+    model = _supported_model(stored.get("model"), settings.deepseek_model)
+    judgment_model = _supported_model(
+        stored.get("judgment_model"),
+        settings.deepseek_judgment_model,
+    )
     stored_token = str(stored.get("token") or "").strip()
     environment_token = (
         settings.deepseek_api_key.get_secret_value().strip()
@@ -58,6 +61,7 @@ def load_deepseek_runtime(settings: Settings) -> DeepSeekRuntimeConfig:
     return DeepSeekRuntimeConfig(
         base_url=str(stored.get("base_url") or settings.deepseek_base_url).rstrip("/"),
         model=model,
+        judgment_model=judgment_model,
         token=token,
         managed_by=managed_by,
         updated_at=updated_at,
@@ -68,13 +72,25 @@ def save_deepseek_runtime(
     settings: Settings,
     *,
     model: str,
+    judgment_model: str | None = None,
     token: str | None,
     clear_token: bool = False,
 ) -> DeepSeekRuntimeConfig:
     if model not in DEEPSEEK_MODELS:
         raise AISettingsError(f"unsupported DeepSeek model: {model}")
+    if judgment_model is not None and judgment_model not in DEEPSEEK_MODELS:
+        raise AISettingsError(
+            f"unsupported DeepSeek judgment model: {judgment_model}"
+        )
     path = deepseek_settings_path(settings)
     stored = _read_stored_settings(settings)
+    resolved_judgment_model = (
+        judgment_model
+        or _supported_model(
+            stored.get("judgment_model"),
+            settings.deepseek_judgment_model,
+        )
+    )
     if clear_token:
         stored.pop("token", None)
     elif token is not None and token.strip():
@@ -85,6 +101,7 @@ def save_deepseek_runtime(
             "provider": "deepseek",
             "base_url": DEEPSEEK_BASE_URL,
             "model": model,
+            "judgment_model": resolved_judgment_model,
             "updated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
         }
     )
@@ -98,6 +115,7 @@ def public_deepseek_settings(settings: Settings) -> dict[str, Any]:
         "provider": "deepseek",
         "base_url": runtime.base_url,
         "model": runtime.model,
+        "judgment_model": runtime.judgment_model,
         "configured": runtime.configured,
         "token_hint": _token_hint(runtime.token),
         "managed_by": runtime.managed_by,
@@ -149,3 +167,12 @@ def _token_hint(token: str | None) -> str:
     if len(token) <= 8:
         return "••••••••"
     return f"••••{token[-4:]}"
+
+
+def _supported_model(value: object, fallback: str) -> str:
+    candidate = str(value or fallback)
+    if candidate in DEEPSEEK_MODELS:
+        return candidate
+    if fallback in DEEPSEEK_MODELS:
+        return fallback
+    return DEFAULT_DEEPSEEK_MODEL

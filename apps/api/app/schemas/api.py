@@ -260,6 +260,7 @@ class DeepSeekSettingsOut(BaseModel):
     provider: Literal["deepseek"] = "deepseek"
     base_url: str
     model: Literal["deepseek-flash", "deepseek-v4-pro"]
+    judgment_model: Literal["deepseek-flash", "deepseek-v4-pro"]
     configured: bool
     token_hint: str
     managed_by: Literal["panel", "environment", "none"]
@@ -268,6 +269,7 @@ class DeepSeekSettingsOut(BaseModel):
 
 class DeepSeekSettingsPatch(BaseModel):
     model: Literal["deepseek-flash", "deepseek-v4-pro"] = "deepseek-flash"
+    judgment_model: Literal["deepseek-flash", "deepseek-v4-pro"] | None = None
     token: str | None = Field(default=None, max_length=512)
     clear_token: bool = False
 
@@ -341,7 +343,7 @@ class AiRunDebugOut(BaseModel):
     cost_estimate: AiCostEstimateOut | None = None
 
 
-class CodexMilestoneOut(BaseModel):
+class AiMilestoneOut(BaseModel):
     sequence: int
     kind: str
     message: str
@@ -352,7 +354,7 @@ class JobDebugOut(BaseModel):
     events: list[JobEventOut]
     ai_runs: list[AiRunDebugOut]
     current_action: str
-    codex_events: list[CodexMilestoneOut]
+    ai_events: list[AiMilestoneOut]
 
 
 class ClearJobsOut(BaseModel):

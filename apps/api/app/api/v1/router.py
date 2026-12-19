@@ -18,7 +18,6 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.domain.scoring import ALGORITHM_VERSION, DEFAULT_PROFILE, PROFILES
 from app.llm.deepseek_chat import ChatExecutor, DeepSeekChatExecutor
-from app.llm.explain_executor import CodexExplanationExecutor, ExplanationExecutor
 from app.llm.usage import TokenUsage
 from app.models import (
     AiRun,
@@ -31,6 +30,7 @@ from app.models import (
 )
 from app.schemas.api import (
     AiCostEstimateOut,
+    AiMilestoneOut,
     AiRunDebugOut,
     AskCodexConversationCreate,
     AskCodexConversationDetailOut,
@@ -40,7 +40,6 @@ from app.schemas.api import (
     AssumptionSimulationOut,
     AssumptionSimulationRequest,
     ClearJobsOut,
-    CodexMilestoneOut,
     DeepSeekSettingsOut,
     DeepSeekSettingsPatch,
     DeleteJobOut,
@@ -66,6 +65,7 @@ from app.schemas.api import (
     ValuationRunListItemOut,
     ValuationRunListOut,
 )
+from app.services.ai_activity import build_ai_activity
 from app.services.ai_pricing import estimate_deepseek_cost
 from app.services.ai_settings import (
     load_deepseek_runtime,
@@ -74,7 +74,6 @@ from app.services.ai_settings import (
 )
 from app.services.ask_codex import (
     AskCodexNotFound,
-    ask_codex,
     conversation_detail_payload,
     conversation_payload,
     create_conversation,
@@ -86,7 +85,6 @@ from app.services.ask_codex import (
     stream_ask_codex_chat,
 )
 from app.services.assumption_simulation import simulate_valuation_assumptions
-from app.services.codex_activity import build_codex_activity, extract_codex_usage
 from app.services.instruments import (
     InstrumentBusyError,
     InstrumentConflictError,
@@ -117,27 +115,13 @@ from app.services.schedule import (
     next_run_at,
     queue_job,
 )
+from app.services.valuation_errors import humanize_valuation_error
 from app.valuation.publication import PublicationError
 from app.valuation.replay import diff_publication_bundles
 
 router = APIRouter(prefix="/api/v1")
 SessionDep = Annotated[Session, Depends(get_db)]
 ProfileQuery = Annotated[str, Query()]
-
-
-def get_explanation_executor() -> ExplanationExecutor:
-    settings = get_settings()
-    return CodexExplanationExecutor(
-        binary=settings.codex_binary,
-        timeout_seconds=settings.codex_timeout_seconds,
-        model=settings.codex_model,
-    )
-
-
-ExplainExecutorDep = Annotated[
-    ExplanationExecutor,
-    Depends(get_explanation_executor),
-]
 
 
 def get_chat_executor() -> ChatExecutor | None:
@@ -412,9 +396,15 @@ def send_ask_codex_message(
     conversation_id: int,
     payload: AskCodexMessageCreate,
     session: SessionDep,
-    executor: ExplainExecutorDep,
     chat_executor: ChatExecutorDep,
 ) -> AskCodexConversationDetailOut:
+    if chat_executor is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": "尚未配置 DeepSeek API Token，无法使用问 AI"
+            },
+        )
     try:
         if payload.retry_from_message_id is not None:
             rewind_conversation(
@@ -423,49 +413,34 @@ def send_ask_codex_message(
                 conversation_id=conversation_id,
                 message_id=payload.retry_from_message_id,
             )
-        if chat_executor is not None:
-            result = None
-            for event in stream_ask_codex_chat(
-                session,
-                storage_root=get_settings().storage_root,
-                instrument_id=instrument_id,
-                conversation_id=conversation_id,
-                question=payload.question,
-                valuation_run_id=payload.valuation_run_id,
-                selected_refs=payload.selected_refs,
-                mode_hint=payload.mode_hint,
-                executor=chat_executor,
-                deep_thinking=payload.deep_thinking,
-                web_search=payload.web_search,
-                max_input_tokens=(
-                    get_settings().deepseek_chat_context_max_tokens
-                ),
-            ):
-                if event.kind == "error":
-                    raise HTTPException(
-                        status_code=502,
-                        detail={"message": event.text},
-                    )
-                if event.kind == "done" and event.result is not None:
-                    result = event.result
-            if result is None:
+        result = None
+        for event in stream_ask_codex_chat(
+            session,
+            storage_root=get_settings().storage_root,
+            instrument_id=instrument_id,
+            conversation_id=conversation_id,
+            question=payload.question,
+            valuation_run_id=payload.valuation_run_id,
+            selected_refs=payload.selected_refs,
+            mode_hint=payload.mode_hint,
+            executor=chat_executor,
+            deep_thinking=payload.deep_thinking,
+            web_search=payload.web_search,
+            max_input_tokens=(
+                get_settings().deepseek_chat_context_max_tokens
+            ),
+        ):
+            if event.kind == "error":
                 raise HTTPException(
                     status_code=502,
-                    detail={"message": "DeepSeek 流式响应未完成"},
+                    detail={"message": event.text},
                 )
-        else:
-            result = ask_codex(
-                session,
-                storage_root=get_settings().storage_root,
-                instrument_id=instrument_id,
-                conversation_id=conversation_id,
-                question=payload.question,
-                valuation_run_id=payload.valuation_run_id,
-                selected_refs=payload.selected_refs,
-                mode_hint=payload.mode_hint,
-                executor=executor,
-                model_name="codex",
-                model_version=get_settings().codex_model or "",
+            if event.kind == "done" and event.result is not None:
+                result = event.result
+        if result is None:
+            raise HTTPException(
+                status_code=502,
+                detail={"message": "DeepSeek 流式响应未完成"},
             )
     except AskCodexNotFound as exc:
         session.rollback()
@@ -492,10 +467,19 @@ def stream_ask_codex_message(
     conversation_id: int,
     payload: AskCodexMessageCreate,
     session: SessionDep,
-    executor: ExplainExecutorDep,
     chat_executor: ChatExecutorDep,
 ) -> StreamingResponse:
     def event_stream() -> Iterator[str]:
+        if chat_executor is None:
+            yield _sse(
+                "error",
+                {
+                    "message": (
+                        "尚未配置 DeepSeek API Token，无法使用问 AI"
+                    )
+                },
+            )
+            return
         try:
             if payload.retry_from_message_id is not None:
                 rewind_conversation(
@@ -508,68 +492,44 @@ def stream_ask_codex_message(
             session.rollback()
             yield _sse("error", {"message": str(exc)})
             return
-        if chat_executor is not None:
-            yield _sse(
-                "status",
-                {"message": "正在按问题检索当前及跨标的上下文…"},
-            )
-            try:
-                result = None
-                for event in stream_ask_codex_chat(
-                    session,
-                    storage_root=get_settings().storage_root,
-                    instrument_id=instrument_id,
-                    conversation_id=conversation_id,
-                    question=payload.question,
-                    valuation_run_id=payload.valuation_run_id,
-                    selected_refs=payload.selected_refs,
-                    mode_hint=payload.mode_hint,
-                    executor=chat_executor,
-                    deep_thinking=payload.deep_thinking,
-                    web_search=payload.web_search,
-                    max_input_tokens=(
-                        get_settings().deepseek_chat_context_max_tokens
-                    ),
-                ):
-                    if event.kind == "delta":
-                        yield _sse("delta", {"text": event.text})
-                    elif event.kind == "status":
-                        yield _sse("status", {"message": event.text})
-                    elif event.kind == "error":
-                        yield _sse("error", {"message": event.text})
-                        return
-                    elif event.kind == "done":
-                        result = event.result
-            except (AskCodexNotFound, ValueError) as exc:
-                session.rollback()
-                yield _sse("error", {"message": str(exc)})
-                return
-            if result is None:
-                yield _sse("error", {"message": "DeepSeek 流式响应未完成"})
-                return
-        else:
-            yield _sse(
-                "status",
-                {"message": "尚未配置 DeepSeek Token，正在使用 Codex…"},
-            )
-            try:
-                result = ask_codex(
-                    session,
-                    storage_root=get_settings().storage_root,
-                    instrument_id=instrument_id,
-                    conversation_id=conversation_id,
-                    question=payload.question,
-                    valuation_run_id=payload.valuation_run_id,
-                    selected_refs=payload.selected_refs,
-                    mode_hint=payload.mode_hint,
-                    executor=executor,
-                    model_name="codex",
-                    model_version=get_settings().codex_model or "",
-                )
-            except (AskCodexNotFound, ValueError) as exc:
-                session.rollback()
-                yield _sse("error", {"message": str(exc)})
-                return
+        yield _sse(
+            "status",
+            {"message": "正在按问题检索当前及跨标的上下文…"},
+        )
+        try:
+            result = None
+            for event in stream_ask_codex_chat(
+                session,
+                storage_root=get_settings().storage_root,
+                instrument_id=instrument_id,
+                conversation_id=conversation_id,
+                question=payload.question,
+                valuation_run_id=payload.valuation_run_id,
+                selected_refs=payload.selected_refs,
+                mode_hint=payload.mode_hint,
+                executor=chat_executor,
+                deep_thinking=payload.deep_thinking,
+                web_search=payload.web_search,
+                max_input_tokens=(
+                    get_settings().deepseek_chat_context_max_tokens
+                ),
+            ):
+                if event.kind == "delta":
+                    yield _sse("delta", {"text": event.text})
+                elif event.kind == "status":
+                    yield _sse("status", {"message": event.text})
+                elif event.kind == "error":
+                    yield _sse("error", {"message": event.text})
+                    return
+                elif event.kind == "done":
+                    result = event.result
+        except (AskCodexNotFound, ValueError) as exc:
+            session.rollback()
+            yield _sse("error", {"message": str(exc)})
+            return
+        if result is None:
+            yield _sse("error", {"message": "DeepSeek 流式响应未完成"})
+            return
         assistant = result.messages[-1]
         for block in assistant.content_blocks_json:
             yield _sse("block", {"block": block})
@@ -754,6 +714,7 @@ def update_deepseek_settings(
     save_deepseek_runtime(
         get_settings(),
         model=payload.model,
+        judgment_model=payload.judgment_model,
         token=payload.token,
         clear_token=payload.clear_token,
     )
@@ -866,52 +827,29 @@ def get_job_debug(job_id: int, session: SessionDep) -> JobDebugOut:
         JobEventOut(
             at=str(event.get("at") or ""),
             phase=str(event.get("phase") or ""),
-            message=str(event.get("message") or ""),
+            message=humanize_valuation_error(
+                str(event.get("message") or "")
+            ),
         )
         for event in event_items
         if isinstance(event, dict)
     ]
-    latest = ai_runs[-1] if ai_runs else None
-    metadata = dict(latest.metadata_json or {}) if latest else {}
     settings = get_settings()
     storage_root = settings.storage_root
     usd_cny_rate, fx_source = _usd_cny_rate(
         session,
         settings.deepseek_usd_cny_rate,
     )
-    stdout = _read_log_tail(metadata.get("stdout_path"), storage_root)
-    if not stdout:
-        artifact_dir = _job_artifact_dir(job)
-        if artifact_dir:
-            stdout = _read_log_tail(
-                str(Path(artifact_dir) / "judgment" / "codex.stdout.jsonl"),
-                storage_root,
-            )
-    current_action, codex_event_data = build_codex_activity(
-        stdout,
-        running=job.status in {"queued", "running"},
-    )
-    if latest is None and not stdout:
-        current_action = _job_current_action(job)
+    ai_event_data = build_ai_activity(ai_runs)
+    current_action = _job_current_action(job)
     ai_run_outputs = [
         _ai_run_debug_out(
             run,
-            storage_root,
             usd_cny_rate=usd_cny_rate,
             fx_source=fx_source,
         )
         for run in ai_runs
     ]
-    if not ai_run_outputs:
-        legacy_run = _legacy_ai_run_debug_out(
-            job,
-            settings=settings,
-            usd_cny_rate=usd_cny_rate,
-            fx_source=fx_source,
-            log_usage=extract_codex_usage(stdout),
-        )
-        if legacy_run is not None:
-            ai_run_outputs.append(legacy_run)
     job_output = _job_out(job, session)
     judgment_error = _artifact_judgment_error(job, storage_root)
     if judgment_error is not None:
@@ -924,9 +862,10 @@ def get_job_debug(job_id: int, session: SessionDep) -> JobDebugOut:
             judgment_error.get("error_code")
             or "judgment_execution_error"
         )
+        friendly_message = humanize_valuation_error(message, error_code)
         job_output = job_output.model_copy(
             update={
-                "error": message,
+                "error": friendly_message,
                 "error_code": error_code,
                 "error_json": {
                     **dict(job_output.error_json or {}),
@@ -938,14 +877,14 @@ def get_job_debug(job_id: int, session: SessionDep) -> JobDebugOut:
                 },
             }
         )
-        current_action = f"判断层受阻：{message}"
+        current_action = f"判断层受阻：{friendly_message}"
     return JobDebugOut(
         job=job_output,
         events=events,
         ai_runs=ai_run_outputs,
         current_action=current_action,
-        codex_events=[
-            CodexMilestoneOut(**event) for event in codex_event_data
+        ai_events=[
+            AiMilestoneOut(**event) for event in ai_event_data
         ],
     )
 
@@ -977,7 +916,11 @@ def resume_job(job_id: int, session: SessionDep) -> JobOut:
     if job is None:
         raise HTTPException(status_code=404, detail={"message": "任务不存在"})
     try:
-        job = resume_valuation_job(session, job)
+        job = resume_valuation_job(
+            session,
+            job,
+            storage_root=get_settings().storage_root,
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
     except RuntimeError as exc:
@@ -1100,7 +1043,7 @@ def _job_out(job: JobRun, session: Session | None = None) -> JobOut:
         scheduled_for=job.scheduled_for,
         started_at=job.started_at,
         finished_at=job.finished_at,
-        error=job.error,
+        error=humanize_valuation_error(job.error, job.error_code),
         error_code=job.error_code,
         error_json=job.error_json,
         valuation_run_id=valuation_run_id,
@@ -1129,18 +1072,12 @@ def _require_listing(session: Session, instrument_id: int) -> None:
 
 def _ai_run_debug_out(
     run: AiRun,
-    storage_root: Path,
     *,
     usd_cny_rate: float,
     fx_source: str,
 ) -> AiRunDebugOut:
     metadata = dict(run.metadata_json or {})
-    usage_payload = extract_codex_usage(
-        _read_log_tail(metadata.get("stdout_path"), storage_root)
-    )
-    if usage_payload is not None:
-        usage = TokenUsageOut(**usage_payload)
-    elif run.input_tokens is not None:
+    if run.input_tokens is not None:
         usage = TokenUsageOut(
             input_tokens=run.input_tokens,
             cached_input_tokens=run.cached_input_tokens or 0,
@@ -1168,64 +1105,6 @@ def _ai_run_debug_out(
             usage,
             model=run.model_name or run.model,
             at=run.started_at or run.finished_at,
-            usd_cny_rate=usd_cny_rate,
-            fx_source=fx_source,
-        ),
-    )
-
-
-def _legacy_ai_run_debug_out(
-    job: JobRun,
-    *,
-    settings: Any,
-    usd_cny_rate: float,
-    fx_source: str,
-    log_usage: dict[str, Any] | None,
-) -> AiRunDebugOut | None:
-    if job.job_type != "valuation_refresh":
-        return None
-    pipeline = (job.details or {}).get("valuation_pipeline")
-    if not isinstance(pipeline, dict):
-        return None
-    raw_usage = pipeline.get("token_usage")
-    if not isinstance(raw_usage, dict):
-        return None
-    usage = (
-        TokenUsageOut(**log_usage)
-        if log_usage is not None
-        else TokenUsageOut(
-            input_tokens=int(raw_usage.get("input_tokens") or 0),
-            cached_input_tokens=int(raw_usage.get("cached_input_tokens") or 0),
-            output_tokens=int(raw_usage.get("output_tokens") or 0),
-            reasoning_output_tokens=int(
-                raw_usage.get("reasoning_output_tokens") or 0
-            ),
-        )
-    )
-    if (
-        usage.input_tokens == 0
-        and usage.output_tokens == 0
-        and not pipeline.get("llm_calls")
-    ):
-        return None
-    model = settings.ai_model_name
-    return AiRunDebugOut(
-        id=0,
-        status=job.status,
-        model=model,
-        cli_version="legacy",
-        exit_code=0 if job.status == "succeeded" else None,
-        prompt_path="",
-        output_path="",
-        stderr=job.error,
-        metadata={"legacy": True, "provider": "deepseek"},
-        started_at=job.started_at or job.created_at,
-        finished_at=job.finished_at,
-        token_usage=usage,
-        cost_estimate=_cost_estimate_out(
-            usage,
-            model=model,
-            at=job.started_at or job.finished_at or job.created_at,
             usd_cny_rate=usd_cny_rate,
             fx_source=fx_source,
         ),
@@ -1284,22 +1163,6 @@ def _sse(event: str, payload: dict[str, object]) -> str:
     )
 
 
-def _read_log_tail(value: object, storage_root: Path) -> str:
-    if not isinstance(value, str) or not value:
-        return ""
-    path = Path(value).resolve()
-    root = storage_root.resolve()
-    if path != root and root not in path.parents:
-        return ""
-    if not path.is_file():
-        return ""
-    with path.open("rb") as file:
-        file.seek(0, 2)
-        size = file.tell()
-        file.seek(max(0, size - 2_000_000))
-        return file.read().decode("utf-8", errors="replace")
-
-
 def _artifact_judgment_error(
     job: JobRun,
     storage_root: Path,
@@ -1339,8 +1202,8 @@ def _job_current_action(job: JobRun) -> str:
         "retrying_data": "数据不完整，正在自动重新抓取",
         "loading_evidence": "正在读取业务、行情与宏观证据",
         "building_packet": "正在构建估值输入包",
-        "valuing": "Codex 正在分析业务质量与估值假设",
-        "judgment": "Codex 正在生成分析判断",
+        "valuing": "DeepSeek 正在分析业务质量与估值假设",
+        "judgment": "DeepSeek 正在生成分析判断",
         "calculating": "正在执行估值模型",
         "assembling": "正在组装估值数据卡",
         "validating": "正在执行数据卡完整性校验",
@@ -1356,6 +1219,8 @@ def _job_current_action(job: JobRun) -> str:
         "cancelled": "任务已取消",
     }
     return actions.get(job.phase, f"当前阶段：{job.phase}")
+
+
 def _remove_staging_for_jobs(job_ids: tuple[int, ...]) -> None:
     root = get_settings().staging_dir.resolve()
     for job_id in job_ids:

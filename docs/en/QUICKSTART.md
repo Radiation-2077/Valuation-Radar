@@ -21,7 +21,7 @@ Required:
 | Node.js | 22+, with 22 LTS recommended |
 | pnpm | 11.10.0, as declared by `packageManager` |
 | SQLite | Bundled with Python; the `sqlite3` CLI is optional |
-| Codex CLI | Required only for AI valuation |
+| DeepSeek API token | Required for valuation judgment and Ask AI |
 
 On Ubuntu 24.04, install the base tools first:
 
@@ -53,7 +53,7 @@ npm install --global pnpm@11.10.0
 pnpm --version
 ```
 
-The project commands use a Node launcher that supports Linux, macOS, and native Windows virtual-environment paths. Codex background jobs use POSIX process-group management, so WSL2 is still recommended for AI valuation on Windows.
+The project commands use a Node launcher that supports Linux, macOS, and native Windows virtual-environment paths. The full verified test baseline remains Linux-first.
 
 ## 2. Get the code
 
@@ -85,46 +85,21 @@ The command automatically detects `.venv/bin/python` or `.venv/Scripts/python.ex
 
 Bootstrap isolates any existing `PYTHONPATH` and `PYTHONHOME` settings in the shell, preventing ROS, Conda, or other Python environments from injecting packages into the project virtual environment.
 
-## 4. Prepare the Codex Skill (optional)
+## 4. Configure the DeepSeek API
 
-You can skip this section when working only on rankings, valuation details, and ordinary market refreshes. Starting a new Codex valuation requires:
-
-```bash
-codex --version
-codex login
-codex login status
-```
-
-The project Skills live in `.codex/skills/`. Codex can usually read them when launched from the repository root. To ensure the worker can also find both Skills while running in `storage/staging/` subdirectories, install global symbolic links for the current development account:
-
-```bash
-mkdir -p "$HOME/.codex/skills"
-ln -sfn "$PWD/.codex/skills/value-investing" \
-  "$HOME/.codex/skills/value-investing"
-ln -sfn "$PWD/.codex/skills/investment-ranking" \
-  "$HOME/.codex/skills/investment-ranking"
-```
-
-Verify:
-
-```bash
-test -f "$HOME/.codex/skills/value-investing/SKILL.md"
-test -f "$HOME/.codex/skills/investment-ranking/SKILL.md"
-codex login status
-```
-
-See the official Codex CLI documentation for installation instructions: <https://developers.openai.com/codex/>. For project-specific Skill details, see [Codex Skill setup](CODEX_SKILLS.md).
-
-## 5. Configure direct Ask AI (optional)
-
-Ask AI and valuation jobs are independent: valuations can continue to use the Codex CLI, while Ask AI calls the official DeepSeek API directly. After starting the services, open **Update Center**, paste a token into **DeepSeek API direct connection**, and save it.
+After starting the services, open **Update Center**, paste a token into **DeepSeek API direct connection**, and select separate models for chat and valuation judgment.
 
 - Both `deepseek-flash` and `deepseek-v4-pro` are supported.
-- The token is written under the Git-ignored `storage/private/` directory; API responses expose only a masked suffix.
-- `DEEPSEEK_API_KEY` can be set before startup, but a token saved in the panel takes precedence.
+- One token is shared by valuation judgment and Ask AI, while the two models can be selected independently.
+- The token is stored at the Git-ignored `storage/private/deepseek.json`; API responses expose only a masked suffix.
+- `DEEPSEEK_MODEL`, `DEEPSEEK_JUDGMENT_MODEL`, and `DEEPSEEK_API_KEY` can be set before startup; panel configuration takes precedence.
 - The panel also supports deep thinking and web search. Web search runs server-side at DeepSeek and depends on account access and service terms.
 
-Without a configured token, Ask AI falls back to the original Codex conversation path.
+Without a token, Ask AI and valuations that require a fresh judgment return a clear configuration error instead of falling back to another CLI.
+
+## 5. Optional Codex Skills
+
+The application runtime does not require the Codex CLI and does not read `.codex/skills/`. The directory is retained only for manual offline research; see [Optional Codex Skills](CODEX_SKILLS.md).
 
 ## 6. Start the development services
 
@@ -200,8 +175,8 @@ pnpm test:e2e
 | pnpm reports a version mismatch | Run `corepack prepare pnpm@11.10.0 --activate`; avoid mixing pnpm versions |
 | `../data` does not exist | This is normal; installation skips the historical import. You can also change `LEGACY_DATA_DIR` |
 | Port 5173 or 8000 is in use | Stop the old process or temporarily change the port in the relevant startup command |
-| Codex reports `Not logged in` | Run `codex login`, then check `codex login status` |
-| Codex cannot find a Skill | Ensure both Skills are under `$HOME/.codex/skills/` and their entry file is named `SKILL.md` |
+| Model requests return 401/403 | Re-save or clear the DeepSeek API token and verify account permissions |
+| Judgment reports a context-budget error | Inspect `JUDGMENT_CONTEXT_MAX_TOKENS` or the affected packet evidence size |
 | `bootstrap` cannot find Python | Set `PYTHON` to a Python 3.12 executable, or check `py -3.12 --version` on Windows |
 | pip reports conflicts with external packages such as `launch-ros` | Use the latest bootstrap and do not manually add ROS site-packages to the project `PYTHONPATH` |
 | The page keeps failing to load | Confirm all four `pnpm dev` processes are running and check the API `/health` endpoint |

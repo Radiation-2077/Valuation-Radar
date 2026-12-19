@@ -10,10 +10,8 @@ from jsonschema.exceptions import best_match
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SCHEMA_PATH = (
     PROJECT_ROOT
-    / ".codex"
-    / "skills"
+    / "schemas"
     / "value-investing"
-    / "references"
     / "card-v1.2.schema.json"
 )
 SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))

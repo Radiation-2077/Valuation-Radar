@@ -6,7 +6,7 @@
 
 # 开发运维
 
-本文记录本地开发时的启动、状态检查和常见故障处理。首次安装见 [Quick Start](QUICKSTART.md)，依赖版本见 [依赖说明](DEPENDENCIES.md)，Codex Skill 见 [Codex Skill 安装](CODEX_SKILLS.md)。
+本文记录本地开发时的启动、状态检查和常见故障处理。首次安装见 [Quick Start](QUICKSTART.md)，依赖版本见 [依赖说明](DEPENDENCIES.md)，可选离线 Skill 见 [Codex Skills](CODEX_SKILLS.md)。
 
 > **适用范围：** 当前主要开发和验证目标是 A 股市场与 Linux。文中的 shell 与备份命令主要按 Linux 验证；非 A 股市场及非 Linux 环境尚未经过测试，请自行验证并承担风险。项目基于长线价值投资逻辑，强调以合理或便宜的价格买入好公司并长期持有，不适合短线投机使用。
 
@@ -68,38 +68,36 @@ storage/source_snapshots/
 
 ## 问 AI 配置
 
-进入“更新中心”的“DeepSeek API 直连”面板配置 Token。保存后无需重启 API；下一次问 AI 请求会读取最新配置。
+进入“更新中心”的“DeepSeek API 直连”面板配置 Token、聊天模型和估值判断模型。保存后无需重启 API；下一次问 AI 或估值判断会读取最新配置。
 
 ```bash
 curl -s http://127.0.0.1:8000/api/v1/ai-settings/deepseek
 ```
 
-响应只包含 `configured`、`token_hint`、模型和更新时间，不会返回完整 Token。文件保存在：
+响应只包含 `configured`、`token_hint`、两个模型名称和更新时间，不会返回完整 Token。文件保存在：
 
 ```text
 storage/private/deepseek.json
 ```
 
-问 AI 支持流式 Markdown、深度思考、联网搜索、按需上下文、跨标的查询、历史对话和节点修改重问。每次新回答会记录输入/输出 Token、首字等待和输出速度。未配置 Token 时回退到 Codex 对话链路。
+问 AI 支持流式 Markdown、深度思考、联网搜索、按需上下文、跨标的查询、历史对话和节点修改重问。每次新回答会记录输入/输出 Token、首字等待和输出速度。未配置 Token 时接口明确报错，不会回退到其他 CLI。
 
-## Codex 重新估值
+## AI 重新估值
 
-在估值详情点击“请求 Codex 重新估值”。任务完成后，如果数据、模型、卡片和发布包全部通过校验，估值会直接发布并重建排名；失败时保留上一版排名。
+在估值详情点击“重新估值”。DeepSeek 返回判断后，由本地 Schema 和业务校验器验证；再执行确定性模型、卡片和发布包校验。全部通过后估值直接发布并重建排名，失败时保留上一版排名。
 
-检查 CLI、登录态和 Skill：
+检查 API Token、聊天模型和估值判断模型：
 
 ```bash
-codex --version
-codex login status
-test -f "$HOME/.codex/skills/value-investing/SKILL.md"
-test -f "$HOME/.codex/skills/investment-ranking/SKILL.md"
+curl -s http://127.0.0.1:8000/api/v1/ai-settings/deepseek
 ```
 
-任务日志位于：
+任务请求和响应位于：
 
 ```text
-storage/staging/job-{id}/{标的名}/codex.stdout.jsonl
-storage/staging/job-{id}/{标的名}/codex.stderr.log
+storage/valuation_work/job-{id}/*/judgment/deepseek.response.json
+storage/valuation_work/job-{id}/*/judgment/deepseek.request.json
+storage/valuation_work/job-{id}/*/judgment/deepseek.error.log
 ```
 
 ## 准备 valuation packet
@@ -174,8 +172,8 @@ pnpm test:e2e
 | 章节缓存未命中 | 检查 input hash、model version 和 invalidated_at，不要仅凭 section key 复用 |
 | judgment 显示 blocked | 查看 `llm_task_blocked.json`，确认证据引用、哈希或上下文范围；该情况不会生成 judgment |
 | judgment 进程尝试联网 | 检查启动命令是否包含 `sandbox_workspace_write.network_access=false` |
-| Codex 退出码非零 | 查看 `codex.stderr.log`、`ai_runs` 和 `codex login status` |
-| Codex 提示找不到 Skill | 按 [Codex Skill 安装](CODEX_SKILLS.md) 检查全局链接 |
+| DeepSeek 返回 401/403 | 重新保存或清除 Token，并检查账户余额、模型权限和服务状态 |
+| 判断结果结构校验失败 | 查看 `deepseek.response.json`、`deepseek.error.log` 和对应 `ai_runs` 记录 |
 | API 不可达 | 检查 `127.0.0.1:8000/health` 和 `pnpm dev:api` 日志 |
 | 页面不可达 | 检查 `127.0.0.1:5173` 和 `pnpm dev:web` 日志 |
 | 估值未进入排名 | 查看任务的 `blocked`/`failed` 原因、run 状态和 publication bundle 校验结果 |

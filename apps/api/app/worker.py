@@ -22,7 +22,10 @@ from app.services.job_lifecycle import (
 from app.services.pipeline import run_valuation
 from app.services.refresh import RefreshSummary, refresh_market_data
 from app.services.schedule import queue_job, scheduler_tick
-from app.services.valuation_errors import ValuationBlocked
+from app.services.valuation_errors import (
+    ValuationBlocked,
+    humanize_valuation_error,
+)
 
 
 def process_next_job() -> bool:
@@ -149,10 +152,14 @@ def process_next_job() -> bool:
                 )
                 blocked.status = "blocked"
                 blocked.phase = "blocked"
+                friendly_error = humanize_valuation_error(
+                    str(exc),
+                    exc.error_code,
+                )
                 blocked.error = (
-                    f"{exc}；已自动创建重试任务 #{retry_job.id}"
+                    f"{friendly_error}；已自动创建重试任务 #{retry_job.id}"
                     if retry_job is not None
-                    else str(exc)
+                    else friendly_error
                 )
                 blocked.error_code = exc.error_code
                 blocked.error_json = {
@@ -172,7 +179,7 @@ def process_next_job() -> bool:
                     (
                         f"数据不完整，已创建自动重试任务 #{retry_job.id}"
                         if retry_job is not None
-                        else f"任务受阻：{exc}"
+                        else f"任务受阻：{friendly_error}"
                     ),
                 )
                 blocked.finished_at = datetime.now(UTC).replace(tzinfo=None)
@@ -191,7 +198,11 @@ def process_next_job() -> bool:
                 )
                 failed.status = "failed"
                 failed.phase = failed_phase
-                failed.error = str(exc)
+                friendly_error = humanize_valuation_error(
+                    str(exc),
+                    "internal_error",
+                )
+                failed.error = friendly_error
                 failed.error_code = "internal_error"
                 failed.error_json = {
                     "error_code": "internal_error",
@@ -207,7 +218,11 @@ def process_next_job() -> bool:
                     "failed_phase": failed_phase,
                     "errors": detail_errors,
                 }
-                append_job_event(failed, failed_phase, f"任务失败：{exc}")
+                append_job_event(
+                    failed,
+                    failed_phase,
+                    f"任务失败：{friendly_error}",
+                )
                 failed.finished_at = datetime.now(UTC).replace(tzinfo=None)
                 accumulate_execution_seconds(failed, failed.finished_at)
                 session.commit()
@@ -329,7 +344,7 @@ def _phase_message(phase: str) -> str:
         "loading_evidence": "读取业务、行情与宏观证据",
         "building_packet": "构建估值输入包",
         "valuing": "分析业务质量与估值假设",
-        "judgment": "Codex 分析判断",
+        "judgment": "AI 分析判断",
         "calculating": "执行估值模型",
         "assembling": "组装估值数据卡",
         "validating": "执行完整性校验",
