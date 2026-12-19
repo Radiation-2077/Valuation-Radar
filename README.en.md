@@ -6,171 +6,87 @@
 
 # Valuation Radar
 
-Valuation Radar is a local-first value-investing research workspace centered on AI-assisted valuation, with a complete web interface. The official DeepSeek API performs structured valuation judgments, while deterministic Python models calculate fair-value ranges, position plans, and expected returns for individual stocks and ETFs. Valuation reasoning, supporting data, published results, and historical versions can all be inspected and traced in the web application. The in-page **Ask AI** experience uses the same DeepSeek API token and supports streaming answers, deep thinking, web search, and per-instrument conversation history.
+Valuation Radar is a local-first AI valuation workspace for value-investing research. It gives DeepSeek the tasks of reading evidence, checking data, and forming judgments, while deterministic software calculates value, position plans, expected returns, and publication checks. A web interface presents rankings, valuation details, evidence chains, and calculation traces.
 
-The project turns valuation cards, three risk-preference rankings, and valuation reports into a queryable, auditable web application that can be refreshed on trading days.
+You do not need to reorganize every financial statement by hand, and the system does not ask an AI model to guess a target price. The core principle is:
 
-Valuation Radar is open source under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`). Third-party dependencies, model services, and market-data providers remain subject to their respective licenses and terms of service. See [Dependencies](docs/en/DEPENDENCIES.md) for details.
+> **AI forms evidence-based judgments; deterministic programs perform auditable calculations. Every result that enters a ranking answers where the numbers came from, why they were calculated that way, and what changed since the previous run.**
 
-## Supported markets and environments
+## Four core advantages
 
-The project is currently developed and validated primarily for the A-share market and the Linux environment. The AI valuation logic itself is not market-specific, but non-A-share markets and non-Linux environments have not been tested. They may work in principle; verify them yourself and use them at your own risk.
-
-Valuation Radar is built around long-term value investing: buy good companies at reasonable or cheap prices and hold them for the long term. It is not intended for short-term speculation.
+| Advantage | What you get | How the system provides it |
+|---|---|---|
+| **AI valuation** | Enter a company name or code to start evidence refresh and valuation, with business analysis, route selection, assumption calibration, and conclusions generated automatically | DeepSeek produces structured judgments only; fair value, margin of safety, expected return, and position plans are calculated by versioned Python models |
+| **Traceable chain** | Every published report shows data sources, financial facts, assumptions, model formulas, calculation nodes, and historical versions | Raw responses, facts, frozen valuation packets, AI judgments, model traces, cards, and publication bundles retain versions and hashes |
+| **Low token usage** | Daily price changes do not repeatedly consume model budget, and Ask AI does not send the entire report every time | Valuation judgment runs again only on the first analysis or material changes to financials, business evidence, or classification; price-only changes recalculate deterministic models directly; Ask AI retrieves only question-relevant context |
+| **Consistent results across runs** | The same evidence, model version, and assumptions produce the same calculation results; historical conclusions remain replayable and comparable | Judgments pass local schema, evidence-reference, and parameter-bound validation; frozen inputs can be reused; formulas and outputs are reproducible; publication uses an atomic transaction |
 
 ## Screenshots
 
-### Risk-adjusted value rankings
+### Risk-adjusted rankings
 
-![Risk-adjusted value rankings](docs/screenshots/dashboard.png)
+![Risk-adjusted rankings dashboard](docs/screenshots/dashboard.png)
 
-### In-page valuation details and Ask AI
+### Valuation details, evidence chain, and Ask AI
 
 ![Valuation details and Ask AI](docs/screenshots/valuation-detail.png)
 
-### Data updates and runtime status
+### Updates and task status
 
-![Data updates and runtime status](docs/screenshots/updates.png)
+![Data updates and task status](docs/screenshots/updates.png)
 
-## Features
+## What you can do
 
-- Vue 3 ranking dashboard with conservative, balanced, and aggressive rankings, top-three picks, a scatter chart, filters, and the full ranking table.
-- Complete in-page valuation details: selecting a ranking entry opens fair-value range, current margin of safety, return breakdown, four-dimensional scoring, position sizing, risks, and A/H comparison.
-- SQLite data layer for historical valuation versions, market snapshots, normalized financial facts, quotes, macro data, ranking snapshots, jobs, AI run records, and raw-response audit trails.
-- Automatic post-close updates with a trading calendar, configurable scheduling, quote retrieval, bounded retries and price fallback, idempotent jobs, and ranking recalculation.
-- Data-failure isolation: stale or missing required data marks the valuation `blocked` instead of reusing old quotes; raw responses are hashed and size-limited per response and run.
-- Financial-fact verification: revenue and parent net profit are normalized from both indicator and income-statement endpoints; conflicts retain both facts as `conflicted` instead of silently choosing one.
-- Valuation-packet quality gate: `prepare-valuation` checks path-specific requirements, freshness, crosschecks, and snapshot integrity before producing deterministic packet and summary hashes.
-- Deterministic model engine: model formulas, versions, parameter boundaries, and display LaTeX share one registry; results include input hashes and node-level calculation traces.
-- Deterministic cards and publication bundles: cards are assembled only from packets, judgments, and model outputs; bundles provide canonical JSON, per-file and bundle hashes, snapshot integrity checks, and orphan markers when database linking fails.
-- Offline audit support: run replay, trace-reference verification, fact/assumption/model/text diffs, section reuse reasons, token budgets, and blocked-run evidence-chain diagnosis.
-- Run audit views: valuation details and jobs open evidence/calculation drawers with facts, metrics, snapshots, assumptions, formula versions, model nodes, and artifact hashes.
-- Investment-backtest boundary: explicit historical universes and point-in-time packets prevent future facts from entering decisions; later prices are used only for fixed-horizon returns and costs.
-- Direct Ask AI: the official DeepSeek Chat Completions API streams explanations of published-run facts, formulas, assumptions, quality scores, and risks. The API token is configured in the Update Center and stored as backend-private runtime configuration.
-- On-demand context: the server retrieves financial facts, assumptions, model formulas, and quality dimensions relevant to each question, with optional cross-instrument lookup, deep thinking, and web search. Web sources are retained with the answer.
-- Conversation management: histories are stored per instrument and shared across A/H, with new chats, node-level regeneration, round navigation, auto-scroll, Markdown rendering, and token, first-token, and output-speed metrics.
-- Single valuation chain: `python -m app.cli valuation run --instrument-id <id> [--supplemental]` creates the packet, judgment, models, card, and replayable bundle, then publishes the verified result and rebuilds rankings.
-- Automatic atomic publication: report, run, instrument metadata, and rankings update in one transaction after schema, lineage, trace, and bundle verification; any failure rolls back and marks the bundle orphaned.
-- Market-scoped A/H models: the same model can compute A and H separately from local price, FX, EPS, BPS, DPS, and tax assumptions without cross-market value reuse.
-- Market-specific required returns: use an A-share floor of `11.5%` for banks and `9.0%` for other stock paths. The H-share premium is constrained to `1.0%–2.0%` with a `1.0%` default, and `required_return_h=required_return_a+h_share_premium`.
-- H-share history percentile: derive PB from unadjusted monthly closes, historical HKD/CNY, and BPS values visible after their announcement dates; require at least 36 months and retain all three source snapshots plus every formula input.
-- TTM financial basis: derive EPS, parent net profit, ROE, and trailing cash dividends per share from published statements and dividend events in the prior 365 days; models prefer TTM values over quarterly YTD or single-event dividends.
-- Macro sources: collect China 10Y, US10Y, USD/CNY, and HKD/CNY; successes, retry failures, and parse failures retain attempts and response snapshots, while only complete values within the 10-day policy window may be reused and are marked with `reused_keys`.
-- Incremental judgment boundary: pre-model and post-model change detection gate narrative refresh; section caches require matching input hashes and model versions, with hash-protected patches and read-only evidence queries.
-- Structured API judgment: a DeepSeek judgment executor uses JSON mode, an independent judgment-model setting, local JSON Schema validation, and bounded retries, and accepts only a full judgment, an incremental patch, or a structured blocked envelope.
-- Judgment admission checks: paths must be packet candidates, models must belong to the current path registry, assumptions must stay in configured ranges, and every evidence reference must resolve.
-- Job lifecycle management: failed, blocked, or interrupted valuation jobs can be restarted with fresh state; the previous attempt's events, AI calls, errors, and elapsed time are cleared.
-- End-to-end direct-API valuation workflow: deterministic collectors build a quality-gated packet, DeepSeek returns a schema-validated judgment, Python runs the registered models, and a verified result is published atomically.
-- ETF data constraints: validation covers top-ten constituent weights, representative PB harmonic mean, synchronized NAV and price dates, premium/discount rate, and report-section structure to reduce unauditable ETF valuations.
-- Manual instrument entry: create a valuation job from the dashboard by name, with an optional security code. The system resolves the listing market; A/H dual-listed companies are researched in both markets by default.
-- Instrument lifecycle: the instrument library supports removing an instrument from rankings, restoring it, and permanent deletion after name confirmation. Archiving retains full valuation history, while permanent deletion also removes related jobs and staging directories.
+- Add A-share and H-share companies by name or security code, with automatic A/H listing resolution.
+- Refresh quotes, financials, business evidence, macro data, dividends, analyst forecasts, and valuation history.
+- Review fair-value ranges, margin of safety, quality scores, expected returns, position plans, and risks.
+- Compare conservative, balanced, and aggressive risk-preference rankings.
+- Inspect evidence sources, assumptions, model formulas, and step-by-step calculations on any published report.
+- Ask AI about the current valuation, cross-instrument comparisons, assumption changes, or data quality, with optional deep thinking, web search, and conversation history.
+- Configure automatic updates on trading days so valuations and rankings stay current.
 
-## Technology stack
+## Quick start
 
-- Frontend: Vue 3, TypeScript, Vite, Vue Router, Naive UI with its dark theme, TanStack Vue Query, and ECharts
-- Backend: FastAPI, Pydantic v2, SQLAlchemy 2, and Alembic
-- Database: SQLite with WAL mode
-- Scheduling: a standalone scheduler, a single-instance worker, and database-backed job tables
-- Valuation judgment and Ask AI: the official DeepSeek Chat Completions API, with separate model settings sharing one API token
-- Valuation calculation: deterministic Python models; no LLM-generated code or numerical results
+The first deployment requires Python 3.12+, Node.js 22+, pnpm 11.10.0, and a DeepSeek API token. Full installation commands for macOS, Ubuntu, and WSL2, backup and upgrade steps, and troubleshooting are in the [Deployment Guide](docs/en/deployment.md).
 
-See [docs/en/architecture.md](docs/en/architecture.md) for architecture details and
-`schemas/value-investing/card-v1.2.schema.json` for the
-valuation-card contract.
-
-Visual styling is centralized in `apps/web/src/theme.ts` and `apps/web/src/styles/`: theme tokens, page layouts, and brand-specific component styles live in dedicated files instead of scattered custom rules inside page components.
-
-## Documentation
-
-| Document | Purpose |
-|---|---|
-| [Quick Start](docs/en/QUICKSTART.md) | Install dependencies, initialize the database, and start local services from scratch |
-| [Dependencies](docs/en/DEPENDENCIES.md) | Development versions, lockfiles, external services, and license boundaries |
-| [Operations runbook](docs/en/runbook.md) | Local health checks, job handling, and database migrations |
-| [System architecture](docs/en/architecture.md) | Processes, data boundaries, and the AI valuation job pipeline |
-
-## TODO
-
-- [ ] Add a Simplified Chinese / English language switch to the web UI, covering navigation, forms, statuses, errors, dates, and number formatting.
-- [ ] Evaluate a bilingual data contract and model-output strategy for valuation report bodies and section titles.
-
-## Quick Start
-
-The base UI, data import, rankings, and quote refresh require Python 3.12, Node.js 22+, pnpm 11.10, and SQLite. Ask AI and valuation judgments use only the DeepSeek API and require a token configured in the Update Center. The application has no external model CLI dependency.
+Minimal flow:
 
 ```bash
+git clone <repository-url>
+cd valuation-web
 pnpm run bootstrap
 pnpm dev
 ```
 
-Open:
+Open <http://127.0.0.1:5173>, save your token in **Update Center → DeepSeek API direct connection**, and click **Add instrument**. For example, entering `贵州茅台` resolves to `600519.SH` and starts evidence refresh and valuation.
 
-- Web: <http://127.0.0.1:5173>
-- API: <http://127.0.0.1:8000>
-- OpenAPI: <http://127.0.0.1:8000/docs>
+> Valuation judgment and Ask AI use only the official DeepSeek API and do not depend on an external model CLI. If no token is configured, the system reports a clear error instead of silently switching providers.
 
-See the [Quick Start](docs/en/QUICKSTART.md) for full system setup, DeepSeek configuration, sample-data import, and troubleshooting.
+## Documentation
 
-## Common commands
-
-```bash
-pnpm dev             # API, web app, worker, and scheduler
-pnpm test            # Backend and frontend unit tests
-pnpm test:e2e        # Edge desktop/mobile E2E with Vite and isolated API fixtures
-pnpm lint            # Ruff + ESLint
-pnpm typecheck       # mypy + vue-tsc
-pnpm build           # Production frontend build
-pnpm db:migrate      # Run Alembic migrations
-```
-
-## Data flow
-
-```text
-data/*.json
-        ↓ import and validation
-SQLite historical valuation versions
-        ↓ four-dimensional scoring
-three ranking snapshots
-
-after market close → scheduler → job_runs → worker
-                                             ├─ quote/macro writes → ranking rebuild
-                                             ├─ DeepSeek judgment → Python models
-                                             └─ publication validation → atomic publish and ranking rebuild
-
-valuation detail → Ask AI → official DeepSeek API
-                              ├─ on-demand current/cross-instrument context
-                              ├─ optional deep thinking and web search
-                              └─ streaming Markdown with retained sources
-```
-
-Latest quotes only update the current margin of safety and rankings; they never rewrite historical fair-value anchors. AI judgments and model results enter rankings only after every integrity check passes and publication commits atomically. Restarting a job starts a fresh attempt that revalidates evidence and dependencies and refreshes its status and runtime in the UI.
+| Document | Intended for | Contents |
+|---|---|---|
+| [Deployment Guide](docs/en/deployment.md) | First-time users and operators | Environment setup, one-command installation, DeepSeek configuration, first valuation, backups, upgrades, and troubleshooting |
+| [System Architecture](docs/en/architecture.md) | Readers who want to understand how the product works | Boundary between AI and deterministic software, end-to-end chain, traceability, token efficiency, and consistency |
+| [Decision Tree: From Calibration to Valuation Framework](docs/en/valuation-decision-tree.md) | Readers who want to know why a model is selected | Asset classification, quality profiles, model selection, default assumptions, and blocking rules |
+| [Development TODO](docs/todo/README.md) | Project maintainers | ETF, quality scoring, and UI localization work still in progress (Chinese only) |
 
 ## Data and security
 
-- The web development server listens on `0.0.0.0`, allowing access from the local network. The API still listens only on `127.0.0.1`, and browser requests are forwarded through Vite's `/api` proxy.
-- Databases, logs, archives, raw response snapshots, and staging directories are excluded from Git.
-- Valuation judgment responses and Ask AI context are stored in local task directories; model requests never write directly to the production database.
-- Deleting a job removes its staging directory and intermediate artifacts.
-- The Ask AI token is stored in the Git-ignored `storage/private/` directory; API responses expose only a masked suffix.
-- A new valuation stops immediately when required data or integrity checks fail; no card is published and rankings remain unchanged.
-- Collection records every request, retry, fallback, and failure. Responses above the configured byte limit are rejected before parsing.
-- The application has no built-in authentication and should be used only in a local development environment. Do not expose it to the public internet.
-- Quotes, macro data, and model output depend on external service availability, account permissions, and terms of service.
-- All analysis is for research only and does not constitute investment advice.
+- The database, raw responses, task artifacts, and DeepSeek token are stored locally under `storage/` and excluded from Git.
+- The DeepSeek token is stored in `storage/private/`; the API and web UI expose only a masked suffix.
+- The application has no built-in authentication or access control. Use it locally or only on a trusted private network, and do not expose it directly to the public internet.
+- If required data is missing, stale, conflicting, or fails integrity checks, the valuation is marked `blocked` and the previously published report and ranking remain unchanged.
+- New quotes affect only the current margin of safety and rankings; they never overwrite the frozen fair-value basis of a historical report.
 
-## Acknowledgements
+## Scope and disclaimer
 
-Valuation Radar would not be possible without the support of the following people and projects:
+The current release focuses on A-share and H-share companies and is primarily tested on Linux. macOS is supported; on Windows, use WSL2. The complete ETF chain for constituents, index history, and NAV premium/discount is still under development, so ETF valuations are explicitly blocked instead of producing unauditable results.
 
-- Thanks to Uncle Liang for the [DeepSeek](https://www.deepseek.com/) support.
-- Thanks to [Vue](https://vuejs.org/) and [Naive UI](https://www.naiveui.com/) for providing reliable and approachable frontend foundations.
-
-## Join the development
-
-We welcome anyone interested in value-investing tools, AI-assisted valuation, frontend experience, backend engineering, or documentation to join the development of Valuation Radar. Start with the [Quick Start](docs/en/QUICKSTART.md) and run the project locally, open an Issue to discuss ideas, or submit a focused Pull Request with the necessary tests and documentation.
+All analysis is for research and learning only. It is not investment advice and does not guarantee returns.
 
 ## License
 
 Copyright (C) 2026 Valuation Radar contributors.
 
-This project is licensed solely under the GNU General Public License v3.0 (SPDX: `GPL-3.0-only`) and does not automatically apply any later version. You may use, modify, and distribute the project under the terms of [LICENSE](LICENSE); distributing modified versions also requires satisfying the GPL source-code availability requirements. Unless otherwise noted, contributions submitted to this project are licensed under the same terms.
+This project is licensed solely under the GNU General Public License v3.0 (SPDX: `GPL-3.0-only`) and does not automatically apply any later version. Third-party components, market-data providers, and the DeepSeek API remain subject to their own terms and licenses.
