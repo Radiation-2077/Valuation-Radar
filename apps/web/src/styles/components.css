@@ -1512,8 +1512,17 @@
   max-height: 40px;
   margin: calc(var(--space-section) * -1) 0 8px;
   padding: 0;
-  background: color-mix(in srgb, var(--ui-bg) 92%, transparent);
-  backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--ui-bg) 88%, transparent);
+}
+
+@supports (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  .detail-backbar {
+    background: color-mix(in srgb, var(--ui-bg) 68%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(135%);
+    backdrop-filter: blur(18px) saturate(135%);
+  }
 }
 
 .detail-backbar .back-link {
