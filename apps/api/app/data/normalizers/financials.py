@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from statistics import median
 from typing import Any
 
 from app.data.facts import FactDraft
@@ -144,6 +145,17 @@ def normalize_financial_rows(
                 fallback_available_at_basis=fallback_available_at_basis,
             )
         )
+        drafts.extend(
+            _normalized_eps_cycle_drafts(
+                rows_by_date,
+                instrument_id=instrument_id,
+                adapter_id=adapter_id,
+                source_snapshot_id=source_snapshot_id,
+                source_attempt_id=source_attempt_id,
+                fallback_available_at=fallback_available_at,
+                fallback_available_at_basis=fallback_available_at_basis,
+            )
+        )
     if report_name == "RPT_DMSK_FN_INCOME":
         drafts.extend(
             _bank_income_ratio_drafts(
@@ -218,6 +230,82 @@ def _normalized_roe_drafts(
                 "components": [
                     {"period_end": report_date.isoformat(), "value": value}
                     for report_date, _, value in annual_rows
+                ],
+            },
+        )
+    ]
+
+
+def _normalized_eps_cycle_drafts(
+    rows_by_date: dict[date, dict[str, Any]],
+    *,
+    instrument_id: int,
+    adapter_id: str,
+    source_snapshot_id: int,
+    source_attempt_id: int | None,
+    fallback_available_at: date,
+    fallback_available_at_basis: str,
+) -> list[FactDraft]:
+    annual_rows = sorted(
+        (
+            (report_date, row)
+            for report_date, row in rows_by_date.items()
+            if report_date.month == 12
+        ),
+        reverse=True,
+    )
+    selected: list[tuple[date, dict[str, Any], str, float]] = []
+    for field_name in ("EPSKCJB", "EPSJB"):
+        selected = [
+            (report_date, row, field_name, float(value))
+            for report_date, row in annual_rows
+            if (value := _number(row.get(field_name))) is not None
+        ][:5]
+        if len(selected) >= 3:
+            break
+    if len(selected) < 3:
+        return []
+    latest_date, latest_row, field_name, _ = selected[0]
+    notice_date = _date_or_none(latest_row.get("NOTICE_DATE"))
+    values = [item[3] for item in selected]
+    return [
+        FactDraft(
+            instrument_id=instrument_id,
+            provider="eastmoney",
+            adapter_id=adapter_id,
+            metric_code="normalized_eps_cycle",
+            period_start=date(min(item[0].year for item in selected), 1, 1),
+            period_end=latest_date,
+            period_type="annual",
+            frequency="annual",
+            basis="derived",
+            currency=str(latest_row.get("CURRENCY") or "CNY"),
+            unit="CNY/share",
+            numeric_value=median(values),
+            text_value=None,
+            observed_at=latest_date,
+            available_at=notice_date or fallback_available_at,
+            available_at_basis=(
+                "notice_date"
+                if notice_date is not None
+                else fallback_available_at_basis
+            ),
+            backtest_eligible=notice_date is not None,
+            source_snapshot_id=source_snapshot_id,
+            source_attempt_id=source_attempt_id,
+            source_locator="derived.normalized_eps_cycle",
+            parser_version=FINANCIAL_PARSER_VERSION,
+            quality_status="single_source",
+            metadata={
+                "formula": (
+                    f"median of latest {len(values)} annual {field_name} values"
+                ),
+                "report_name": "RPT_F10_FINANCE_MAINFINADATA",
+                "raw_field": field_name,
+                "sample_size": len(values),
+                "components": [
+                    {"period_end": report_date.isoformat(), "value": value}
+                    for report_date, _, _, value in selected
                 ],
             },
         )
@@ -609,4 +697,3 @@ def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
-

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
+from app.domain.asset_classification import classify_asset_profile
 from app.valuation.analysis_models import ANALYSIS_MODEL_IDS
 from app.valuation.registry import MODEL_REGISTRY
 
@@ -26,6 +28,33 @@ def analysis_models_for_paths(paths: Iterable[str]) -> set[str]:
 
 def analysis_models_for_path(path: str) -> set[str]:
     return analysis_models_for_paths((path,))
+
+
+def analysis_models_for_packet(
+    packet_summary: dict[str, Any],
+) -> set[str]:
+    candidates = {
+        str(candidate.get("path"))
+        for candidate in packet_summary.get("path_candidates", [])
+        if isinstance(candidate, dict) and candidate.get("path")
+    }
+    instrument = packet_summary.get("instrument")
+    instrument = instrument if isinstance(instrument, dict) else {}
+    path = (
+        str(instrument.get("path") or "")
+        or next(iter(sorted(candidates)), "")
+    )
+    profile = classify_asset_profile(
+        path=path,
+        industry=str(instrument.get("industry") or ""),
+        name=str(instrument.get("name") or ""),
+    )
+    allowed = analysis_models_for_paths(candidates)
+    if profile != "insurance":
+        allowed.discard("pev_sensitivity")
+    if profile not in {"cyclical"}:
+        allowed.discard("normalized_earnings_pe")
+    return allowed
 
 
 def model_card_module(model_id: str) -> str | None:

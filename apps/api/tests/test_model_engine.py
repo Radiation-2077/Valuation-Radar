@@ -12,6 +12,7 @@ from app.valuation.engine import (
     run_model,
 )
 from app.valuation.model_planner import (
+    ModelPlanningError,
     plan_market_card_models,
     plan_selected_models,
 )
@@ -206,6 +207,7 @@ def test_financial_pb_roe_uses_normalized_roe_and_market_return() -> None:
 def _h_only_packet() -> dict:
     return {
         "codes": {"H": "00700.HK"},
+        "analysis_date": "2026-12-06",
         "path_candidates": [{"path": "stable"}],
         "facts": [
             {
@@ -221,6 +223,13 @@ def _h_only_packet() -> dict:
                 "value": 5.0,
                 "period_end": "2026-09-30",
                 "available_at": "2026-10-29",
+            },
+            {
+                "fact_id": "fact:consensus",
+                "metric_code": "consensus.eps_forecast_1",
+                "value": 5.5,
+                "period_end": "2026-12-31",
+                "available_at": "2026-11-30",
             },
             {
                 "fact_id": "fact:dividend",
@@ -322,6 +331,8 @@ def test_h_market_peg_uses_converted_current_price() -> None:
     judgment = {
         "assumptions": [
             {"key": "growth_pct", "value": 10.0},
+            {"key": "target_peg", "value": 1.0},
+            {"key": "target_peg_h", "value": 1.0},
             {"key": "long_term_growth", "value": 3.0},
             {"key": "required_return_a", "value": 9.0},
             {"key": "required_return_h", "value": 10.0},
@@ -369,6 +380,338 @@ def test_h_market_peg_uses_converted_current_price() -> None:
     )
 
 
+def test_market_card_without_dividend_does_not_block_pb_roe() -> None:
+    packet = {
+        "codes": {"A": "600001.SH"},
+        "path_candidates": [{"path": "stable"}],
+        "facts": [
+            {
+                "fact_id": "fact:price",
+                "metric_code": "quote.price_a",
+                "value": 40.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": 5.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 50.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:roe",
+                "metric_code": "roe_ttm",
+                "value": 15.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "macro:rf",
+                "metric_code": "macro.rf_cny",
+                "value": 2.0,
+                "period_end": "2026-12-18",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+            {"key": "stress_price", "value": 30.0},
+        ],
+        "model_selection": [{"model_id": "pb_roe"}],
+    }
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "pb_roe",
+                "market": None,
+                "outputs": {"fair_price": 60.0},
+            }
+        ],
+    )
+
+    market_metrics = next(
+        item
+        for item in planned
+        if item.definition.model_id == "market_valuation_metrics"
+    )
+    assert "dividend_per_share" not in market_metrics.inputs.values
+    assert not any(
+        item.definition.model_id == "dividend_attractiveness"
+        for item in planned
+    )
+
+
+def test_primary_model_controls_range_when_cross_check_also_has_one() -> None:
+    packet = {
+        "codes": {"A": "600001.SH"},
+        "path_candidates": [{"path": "financial"}],
+        "facts": [
+            {
+                "fact_id": "fact:price",
+                "metric_code": "quote.price_a",
+                "value": 40.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": 5.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 50.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:roe",
+                "metric_code": "roe_ttm",
+                "value": 15.0,
+                "period_end": "2026-09-30",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+            {"key": "stress_price", "value": 30.0},
+        ],
+        "model_selection": [
+            {"model_id": "pb_roe"},
+            {"model_id": "pev_sensitivity"},
+        ],
+    }
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "pb_roe",
+                "market": None,
+                "outputs": {"fair_price": 100.0},
+            },
+            {
+                "model_id": "pev_sensitivity",
+                "market": None,
+                "outputs": {
+                    "fair_price_low": 50.0,
+                    "fair_price_mid": 60.0,
+                    "fair_price_high": 70.0,
+                },
+            },
+        ],
+    )
+
+    safety = next(
+        item
+        for item in planned
+        if item.definition.model_id == "safety_margin"
+    )
+    assert safety.inputs.values["fair_value"] == pytest.approx(100.0)
+    assert safety.inputs.refs["fair_value"] == (
+        "model:fair_value_range.outputs.fair_price_mid"
+    )
+
+
+def test_a_h_pev_uses_independent_h_multiples_and_never_reuses_a_range() -> None:
+    packet = {
+        "codes": {"A": "601318.SH", "H": "02318.HK"},
+        "path_candidates": [{"path": "financial"}],
+        "facts": [
+            {
+                "fact_id": "fact:price-a",
+                "metric_code": "quote.price_a",
+                "value": 50.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:price-h",
+                "metric_code": "quote.price_h",
+                "value": 60.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "macro:fx",
+                "metric_code": "macro.hkd_cny",
+                "value": 0.9,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": 5.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 30.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:ev",
+                "metric_code": "ev_per_share",
+                "value": 80.0,
+                "period_end": "2026-09-30",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "pev_low", "value": 0.8},
+            {"key": "pev_mid", "value": 1.0},
+            {"key": "pev_high", "value": 1.2},
+            {"key": "pev_h_low", "value": 0.6},
+            {"key": "pev_h_mid", "value": 0.8},
+            {"key": "pev_h_high", "value": 1.0},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+            {"key": "stress_price", "value": 30.0},
+        ],
+        "model_selection": [{"model_id": "pev_sensitivity"}],
+    }
+
+    planned = plan_market_card_models(
+        packet,
+        judgment,
+        [
+            {
+                "model_id": "pev_sensitivity",
+                "market": None,
+                "outputs": {
+                    "fair_price_low": 64.0,
+                    "fair_price_mid": 80.0,
+                    "fair_price_high": 96.0,
+                },
+            }
+        ],
+    )
+
+    h_pev = next(
+        item
+        for item in planned
+        if item.definition.model_id == "pev_sensitivity"
+        and item.inputs.market == "H"
+    )
+    assert h_pev.inputs.values["pev_mid"] == pytest.approx(0.8)
+    h_conversion = next(
+        item
+        for item in planned
+        if item.definition.model_id == "currency_convert_range"
+        and item.inputs.market == "H"
+    )
+    assert h_conversion.inputs.refs["mid"] == (
+        "model:pev_sensitivity@H.outputs.fair_price_mid"
+    )
+
+
+def test_a_h_model_without_h_assumptions_does_not_copy_a_values() -> None:
+    packet = {
+        "codes": {"A": "601318.SH", "H": "02318.HK"},
+        "path_candidates": [{"path": "financial"}],
+        "facts": [
+            {
+                "fact_id": "fact:price-a",
+                "metric_code": "quote.price_a",
+                "value": 50.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:price-h",
+                "metric_code": "quote.price_h",
+                "value": 60.0,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "macro:fx",
+                "metric_code": "macro.hkd_cny",
+                "value": 0.9,
+                "period_end": "2026-12-18",
+            },
+            {
+                "fact_id": "fact:eps",
+                "metric_code": "eps_ttm_basic",
+                "value": 5.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:bps",
+                "metric_code": "book_value_per_share",
+                "value": 30.0,
+                "period_end": "2026-09-30",
+            },
+            {
+                "fact_id": "fact:ev",
+                "metric_code": "ev_per_share",
+                "value": 80.0,
+                "period_end": "2026-09-30",
+            },
+        ],
+    }
+    judgment = {
+        "assumptions": [
+            {"key": "long_term_growth", "value": 3.0},
+            {"key": "required_return_a", "value": 9.0},
+            {"key": "required_return_h", "value": 10.0},
+            {"key": "h_share_premium", "value": 1.0},
+            {"key": "pev_low", "value": 0.8},
+            {"key": "pev_mid", "value": 1.0},
+            {"key": "pev_high", "value": 1.2},
+            {"key": "expected_growth", "value": 3.0},
+            {"key": "expected_fx", "value": 0.0},
+            {"key": "expected_valuation", "value": 0.0},
+        ],
+        "model_selection": [{"model_id": "pev_sensitivity"}],
+    }
+
+    with pytest.raises(
+        ModelPlanningError,
+        match="H market requires an independently planned valuation model",
+    ):
+        plan_market_card_models(
+            packet,
+            judgment,
+            [
+                {
+                    "model_id": "pev_sensitivity",
+                    "market": None,
+                    "outputs": {
+                        "fair_price_low": 64.0,
+                        "fair_price_mid": 80.0,
+                        "fair_price_high": 96.0,
+                    },
+                }
+            ],
+        )
+
+
 def test_dividend_attractiveness_uses_payout_and_funding_quality() -> None:
     result = run_model(
         get_model("dividend_attractiveness"),
@@ -398,13 +741,15 @@ def test_stable_and_cyclical_models() -> None:
         get_model("gordon_reverse"),
         ModelInputs(
             values={
-                "dividend_next": 1.0,
+                "dividend_current": 1.0,
+                "dividend_tax_rate": 0.0,
                 "required_return": 0.08,
                 "growth": 0.03,
                 "current_price": 10.0,
             },
             refs=refs(
-                "dividend_next",
+                "dividend_current",
+                "dividend_tax_rate",
                 "required_return",
                 "growth",
                 "current_price",
@@ -412,15 +757,19 @@ def test_stable_and_cyclical_models() -> None:
         ),
         run_id="run:models",
     )
-    assert gordon["outputs"]["fair_value"] == pytest.approx(20)
-    assert gordon["outputs"]["implied_growth"] == pytest.approx(-0.02)
+    assert gordon["outputs"]["fair_value"] == pytest.approx(20.6)
+    assert gordon["outputs"]["implied_growth"] == pytest.approx(-0.0181818182)
 
     peg = run_model(
         get_model("peg"),
         ModelInputs(
-            values={"eps": 5, "growth_pct": 15, "current_price": 60},
-            refs=refs("eps", "growth_pct", "current_price"),
-            parameters={"target_peg": 1.0},
+            values={
+                "eps": 5,
+                "growth_pct": 15,
+                "target_peg": 1.0,
+                "current_price": 60,
+            },
+            refs=refs("eps", "growth_pct", "target_peg", "current_price"),
         ),
         run_id="run:models",
     )

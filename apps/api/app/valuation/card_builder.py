@@ -9,6 +9,7 @@ from datetime import date, datetime
 from typing import Any
 
 from app.data.packet.contracts import PacketContractError, validate_contract
+from app.domain.quality_profiles import score_quality_profile
 from app.services.card_contract import CardContractError, validate_v1_2_card
 from app.valuation.engine import sha256_json
 from app.valuation.model_contract import MODEL_CARD_MODULES
@@ -23,7 +24,7 @@ QUALITY_LABELS = {
     "survival": "生存能力",
 }
 QUALITY_RATING_LABELS = {
-    0: "不通过",
+    0: "较差",
     1: "一般",
     2: "有瑕疵但可接受",
     3: "优秀",
@@ -147,6 +148,18 @@ def assemble_card(
 
     profile = judgment["instrument_profile"]
     path = judgment["path_decision"]["path"]
+    quality_scored = score_quality_profile(
+        packet,
+        path=path,
+        industry=str(packet.get("instrument", {}).get("industry") or ""),
+    )
+    risk_assessment = _assessment_risk(
+        packet=packet,
+        judgment=judgment,
+        quality=quality_scored,
+        model_results=model_results,
+    )
+    _apply_risk_to_market_verdicts(markets, risk_assessment)
     model_sections, model_modules = _model_sections(
         packet,
         judgment,
@@ -243,8 +256,17 @@ def assemble_card(
         judgment["conclusion"],
         markets,
     )
+    conclusion["confidence"] = {
+        "code": risk_assessment["confidence"]["code"],
+        "label": risk_assessment["confidence"]["label"],
+    }
+    conclusion["summary"] = _deterministic_summary(
+        conclusion["verdict"],
+        risk_assessment,
+    )
     card: dict[str, Any] = {
         "schema_version": "1.2",
+        "assessment_status": risk_assessment["assessment_status"],
         "analysis_date": packet["analysis_date"],
         "generated_at": generated_at,
         "name": packet["instrument"]["name"],
@@ -256,16 +278,11 @@ def assemble_card(
         "cycle_stage": profile["cycle_stage"],
         "cycle_position": profile["cycle_position"],
         "quality": {
-            "rating": judgment["quality_judgment"]["rating"],
-            "label": QUALITY_RATING_LABELS[judgment["quality_judgment"]["rating"]],
-            "score": judgment["quality_judgment"]["score"],
+            "rating": int(quality_scored["rating"]),
+            "label": str(quality_scored["label"]),
+            "score": quality_scored["score"],
             "moat": judgment["quality_judgment"]["moat"],
-            "gate_pass": judgment["quality_judgment"]["gate_pass"],
-            "gate_reason": (
-                ""
-                if judgment["quality_judgment"]["gate_pass"]
-                else "质量门槛未通过"
-            ),
+            "summary": str(quality_scored["summary"]),
         },
         "conclusion": {
             "verdict": dict(conclusion["verdict"]),
@@ -283,6 +300,10 @@ def assemble_card(
             for risk in judgment["risks"]
         ],
         "missing": [],
+        "risk_assessment": {
+            "level": risk_assessment["level"],
+            "flags": risk_assessment["flags"],
+        },
         "notes": "结果由冻结数据包、结构化判断和版本化模型输出确定性组装。",
         "presentation": {
             "schema_version": "1.2",
@@ -295,46 +316,6 @@ def assemble_card(
         judgment=judgment,
         model_results=model_results,
     )
-    quality_block = next(
-        (
-            block
-            for section in card["presentation"]["sections"]
-            if section["role"] == "quality"
-            for block in section["blocks"]
-            if block["type"] == "quality_radar"
-        ),
-        None,
-    )
-    if quality_block is not None and quality_block.get("status") == "unrated":
-        card["quality"] = {
-            "rating": 0,
-            "label": "待评级",
-            "score": None,
-            "moat": card["quality"].get("moat", ""),
-            "gate_pass": False,
-            "gate_reason": str(quality_block.get("summary") or "质量数据待补"),
-        }
-    elif quality_block is not None and quality_block.get("status") in {
-        "rated",
-        "partial",
-    }:
-        raw_score = quality_block.get("score")
-        card["quality"] = {
-            "rating": int(quality_block["rating"]),
-            "label": str(quality_block["label"]),
-            "score": (
-                float(raw_score)
-                if isinstance(raw_score, (int, float))
-                else None
-            ),
-            "moat": card["quality"].get("moat", ""),
-            "gate_pass": (
-                bool(quality_block["gate_pass"])
-                if quality_block.get("status") == "rated"
-                else False
-            ),
-            "gate_reason": str(quality_block["gate_reason"]),
-        }
     try:
         validate_v1_2_card(card)
     except CardContractError as exc:
@@ -1053,13 +1034,12 @@ def _zone_aware_market_verdict(
     fair_high: float,
     verdict: Mapping[str, Any],
 ) -> dict[str, Any]:
-    current = dict(verdict)
-    code = str(current.get("code") or "")
-    if price > fair_high and code in {"buy", "accumulate"}:
+    del verdict
+    if price > fair_high:
         return {"code": "watch", "label": "高于合理区间，暂不追高"}
-    if price < fair_low and code in {"watch", "hold"}:
-        return {"code": "watch", "label": "低于合理区间，等待确认"}
-    return current
+    if price < fair_low:
+        return {"code": "accumulate", "label": "低于合理区间，分批评估"}
+    return {"code": "watch", "label": "处于合理区间，等待更好价格"}
 
 
 def _reconcile_conclusion(
@@ -1069,77 +1049,257 @@ def _reconcile_conclusion(
     reconciled = copy.deepcopy(conclusion)
     if not markets:
         return reconciled
-    below = [
-        market
-        for market in markets
-        if float(market["price"]) < float(market["fair_low"])
-    ]
-    above = [
-        market
-        for market in markets
-        if float(market["price"]) > float(market["fair_high"])
-    ]
-    verdict = dict(reconciled.get("verdict") or {})
-    code = str(verdict.get("code") or "")
-    if len(below) == len(markets) and code in {"watch", "hold"}:
-        original_thesis = _remove_contradictory_sentences(
-            str(reconciled.get("thesis") or ""),
-            markers=("等待", "观察"),
-            outcomes=("价格", "估值"),
-            actions=("回落", "下探"),
-        )
-        reconciled["summary"] = (
-            "现价已低于模型合理区间下沿，但周期与盈利证据尚未确认，"
-            "等待基本面改善后再分批介入。"
-        )
-        reconciled["thesis"] = (
-            "当前价格已低于模型的合理区间下沿，决策上不再等待更低股价；"
-            "后续重点是周期、盈利与现金流证据能否确认。"
-            + original_thesis
-        )
-    elif len(above) == len(markets) and code in {"buy", "accumulate"}:
-        original_thesis = _remove_contradictory_sentences(
-            str(reconciled.get("thesis") or ""),
-            markers=("适合", "建议"),
-            outcomes=("分批", "买入", "增配"),
-            actions=(),
-        )
+    verdicts = [dict(market["verdict"]) for market in markets]
+    unique = {
+        (str(item.get("code") or ""), str(item.get("label") or ""))
+        for item in verdicts
+    }
+    if len(unique) == 1:
+        reconciled["verdict"] = verdicts[0]
+    else:
         reconciled["verdict"] = {
             "code": "watch",
-            "label": "高于合理区间，暂不追高",
+            "label": "不同市场估值结论分化，暂不统一买入",
         }
-        reconciled["summary"] = (
-            "现价高于模型合理区间，暂不追高，等待价格回落或盈利证据上修。"
-        )
-        reconciled["thesis"] = (
-            "当前价格高于模型的合理区间上沿，不能把高景气或高质量直接"
-            "等同于当前具备安全边际。"
-            + original_thesis
-        )
     return reconciled
 
 
-def _remove_contradictory_sentences(
-    text: str,
+def _assessment_risk(
     *,
-    markers: tuple[str, ...],
-    outcomes: tuple[str, ...],
-    actions: tuple[str, ...],
-) -> str:
-    sentences = re.split(r"(?<=[。！？])", text)
-    kept = [
-        sentence
-        for sentence in sentences
-        if not (
-            any(marker in sentence for marker in markers)
-            and any(outcome in sentence for outcome in outcomes)
-            and (
-                not actions
-                or any(action in sentence for action in actions)
-            )
+    packet: dict[str, Any],
+    judgment: dict[str, Any],
+    quality: dict[str, Any],
+    model_results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    flags: list[dict[str, str]] = []
+    confidence_code = str(
+        (judgment.get("conclusion") or {}).get("confidence", {}).get("code")
+        or "medium"
+    )
+    confidence_rank = {"low": 0, "medium": 1, "high": 2}
+    confidence_rank.setdefault(confidence_code, 1)
+
+    def add_flag(code: str, label: str, severity: str) -> None:
+        flags.append(
+            {
+                "code": code,
+                "label": label,
+                "severity": severity,
+            }
         )
-    ]
-    return "".join(kept).strip()
+
+    def cap_confidence(code: str) -> None:
+        nonlocal confidence_code
+        if confidence_rank[code] < confidence_rank[confidence_code]:
+            confidence_code = code
+
+    instrument = packet.get("instrument") or {}
+    name = str(instrument.get("name") or "")
+    stage = str(
+        (judgment.get("instrument_profile") or {}).get("cycle_stage") or ""
+    )
+    if (
+        re.search(r"^[*＊]?S?\*?ST[\u4e00-\u9fff]", name.strip(), re.IGNORECASE)
+        or "退市" in name
+    ):
+        add_flag("delisting_warning", "存在 ST 或退市风险警示", "critical")
+        cap_confidence("low")
+    if "退市" in " ".join(str(item) for item in judgment.get("risks", [])):
+        add_flag("delisting_risk_discussed", "分析中明确提到退市风险", "high")
+        cap_confidence("low")
+
+    facts = _latest_market_facts(packet)
+    bps = _fact_number(facts, "book_value_per_share")
+    if bps is not None and bps <= 0:
+        add_flag("negative_equity", "每股净资产为负或接近于零", "critical")
+        cap_confidence("low")
+    if (
+        _fact_number(facts, "dividend.cash_per_share_ttm") is None
+        and _fact_number(facts, "dividend.cash_per_share_pretax") is None
+    ):
+        add_flag(
+            "dividend_data_missing",
+            "未取得可验证股息数据，预期收益未计入股息",
+            "low",
+        )
+
+    if stage == "导入/爆发期":
+        add_flag(
+            "high_growth_unproven",
+            "导入或爆发期，商业模式和长期利润率尚未稳定",
+            "high",
+        )
+        cap_confidence("low")
+    elif stage == "平台增长期":
+        add_flag(
+            "high_growth",
+            "平台增长期，增长兑现和估值压缩风险较高",
+            "medium",
+        )
+        cap_confidence("medium")
+    elif stage == "衰退期":
+        add_flag("declining_industry", "行业处于衰退期", "high")
+        cap_confidence("medium")
+    growth_pct = next(
+        (
+            float(item["value"])
+            for item in judgment.get("assumptions", [])
+            if item.get("key") == "growth_pct"
+            and isinstance(item.get("value"), (int, float))
+        ),
+        None,
+    )
+    if growth_pct is not None and growth_pct >= 20:
+        if "high_growth" not in {item["code"] for item in flags}:
+            add_flag(
+                "high_growth",
+                "模型使用 20% 以上的高增长假设",
+                "medium",
+            )
+        cap_confidence("medium")
+
+    score = quality.get("score")
+    if isinstance(score, (int, float)):
+        if float(score) < 40:
+            add_flag("quality_low", "质量评分较低", "high")
+        elif float(score) < 60:
+            add_flag("quality_below_average", "质量评分偏弱", "medium")
+    if quality.get("status") != "rated":
+        add_flag("quality_partial", "质量评分数据覆盖不完整", "medium")
+        cap_confidence("medium")
+
+    primary_id = str(
+        (judgment.get("model_selection") or [{}])[0].get("model_id") or ""
+    )
+    primary_mid = _result_mid(
+        next(
+            (
+                result
+                for result in model_results
+                if result.get("market") is None
+                and result.get("model_id") == primary_id
+            ),
+            None,
+        )
+    )
+    if primary_mid is not None and primary_mid > 0:
+        for result in model_results:
+            if (
+                result.get("market") is not None
+                or result.get("model_id") == primary_id
+            ):
+                continue
+            cross_mid = _result_mid(result)
+            if cross_mid is None or cross_mid <= 0:
+                continue
+            if abs(cross_mid - primary_mid) / primary_mid >= 0.3:
+                add_flag(
+                    "model_disagreement",
+                    "主模型与交叉模型的合理中枢差异超过 30%",
+                    "high",
+                )
+                cap_confidence("low")
+                break
+
+    severity_rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+    risk_level = max(
+        (item["severity"] for item in flags),
+        key=lambda value: severity_rank[value],
+        default="low",
+    )
+    confidence_label = {
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+    }[confidence_code]
+    return {
+        "level": risk_level,
+        "flags": flags,
+        "confidence": {
+            "code": confidence_code,
+            "label": confidence_label,
+        },
+        "assessment_status": (
+            "low_confidence"
+            if confidence_code == "low"
+            else "valued"
+        ),
+    }
+
+
+def _apply_risk_to_market_verdicts(
+    markets: list[dict[str, Any]],
+    risk: dict[str, Any],
+) -> None:
+    flag_codes = {str(item["code"]) for item in risk["flags"]}
+    critical = any(
+        item["code"] in {"delisting_warning", "negative_equity"}
+        for item in risk["flags"]
+    )
+    for market in markets:
+        current = dict(market["verdict"])
+        if critical:
+            market["verdict"] = {
+                "code": "avoid",
+                "label": "存在退市或持续经营重大风险，仅作回收评估",
+            }
+        elif "high_growth_unproven" in flag_codes:
+            market["verdict"] = {
+                "code": "watch",
+                "label": "高成长情景评估，置信度低，等待证据确认",
+            }
+        elif "high_growth" in flag_codes:
+            market["verdict"] = {
+                "code": current["code"],
+                "label": f"平台增长期，低置信度：{current['label']}",
+            }
+
+
+def _deterministic_summary(
+    verdict: Mapping[str, Any],
+    risk: dict[str, Any],
+) -> str:
+    label = str(verdict.get("label") or "观察等待")
+    if risk["flags"]:
+        risk_text = "；".join(
+            str(item["label"]) for item in risk["flags"][:2]
+        )
+        return f"{label}。主要不确定性：{risk_text}。"[:120]
+    return f"{label}。估值与数据置信度为{risk['confidence']['label']}。"[:120]
+
+
+def _latest_market_facts(packet: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    latest: dict[str, dict[str, Any]] = {}
+    for fact in packet.get("facts", []):
+        metric_code = str(fact.get("metric_code") or "")
+        current = latest.get(metric_code)
+        if current is None or str(fact.get("period_end") or "") > str(
+            current.get("period_end") or ""
+        ):
+            latest[metric_code] = fact
+    return latest
+
+
+def _fact_number(
+    facts: dict[str, dict[str, Any]],
+    metric_code: str,
+) -> float | None:
+    fact = facts.get(metric_code)
+    value = fact.get("value") if fact is not None else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _result_mid(result: dict[str, Any] | None) -> float | None:
+    if result is None:
+        return None
+    outputs = result.get("outputs") or {}
+    for key in ("fair_price_mid", "fair_price", "fair_value"):
+        value = outputs.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    return None
 
 
 def _resolve(
@@ -1365,9 +1525,7 @@ def _quality_section(judgment: dict[str, Any]) -> dict[str, Any]:
             },
             {
                 "type": "callout",
-                "tone": (
-                    "pos" if judgment["quality_judgment"]["gate_pass"] else "warn"
-                ),
+                "tone": "info",
                 "title": "本章小结",
                 "body": judgment["path_decision"]["reason"],
                 "summary": True,

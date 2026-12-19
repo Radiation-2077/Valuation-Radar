@@ -365,9 +365,9 @@ MARKET_VALUATION_METRICS_FORMULA = _formula(
 def _market_valuation_metrics(inputs: ModelInputs) -> ModelCalculation:
     price_local = _positive(inputs, "price_local")
     fx_to_cny = _positive(inputs, "fx_to_cny")
-    eps = _positive(inputs, "eps")
-    bps = _positive(inputs, "book_value_per_share")
-    dps = _number(inputs, "dividend_per_share")
+    eps = _number(inputs, "eps")
+    bps = _number(inputs, "book_value_per_share")
+    dps = _optional_number(inputs, "dividend_per_share")
     tax_rate = _number(inputs, "tax_rate")
     if dps < 0:
         raise ValueError("dividend_per_share cannot be negative")
@@ -375,10 +375,10 @@ def _market_valuation_metrics(inputs: ModelInputs) -> ModelCalculation:
         raise ValueError("tax_rate must be between 0 and 1")
     price_cny = price_local * fx_to_cny
     outputs = {
-        "pe": price_cny / eps,
-        "pb": price_cny / bps,
+        "pe": price_cny / eps if eps != 0 else 0.0,
+        "pb": price_cny / bps if bps != 0 else 0.0,
         "dividend_yield_after_tax": dps * (1 - tax_rate) / price_cny * 100,
-        "payout_ratio": dps / eps * 100,
+        "payout_ratio": dps / eps * 100 if eps > 0 else 0.0,
     }
     return ModelCalculation(
         outputs=outputs,
@@ -402,14 +402,13 @@ def _market_valuation_metrics(inputs: ModelInputs) -> ModelCalculation:
 
 MARKET_VALUATION_METRICS_DEFINITION = ModelDefinition(
     model_id="market_valuation_metrics",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable", "cyclical", "financial", "etf"}),
     required_inputs=(
         "price_local",
         "fx_to_cny",
         "eps",
         "book_value_per_share",
-        "dividend_per_share",
         "tax_rate",
     ),
     output_keys=("pe", "pb", "dividend_yield_after_tax", "payout_ratio"),
@@ -636,6 +635,13 @@ def _positive(inputs: ModelInputs, key: str) -> float:
     if value <= 0:
         raise ValueError(f"{key} must be positive")
     return value
+
+
+def _optional_number(inputs: ModelInputs, key: str) -> float:
+    value = inputs.values.get(key, 0.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{key} must be numeric")
+    return float(value)
 
 
 def _ref(inputs: ModelInputs, key: str) -> str:

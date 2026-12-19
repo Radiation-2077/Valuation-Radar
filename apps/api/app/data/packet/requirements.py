@@ -404,6 +404,13 @@ PATH_REQUIREMENTS: dict[str, tuple[MetricRequirement, ...]] = {
             optional=True,
         ),
         MetricRequirement(
+            "normalized_eps_cycle",
+            "CNY/share",
+            max_age_days=550,
+            period_types=("annual",),
+            optional=True,
+        ),
+        MetricRequirement(
             "roa",
             "%",
             max_age_days=550,

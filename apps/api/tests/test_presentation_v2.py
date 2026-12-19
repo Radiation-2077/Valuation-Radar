@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 
 from app.valuation.card_builder import (
+    _apply_risk_to_market_verdicts,
+    _assessment_risk,
     _reconcile_conclusion,
     _zone_aware_market_verdict,
 )
@@ -143,8 +145,8 @@ def test_zone_aware_decision_does_not_wait_for_lower_price_below_range() -> None
         verdict={"code": "watch", "label": "谨慎观望"},
     )
     assert verdict == {
-        "code": "watch",
-        "label": "低于合理区间，等待确认",
+        "code": "accumulate",
+        "label": "低于合理区间，分批评估",
     }
     conclusion = _reconcile_conclusion(
         {
@@ -158,10 +160,14 @@ def test_zone_aware_decision_does_not_wait_for_lower_price_below_range() -> None
                 "price": 24.05,
                 "fair_low": 26.88,
                 "fair_high": 43.01,
+                "verdict": verdict,
             }
         ],
     )
-    assert "不再等待更低股价" in conclusion["thesis"]
+    assert conclusion["verdict"] == {
+        "code": "accumulate",
+        "label": "低于合理区间，分批评估",
+    }
     next_action = _next_action(
         card={"path": "cyclical", "industry": "黄金"},
         market={
@@ -169,7 +175,6 @@ def test_zone_aware_decision_does_not_wait_for_lower_price_below_range() -> None
             "fair_low": 26.88,
             "fair_high": 43.01,
         },
-        quality_status="rated",
     )
     assert "不再等待更低价格" in next_action
     assert "商品价格、产量、单位成本和经营现金流" in next_action
@@ -186,6 +191,76 @@ def test_high_price_cannot_keep_a_buy_verdict() -> None:
         "code": "watch",
         "label": "高于合理区间，暂不追高",
     }
+
+
+def test_high_growth_and_delisting_risks_lower_confidence() -> None:
+    low_quality = _assessment_risk(
+        packet={
+            "instrument": {"name": "低质量公司"},
+            "facts": [],
+        },
+        judgment={
+            "instrument_profile": {"cycle_stage": "成熟期"},
+            "conclusion": {"confidence": {"code": "high"}},
+            "risks": [],
+            "model_selection": [{"model_id": "pb_roe"}],
+        },
+        quality={"score": 20.0, "status": "rated"},
+        model_results=[],
+    )
+    assert low_quality["confidence"]["code"] == "high"
+    assert low_quality["assessment_status"] == "valued"
+    assert "quality_low" in {
+        item["code"] for item in low_quality["flags"]
+    }
+
+    growth = _assessment_risk(
+        packet={
+            "instrument": {"name": "高成长公司"},
+            "facts": [],
+        },
+        judgment={
+            "instrument_profile": {"cycle_stage": "导入/爆发期"},
+            "conclusion": {"confidence": {"code": "high"}},
+            "risks": [],
+            "model_selection": [{"model_id": "peg"}],
+        },
+        quality={"score": 80.0, "status": "rated"},
+        model_results=[],
+    )
+    assert growth["confidence"]["code"] == "low"
+    assert growth["assessment_status"] == "low_confidence"
+    assert "high_growth_unproven" in {
+        item["code"] for item in growth["flags"]
+    }
+
+    delisting = _assessment_risk(
+        packet={
+            "instrument": {"name": "*ST示例"},
+            "facts": [],
+        },
+        judgment={
+            "instrument_profile": {"cycle_stage": "衰退期"},
+            "conclusion": {"confidence": {"code": "high"}},
+            "risks": [],
+            "model_selection": [{"model_id": "pb_roe"}],
+        },
+        quality={"score": 20.0, "status": "rated"},
+        model_results=[],
+    )
+    assert delisting["confidence"]["code"] == "low"
+    assert delisting["level"] == "critical"
+    assert "delisting_warning" in {
+        item["code"] for item in delisting["flags"]
+    }
+    market = {
+        "verdict": {
+            "code": "accumulate",
+            "label": "低于合理区间，分批评估",
+        }
+    }
+    _apply_risk_to_market_verdicts([market], delisting)
+    assert market["verdict"]["code"] == "avoid"
 
 
 def test_cyclical_section_includes_position_chart_and_metric_cards() -> None:

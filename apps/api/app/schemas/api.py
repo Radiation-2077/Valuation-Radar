@@ -92,8 +92,7 @@ class QualityOut(BaseModel):
     label: str
     score: float | None
     moat: str
-    gate_pass: bool
-    gate_reason: str
+    summary: str
 
 
 class CycleOut(BaseModel):
@@ -138,6 +137,8 @@ class ValuationDetailOut(BaseModel):
     code: str
     currency: str
     asset_type: str
+    assessment_status: str
+    risk_assessment: dict[str, Any]
     path: str
     industry: str
     analysis_date: date

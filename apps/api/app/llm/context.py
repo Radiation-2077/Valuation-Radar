@@ -13,7 +13,7 @@ from app.valuation.analysis_models import (
     ANALYSIS_MODEL_ASSUMPTIONS,
 )
 from app.valuation.engine import sha256_json
-from app.valuation.model_contract import analysis_models_for_paths
+from app.valuation.model_contract import analysis_models_for_packet
 from app.valuation.registry import MODEL_REGISTRY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -93,10 +93,7 @@ def build_judgment_context(
         if previous_judgment is not None
         else None
     )
-    allowed_paths = {
-        candidate["path"]
-        for candidate in packet_summary.get("path_candidates", [])
-    }
+    allowed_model_ids = analysis_models_for_packet(packet_summary)
     allowed_registry = {
         model_id: {
             "version": definition.version,
@@ -110,7 +107,7 @@ def build_judgment_context(
             "latex": definition.formula.latex,
         }
         for model_id, definition in sorted(MODEL_REGISTRY.items())
-        if model_id in analysis_models_for_paths(allowed_paths)
+        if model_id in allowed_model_ids
     }
     stable_prefix = _stable_prompt(
         previous=previous_judgment is not None,
@@ -355,6 +352,9 @@ def _stable_prompt(*, previous: bool) -> str:
         "中写明调整幅度和依据，不得脱离一致预期凭主观值。\n"
         "若一致预期增长为非正数，不得选择 peg；必须改选适用于低增长或"
         "负增长情形的模型，或在无法适配时明确阻断，不得把负增长改成正值。\n"
+        "peg 必须同时提供 target_peg；该值是市场定价假设，必须在 0.2–3.0 之间"
+        "并说明依据，不得使用固定的 PEG=1 替代标的证据。A/H 双重上市时，"
+        "H 股必须另给 target_peg_h。\n"
         "不得输出旧字段 required_return。\n"
         "模型选择必须匹配资产子类型：银行优先 pb_roe；券商属于带杠杆的周期型"
         "标的，优先用正常化 ROE 的 pb_roe，并同时判断资本市场景气位置；"
@@ -368,6 +368,11 @@ def _stable_prompt(*, previous: bool) -> str:
         "稳定型标的若缺少可验证的现金股息和一致预期增长，应改选 pb_roe，"
         "使用公司自身 ROE 与每股净资产，不得为了使用 Gordon 或 PEG 猜测"
         "股息或增长率。\n"
+        "pev_sensitivity 只能用于保险公司，不得用于银行、券商或其他公司；"
+        "normalized_earnings_pe 只能用于周期公司，且生产输入必须是多年正常化 EPS。\n"
+        "如果证券同时在 A/H 上市，并且选择 pev_sensitivity 或 "
+        "normalized_earnings_pe，必须分别提供 pev_h_low、pev_h_mid、pev_h_high "
+        "或 fair_pe_h_low、fair_pe_h_mid、fair_pe_h_high，不得让 H 股复用 A 股倍数。\n"
         "选择 gordon_reverse 时，long_term_growth 不得只写成熟行业的通用 3%；"
         "必须结合留存收益可持续增长 ROE×(1-分红率)、历史利润增速和行业增速，"
         "并核对市场隐含增长 required_return - 股息率。若采用显著更低的增长假设，"

@@ -131,20 +131,23 @@ def apply_type_default_bounds(
         label="长期增长",
     )
     for key in (
-        "expected_growth",
         "fair_pe_low",
         "fair_pe_mid",
         "fair_pe_high",
+        "fair_pe_h_low",
+        "fair_pe_h_mid",
+        "fair_pe_h_high",
         "pev_low",
         "pev_mid",
         "pev_high",
+        "pev_h_low",
+        "pev_h_mid",
+        "pev_h_high",
     ):
         item = by_key.get(key)
         if item is None:
             continue
-        if key == "expected_growth":
-            _bound(item, defaults.long_term_growth, label="预期盈利增长")
-        elif key.startswith("fair_pe") and defaults.fair_pe is not None:
+        if key.startswith("fair_pe") and defaults.fair_pe is not None:
             _bound(item, defaults.fair_pe, label="正常化 PE")
         elif key.startswith("pev") and defaults.pev is not None:
             _bound(item, defaults.pev, label="P/EV")

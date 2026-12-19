@@ -409,8 +409,7 @@ export function valuationFixture(id: number): JsonObject {
       label: "质地良好",
       score: 8,
       moat: "strong",
-      gate_pass: true,
-      gate_reason: "",
+      summary: "质量分独立展示，不参与估值准入。",
     },
     cycle: { stage: "成熟期", position: 55 },
     conclusion: {

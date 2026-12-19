@@ -7,6 +7,7 @@
   "additionalProperties": false,
   "required": [
     "schema_version",
+    "assessment_status",
     "analysis_date",
     "generated_at",
     "name",
@@ -23,12 +24,20 @@
     "markets",
     "risks",
     "missing",
+    "risk_assessment",
     "notes",
     "presentation"
   ],
   "properties": {
     "schema_version": {
       "const": "1.2"
+    },
+    "assessment_status": {
+      "enum": [
+        "valued",
+        "low_confidence",
+        "insufficient_data"
+      ]
     },
     "analysis_date": {
       "type": "string",
@@ -114,6 +123,54 @@
         "type": "string"
       },
       "description": "New v1.2 cards must be complete. Missing required data must reject the card instead of being recorded."
+    },
+    "risk_assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "flags"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "label",
+              "severity"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "severity": {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              }
+            }
+          }
+        }
+      }
     },
     "notes": {
       "type": "string"
@@ -326,8 +383,7 @@
         "label",
         "score",
         "moat",
-        "gate_pass",
-        "gate_reason"
+        "summary"
       ],
       "properties": {
         "rating": {
@@ -350,10 +406,7 @@
         "moat": {
           "type": "string"
         },
-        "gate_pass": {
-          "type": "boolean"
-        },
-        "gate_reason": {
+        "summary": {
           "type": "string"
         }
       }

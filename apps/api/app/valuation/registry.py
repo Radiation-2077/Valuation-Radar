@@ -30,7 +30,7 @@ from app.valuation.models.etf import (
 from app.valuation.models.financial import PB_ROE_DEFINITION, PEV_DEFINITION
 from app.valuation.models.stable import GORDON_DEFINITION, PEG_DEFINITION
 
-REGISTRY_VERSION = "1.2.0"
+REGISTRY_VERSION = "1.3.0"
 
 MODEL_REGISTRY: dict[str, ModelDefinition] = {
     definition.model_id: definition

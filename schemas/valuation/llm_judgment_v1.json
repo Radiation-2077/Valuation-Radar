@@ -170,7 +170,6 @@
         "rating",
         "score",
         "moat",
-        "gate_pass",
         "dimensions"
       ],
       "properties": {
@@ -187,9 +186,6 @@
         "moat": {
           "type": "string",
           "minLength": 1
-        },
-        "gate_pass": {
-          "type": "boolean"
         },
         "dimensions": {
           "type": "array",

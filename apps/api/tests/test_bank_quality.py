@@ -56,7 +56,8 @@ def test_bank_quality_scores_all_five_dimensions_from_bank_metrics() -> None:
     assert result["status"] == "rated"
     assert result["score"] is not None
     assert result["score"] >= 80
-    assert result["gate_pass"] is True
+    assert "gate_pass" not in result
+    assert "银行五维" in result["summary"]
     assert [item["key"] for item in result["dimensions"]] == [
         "asset_quality",
         "capital_and_provisions",
@@ -157,3 +158,53 @@ def test_insurance_financial_normalizer_maps_operating_metrics() -> None:
     assert normalized.metadata["formula"] == (
         "mean of latest three annual ROEJQ values"
     )
+
+
+def test_cyclical_normalized_eps_uses_annual_median_not_current_eps() -> None:
+    drafts = normalize_financial_rows(
+        [
+            {
+                "REPORT_DATE": "2025-12-31 00:00:00",
+                "NOTICE_DATE": "2026-03-20 00:00:00",
+                "CURRENCY": "CNY",
+                "EPSKCJB": 9.0,
+                "EPSJB": 10.0,
+            },
+            {
+                "REPORT_DATE": "2024-12-31 00:00:00",
+                "NOTICE_DATE": "2025-03-20 00:00:00",
+                "CURRENCY": "CNY",
+                "EPSKCJB": 2.0,
+                "EPSJB": 2.5,
+            },
+            {
+                "REPORT_DATE": "2023-12-31 00:00:00",
+                "NOTICE_DATE": "2024-03-20 00:00:00",
+                "CURRENCY": "CNY",
+                "EPSKCJB": 1.0,
+                "EPSJB": 1.2,
+            },
+            {
+                "REPORT_DATE": "2026-09-30 00:00:00",
+                "NOTICE_DATE": "2026-10-31 00:00:00",
+                "CURRENCY": "CNY",
+                "EPSKCJB": 12.0,
+            },
+        ],
+        report_name="RPT_F10_FINANCE_MAINFINADATA",
+        adapter_id="eastmoney.financials.indicators",
+        instrument_id=2,
+        source_snapshot_id=3,
+        source_attempt_id=4,
+        fallback_available_at=date(2026, 10, 31),
+        fallback_available_at_basis="notice_date",
+    )
+
+    normalized = next(
+        draft
+        for draft in drafts
+        if draft.metric_code == "normalized_eps_cycle"
+    )
+    assert normalized.numeric_value == pytest.approx(2.0)
+    assert normalized.period_end == date(2025, 12, 31)
+    assert normalized.metadata["sample_size"] == 3

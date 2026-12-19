@@ -8,11 +8,15 @@ from app.domain.bank_quality import score_bank_quality
 QUALITY_PROFILE_VERSION = "quality_profiles.v1"
 
 
-def quality_profile_for(path: str, industry: str) -> str:
+def quality_profile_for(
+    path: str,
+    industry: str,
+    name: str = "",
+) -> str:
     return classify_asset_profile(
         path=path,
         industry=industry,
-        name="",
+        name=name,
     )
 
 
@@ -22,7 +26,13 @@ def score_quality_profile(
     path: str,
     industry: str,
 ) -> dict[str, Any]:
-    profile = quality_profile_for(path, industry)
+    instrument = packet.get("instrument")
+    instrument = instrument if isinstance(instrument, dict) else {}
+    profile = quality_profile_for(
+        path,
+        industry,
+        str(instrument.get("name") or ""),
+    )
     if profile == "bank":
         return score_bank_quality(packet)
     facts = _latest_facts(packet)
@@ -446,7 +456,6 @@ def _result(
     ]
     score = round(sum(available) / len(dimensions) * 10, 1) if available else None
     status = "rated" if len(available) == len(dimensions) else "partial"
-    gate_pass = status == "rated" and score is not None and score >= 60
     weakest = sorted(
         (
             item
@@ -460,16 +469,15 @@ def _result(
         for item in weakest
     )
     if status != "rated":
-        gate_reason = f"{profile_label}质量数据不完整，当前不进入质量门控。"
-    elif gate_pass:
-        gate_reason = (
-            f"{profile_label}五维评分 {score:.1f}，达到 60 分质量门槛。"
+        summary = (
+            f"{profile_label}质量数据不完整，当前质量覆盖率为部分覆盖。"
         )
+    elif score is not None:
+        summary = f"{profile_label}五维评分 {score:.1f}。"
+        if score < 60:
+            summary += f" 主要拖累：{weak_text}。"
     else:
-        gate_reason = (
-            f"{profile_label}五维评分 {score:.1f}，低于 60 分质量门槛；"
-            f"主要拖累：{weak_text}。"
-        )
+        summary = f"{profile_label}质量评分暂不可用。"
     return {
         "profile": profile,
         "profile_label": profile_label,
@@ -480,8 +488,7 @@ def _result(
         "dimensions": dimensions,
         "missing_inputs": missing,
         "formula_version": QUALITY_PROFILE_VERSION,
-        "gate_pass": gate_pass,
-        "gate_reason": gate_reason,
+        "summary": summary,
     }
 
 

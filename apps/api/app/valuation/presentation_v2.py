@@ -80,14 +80,13 @@ def build_presentation_v2(
     for market in markets:
         sections.append(_return_section(market))
     for market in markets:
-        sections.append(_risk_section(market, judgment))
+        sections.append(_risk_section(card, market, judgment))
     for market in markets:
         sections.append(
             _conclusion_section(
                 card=card,
                 market=market,
                 judgment=judgment,
-                quality_status=_quality_status(card, packet),
             )
         )
     return {
@@ -159,7 +158,11 @@ def _dashboard_section(
                         "key": "dividend",
                         "label": "股息吸引力",
                         "value": round(score, 1),
-                        "display_value": f"{score:.0f}%",
+                        "display_value": (
+                            f"{score:.0f}%"
+                            if dividend_score is not None
+                            else "待评"
+                        ),
                         "kind": "score_0_100",
                         "tone": "acc" if score >= 50 else "warn",
                         "status": dividend_status,
@@ -334,12 +337,10 @@ def _quality_section(
                 "profile": scored["profile_label"],
                 "status": scored["status"],
                 "score": scored["score"],
-                "summary": scored.get("summary") or scored["gate_reason"],
+                "summary": scored.get("summary") or "质量评分待补",
                 "dimensions": scored["dimensions"],
                 "rating": scored["rating"],
                 "label": scored["label"],
-                "gate_pass": scored["gate_pass"],
-                "gate_reason": scored["gate_reason"],
                 "missing_inputs": scored["missing_inputs"],
                 "formula_version": scored["formula_version"],
             }
@@ -1074,7 +1075,35 @@ def _return_section(market: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _risk_section(market: dict[str, Any], judgment: dict[str, Any]) -> dict[str, Any]:
+def _risk_section(
+    card: dict[str, Any],
+    market: dict[str, Any],
+    judgment: dict[str, Any],
+) -> dict[str, Any]:
+    assessment_flags = [
+        {
+            "scope": "common",
+            "market": None,
+            "title": str(flag["label"]),
+            "severity": (
+                "high"
+                if flag["severity"] == "critical"
+                else str(flag["severity"])
+            ),
+            "body": str(flag["label"]),
+        }
+        for flag in (card.get("risk_assessment") or {}).get("flags", [])
+    ]
+    narrative_items = [
+        {
+            "scope": "common",
+            "market": None,
+            "title": f"风险 {index}",
+            "severity": "medium",
+            "body": _clean_narrative(str(risk)),
+        }
+        for index, risk in enumerate(judgment["risks"], start=1)
+    ]
     return {
         "id": f"risks-{str(market['market']).lower()}",
         "role": "risks",
@@ -1083,16 +1112,7 @@ def _risk_section(market: dict[str, Any], judgment: dict[str, Any]) -> dict[str,
         "blocks": [
             {
                 "type": "risk_cards",
-                "items": [
-                    {
-                        "scope": "common",
-                        "market": None,
-                        "title": f"风险 {index}",
-                        "severity": "medium",
-                        "body": _clean_narrative(str(risk)),
-                    }
-                    for index, risk in enumerate(judgment["risks"], start=1)
-                ],
+                "items": [*assessment_flags, *narrative_items],
             }
         ],
     }
@@ -1103,7 +1123,6 @@ def _conclusion_section(
     card: dict[str, Any],
     market: dict[str, Any],
     judgment: dict[str, Any],
-    quality_status: str,
 ) -> dict[str, Any]:
     current = float(market["price"])
     fair_low = float(market["fair_low"])
@@ -1126,11 +1145,17 @@ def _conclusion_section(
             else "现价处于合理区间内。"
         ),
         (
-            "银行质量评分待补，当前不支持提高评价。"
-            if quality_status == "unrated"
-            else "质量评分已形成，可结合估值位置判断。"
+            "质量分仅作为独立风险信息展示，不阻断本次估值。"
         ),
     ]
+    risk = card.get("risk_assessment") or {}
+    if risk.get("flags"):
+        reasons.append(
+            "当前置信度"
+            + str((card.get("conclusion") or {}).get("confidence", {}).get("label") or "中")
+            + "；"
+            + "、".join(str(item["label"]) for item in risk["flags"][:2])
+        )
     return {
         "id": f"conclusion-{str(market['market']).lower()}",
         "role": "conclusion",
@@ -1144,7 +1169,6 @@ def _conclusion_section(
                 "next_action": _next_action(
                     card=card,
                     market=market,
-                    quality_status=quality_status,
                 ),
             }
         ],
@@ -1155,18 +1179,27 @@ def _next_action(
     *,
     card: dict[str, Any],
     market: dict[str, Any],
-    quality_status: str,
 ) -> str:
+    risk = card.get("risk_assessment") or {}
+    risk_codes = {
+        str(item.get("code") or "")
+        for item in risk.get("flags", [])
+    }
+    if risk_codes.intersection({"delisting_warning", "negative_equity"}):
+        return (
+            "存在退市、负净资产或持续经营重大风险，仅按困境回收情景评估；"
+            "不执行普通分批买入计划。"
+        )
+    if "high_growth_unproven" in risk_codes:
+        return (
+            "处于高成长导入期且置信度低，先验证收入增长、利润路径、现金消耗和稀释，"
+            "不以当前估值单独触发买入。"
+        )
     current = float(market["price"])
     fair_low = float(market["fair_low"])
     fair_high = float(market["fair_high"])
     evidence = _confirmation_evidence(card)
     if current < fair_low:
-        if quality_status == "unrated":
-            return (
-                "现价已低于合理区间下沿，不再等待更低价格；"
-                "先补足质量评分，再结合后续证据执行第一档。"
-            )
         return (
             "现价已低于合理区间下沿，不再等待更低价格；"
             f"等待{evidence}确认未恶化后执行第一档。"
@@ -1196,16 +1229,6 @@ def _confirmation_evidence(card: dict[str, Any]) -> str:
     if path == "etf":
         return "指数估值、跟踪误差和流动性"
     return "收入、毛利率和经营现金流"
-
-
-def _quality_status(card: dict[str, Any], packet: dict[str, Any]) -> str:
-    return str(
-        score_quality_profile(
-            packet,
-            path=str(card["path"]),
-            industry=str(card.get("industry") or ""),
-        )["status"]
-    )
 
 
 def _clean_narrative(value: str) -> str:
@@ -1391,8 +1414,14 @@ def _output_expression(
         ("pev_sensitivity", "fair_price_mid"): "每股内含价值 × 中性 P/EV",
         ("pev_sensitivity", "fair_price_high"): "每股内含价值 × 乐观 P/EV",
         ("normalized_earnings_pe", "fair_price_mid"): "正常化 EPS × 中性合理 PE",
-        ("gordon_reverse", "fair_value"): "下一期股息 / (必要回报率 - 长期增长)",
-        ("gordon_reverse", "implied_growth"): "必要回报率 - 下一期股息 / 当前股价",
+        (
+            "gordon_reverse",
+            "fair_value",
+        ): "当期股息 × (1 - 股息税率) × (1 + 长期增长) / (必要回报率 - 长期增长)",
+        (
+            "gordon_reverse",
+            "implied_growth",
+        ): "(当前股价 × 必要回报率 - 税后当期股息) / (当前股价 + 税后当期股息)",
         ("peg", "fair_price"): "EPS × 目标 PEG × 盈利增速",
         ("nav_premium_discount", "premium_discount_pct"): "(市价 - NAV) / NAV",
         ("index_percentile", "percentile"): "低于等于当前值的历史样本占比",

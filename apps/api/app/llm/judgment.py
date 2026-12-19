@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.data.packet.contracts import validate_contract
+from app.domain.asset_classification import classify_asset_profile
 from app.valuation.analysis_models import ANALYSIS_MODEL_ASSUMPTIONS
 from app.valuation.engine import sha256_json
 from app.valuation.model_contract import (
@@ -99,7 +100,15 @@ DEFAULT_ASSUMPTION_RANGES = {
     "fair_pe_low": (0.0, 100.0),
     "fair_pe_mid": (0.0, 100.0),
     "fair_pe_high": (0.0, 100.0),
+    "fair_pe_h_low": (0.0, 100.0),
+    "fair_pe_h_mid": (0.0, 100.0),
+    "fair_pe_h_high": (0.0, 100.0),
+    "pev_h_low": (0.0, 5.0),
+    "pev_h_mid": (0.0, 5.0),
+    "pev_h_high": (0.0, 5.0),
     "growth_pct": (-100.0, 500.0),
+    "target_peg": (0.2, 3.0),
+    "target_peg_h": (0.2, 3.0),
     "stress_value": (0.0, 10_000_000.0),
     "stress_price": (0.0, 10_000_000.0),
     "expected_dividend": (-20.0, 30.0),
@@ -244,6 +253,10 @@ def validate_judgment(
             )
 
     model_ids = validate_analysis_model_selection(judgment)
+    validate_assessment_model_fit(
+        judgment,
+        packet_summary=packet_summary,
+    )
     for model_id in model_ids:
         if model_card_module(model_id) is None:
             raise JudgmentValidationError(
@@ -265,6 +278,97 @@ def validate_judgment(
     return JudgmentValidation(
         warnings=[str(item) for item in judgment.get("warnings", [])],
     )
+
+
+def validate_assessment_model_fit(
+    judgment: dict[str, Any],
+    *,
+    packet_summary: dict[str, Any],
+) -> None:
+    selected_path = str(
+        judgment.get("path_decision", {}).get("path") or ""
+    )
+    packet_instrument = packet_summary.get("instrument") or {}
+    profile = classify_asset_profile(
+        path=selected_path,
+        industry=str(packet_instrument.get("industry") or ""),
+        name=str(packet_instrument.get("name") or ""),
+    )
+    cycle_stage = str(
+        judgment.get("instrument_profile", {}).get("cycle_stage") or ""
+    )
+    packet_markets = set(packet_instrument.get("codes", {}))
+    assumption_values = {
+        str(item["key"]): float(item["value"])
+        for item in judgment.get("assumptions", [])
+        if isinstance(item.get("value"), (int, float))
+        and not isinstance(item.get("value"), bool)
+    }
+    for selection in judgment.get("model_selection", []):
+        model_id = str(selection.get("model_id") or "")
+        _validate_model_profile_fit(
+            model_id=model_id,
+            profile=profile,
+            cycle_stage=cycle_stage,
+        )
+        if "H" in packet_markets:
+            _validate_h_market_assumptions(
+                model_id=model_id,
+                assumptions=assumption_values,
+            )
+
+
+def _validate_model_profile_fit(
+    *,
+    model_id: str,
+    profile: str,
+    cycle_stage: str,
+) -> None:
+    if model_id == "pev_sensitivity" and profile != "insurance":
+        raise JudgmentValidationError(
+            "pev_sensitivity is only valid for insurance companies"
+        )
+    if model_id == "normalized_earnings_pe" and profile != "cyclical":
+        raise JudgmentValidationError(
+            "normalized_earnings_pe is only valid for cyclical companies"
+        )
+    if model_id == "gordon_reverse" and cycle_stage != "成熟期":
+        raise JudgmentValidationError(
+            "gordon_reverse requires a mature lifecycle stage"
+        )
+    if model_id == "peg" and cycle_stage == "衰退期":
+        raise JudgmentValidationError(
+            "peg cannot be used for a declining lifecycle stage"
+        )
+
+
+def _validate_h_market_assumptions(
+    *,
+    model_id: str,
+    assumptions: dict[str, float],
+) -> None:
+    if model_id == "pev_sensitivity":
+        keys = ("pev_h_low", "pev_h_mid", "pev_h_high")
+    elif model_id == "normalized_earnings_pe":
+        keys = ("fair_pe_h_low", "fair_pe_h_mid", "fair_pe_h_high")
+    elif model_id == "peg":
+        if "target_peg_h" not in assumptions:
+            raise JudgmentValidationError(
+                "H market assumptions are missing: target_peg_h"
+            )
+        return
+    else:
+        return
+    missing = [key for key in keys if key not in assumptions]
+    if missing:
+        raise JudgmentValidationError(
+            "H market assumptions are missing: " + ", ".join(missing)
+        )
+    low, mid, high = (assumptions[key] for key in keys)
+    if not (0 < low <= mid <= high):
+        raise JudgmentValidationError(
+            f"H market multiples must satisfy 0 < {keys[0]} <= {keys[1]} <= {keys[2]}"
+        )
 
 
 def validate_analysis_model_selection(
@@ -313,6 +417,11 @@ def _validate_model_assumption_values(
         if growth is None or growth <= 0:
             raise JudgmentValidationError(
                 "peg requires growth_pct to be greater than zero"
+            )
+        target_peg = assumptions.get("target_peg")
+        if target_peg is None or target_peg <= 0:
+            raise JudgmentValidationError(
+                "peg requires a positive target_peg assumption"
             )
     elif model_id == "pev_sensitivity":
         _validate_ordered_assumptions(

@@ -7,9 +7,12 @@ INSURANCE_KEYWORDS = (
     "人寿",
     "产险",
     "财险",
-    "太保",
-    "人保",
-    "平安",
+)
+INSURANCE_EXACT_NAMES = (
+    "中国平安",
+    "中国太保",
+    "中国人保",
+    "中国财险",
 )
 GENERIC_FINANCIAL_KEYWORDS = ("金融服务",)
 CYCLICAL_KEYWORDS = (
@@ -44,7 +47,7 @@ def classify_asset_path(
         return "etf"
     descriptor = f"{industry} {name}"
     if any(keyword in descriptor for keyword in BROKER_KEYWORDS):
-        return "cyclical"
+        return "financial"
     if any(
         keyword in descriptor
         for keyword in (
@@ -53,6 +56,8 @@ def classify_asset_path(
             *GENERIC_FINANCIAL_KEYWORDS,
         )
     ):
+        return "financial"
+    if name.strip() in INSURANCE_EXACT_NAMES:
         return "financial"
     if any(keyword in descriptor for keyword in CYCLICAL_KEYWORDS):
         return "cyclical"
@@ -72,7 +77,10 @@ def classify_asset_profile(
         return "bank"
     if any(keyword in descriptor for keyword in BROKER_KEYWORDS):
         return "broker"
-    if any(keyword in descriptor for keyword in INSURANCE_KEYWORDS):
+    if (
+        any(keyword in descriptor for keyword in INSURANCE_KEYWORDS)
+        or name.strip() in INSURANCE_EXACT_NAMES
+    ):
         return "insurance"
     if path == "cyclical":
         return "cyclical"

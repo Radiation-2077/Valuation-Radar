@@ -1,16 +1,151 @@
 from __future__ import annotations
 
+import pytest
+
+from app.domain.asset_classification import classify_asset_profile
 from app.valuation.analysis_models import ANALYSIS_MODEL_IDS
+from app.valuation.model_contract import analysis_models_for_packet
 from app.valuation.model_planner import (
     _BUILDERS,
+    _build_normalized_pe,
+    _build_peg,
     _forward_peg_eps,
     _newest_fact,
     _required_return_for_market,
 )
+from app.valuation.type_defaults import apply_type_default_bounds
 
 
 def test_analysis_model_catalog_matches_planner_builders() -> None:
     assert set(_BUILDERS) == ANALYSIS_MODEL_IDS
+
+
+def test_normalized_pe_does_not_fall_back_to_current_eps() -> None:
+    facts = {
+        "eps_ttm_basic": {
+            "fact_id": "fact:current",
+            "metric_code": "eps_ttm_basic",
+            "period_end": "2026-09-30",
+            "value": 12.0,
+        }
+    }
+
+    inputs, errors = _build_normalized_pe(
+        packet={},
+        facts=facts,
+        assumptions={
+            "fair_pe_low": {"value": 8},
+            "fair_pe_mid": {"value": 10},
+            "fair_pe_high": {"value": 12},
+        },
+        current_price=None,
+    )
+
+    assert errors == [
+        {
+            "model_id": "normalized_earnings_pe",
+            "field": "normalized_eps",
+            "message": "missing normalized_eps_cycle fact",
+        }
+    ]
+    assert "normalized_eps" not in inputs.values
+
+
+def test_peg_requires_forward_consensus_and_explicit_target() -> None:
+    facts = {
+        "eps_ttm_basic": {
+            "fact_id": "fact:current",
+            "metric_code": "eps_ttm_basic",
+            "period_end": "2026-09-30",
+            "value": 12.0,
+        }
+    }
+
+    inputs, errors = _build_peg(
+        packet={"analysis_date": "2026-12-19"},
+        facts=facts,
+        assumptions={
+            "growth_pct": {"value": 15.0},
+            "target_peg": {"value": 1.0},
+        },
+        current_price={
+            "fact_id": "quote:a",
+            "value": 40.0,
+        },
+    )
+
+    assert errors == [
+        {
+            "model_id": "peg",
+            "field": "eps",
+            "message": "missing forward consensus EPS fact",
+        }
+    ]
+    assert "eps" not in inputs.values
+
+
+def test_expected_growth_is_not_clamped_to_terminal_growth() -> None:
+    assumptions = [
+        {"key": "long_term_growth", "value": 4.0, "unit": "%/年"},
+        {"key": "expected_growth", "value": 25.0, "unit": "%/年"},
+    ]
+
+    apply_type_default_bounds(
+        assumptions,
+        packet_summary={
+            "instrument": {
+                "name": "高成长公司",
+                "industry": "软件",
+                "path": "stable",
+            }
+        },
+        evidence_refs=["fact:growth"],
+    )
+
+    values = {item["key"]: item["value"] for item in assumptions}
+    assert values["expected_growth"] == pytest.approx(25.0)
+
+
+def test_model_candidates_follow_company_profile_not_only_path() -> None:
+    bank = analysis_models_for_packet(
+        {
+            "instrument": {
+                "name": "招商银行",
+                "industry": "银行",
+                "path": "financial",
+            },
+            "path_candidates": [{"path": "financial"}],
+        }
+    )
+    broker = analysis_models_for_packet(
+        {
+            "instrument": {
+                "name": "中信证券",
+                "industry": "证券",
+                "path": "financial",
+            },
+            "path_candidates": [{"path": "financial"}],
+        }
+    )
+    insurer = analysis_models_for_packet(
+        {
+            "instrument": {
+                "name": "中国平安",
+                "industry": "保险",
+                "path": "financial",
+            },
+            "path_candidates": [{"path": "financial"}],
+        }
+    )
+
+    assert "pev_sensitivity" not in bank
+    assert "pev_sensitivity" not in broker
+    assert "pev_sensitivity" in insurer
+    assert classify_asset_profile(
+        path="financial",
+        industry="证券",
+        name="中信证券",
+    ) == "broker"
 
 
 def test_newest_fact_prefers_latest_period_across_eps_aliases() -> None:

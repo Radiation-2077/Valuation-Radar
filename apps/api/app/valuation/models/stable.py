@@ -10,21 +10,30 @@ from app.valuation.engine import make_node
 
 GORDON_FORMULA = FormulaDefinition(
     formula_id="gordon_reverse.v1",
-    version="1.0.0",
-    latex=r"$V=\frac{D_1}{r-g},\quad g_{implied}=r-\frac{D_1}{P}$",
-    description="Gordon 模型由下一期股息、必要回报率和永续增长计算合理价值，并反推市场隐含增长。",
+    version="1.1.0",
+    latex=r"$V=\frac{D_0(1-t)(1+g)}{r-g},\quad g_{implied}=\frac{Pr-D_0(1-t)}{P+D_0(1-t)}$",
+    description=(
+        "Gordon 模型以当期股息、股息税率、永续增长和必要回报率"
+        "计算合理价值，并反推市场隐含增长。"
+    ),
 )
 
 
 def _gordon(inputs: ModelInputs) -> ModelCalculation:
-    dividend = _positive(inputs, "dividend_next")
+    dividend = _positive(inputs, "dividend_current")
+    dividend_tax_rate = _number(inputs, "dividend_tax_rate")
     required_return = _positive(inputs, "required_return")
     growth = _number(inputs, "growth")
     current_price = _positive(inputs, "current_price")
+    if not 0 <= dividend_tax_rate < 1:
+        raise ValueError("dividend_tax_rate must be between 0 and 1")
     if required_return <= growth:
         raise ValueError("required_return must exceed growth")
-    fair_value = dividend / (required_return - growth)
-    implied_growth = required_return - dividend / current_price
+    after_tax_dividend = dividend * (1 - dividend_tax_rate)
+    fair_value = after_tax_dividend * (1 + growth) / (required_return - growth)
+    implied_growth = (
+        current_price * required_return - after_tax_dividend
+    ) / (current_price + after_tax_dividend)
     return ModelCalculation(
         outputs={
             "fair_value": fair_value,
@@ -35,7 +44,8 @@ def _gordon(inputs: ModelInputs) -> ModelCalculation:
                 GORDON_DEFINITION,
                 node_id="gordon.fair_value",
                 inputs={
-                    "dividend_next": _ref(inputs, "dividend_next"),
+                    "dividend_current": _ref(inputs, "dividend_current"),
+                    "dividend_tax_rate": _ref(inputs, "dividend_tax_rate"),
                     "required_return": _ref(inputs, "required_return"),
                     "growth": _ref(inputs, "growth"),
                 },
@@ -45,7 +55,8 @@ def _gordon(inputs: ModelInputs) -> ModelCalculation:
                 GORDON_DEFINITION,
                 node_id="gordon.implied_growth",
                 inputs={
-                    "dividend_next": _ref(inputs, "dividend_next"),
+                    "dividend_current": _ref(inputs, "dividend_current"),
+                    "dividend_tax_rate": _ref(inputs, "dividend_tax_rate"),
                     "required_return": _ref(inputs, "required_return"),
                     "current_price": _ref(inputs, "current_price"),
                 },
@@ -57,10 +68,11 @@ def _gordon(inputs: ModelInputs) -> ModelCalculation:
 
 GORDON_DEFINITION = ModelDefinition(
     model_id="gordon_reverse",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable"}),
     required_inputs=(
-        "dividend_next",
+        "dividend_current",
+        "dividend_tax_rate",
         "required_return",
         "growth",
         "current_price",
@@ -82,7 +94,7 @@ PEG_FORMULA = FormulaDefinition(
 def _peg(inputs: ModelInputs) -> ModelCalculation:
     eps = _positive(inputs, "eps")
     growth_pct = _positive(inputs, "growth_pct")
-    target_peg = _positive_parameter(inputs, "target_peg")
+    target_peg = _positive(inputs, "target_peg")
     current_peg = _positive(inputs, "current_price") / (eps * growth_pct)
     fair_pe = target_peg * growth_pct
     fair_price = eps * fair_pe
@@ -119,13 +131,12 @@ def _peg(inputs: ModelInputs) -> ModelCalculation:
 
 PEG_DEFINITION = ModelDefinition(
     model_id="peg",
-    version="1.0.0",
+    version="1.1.0",
     paths=frozenset({"stable"}),
-    required_inputs=("eps", "growth_pct", "current_price"),
+    required_inputs=("eps", "growth_pct", "target_peg", "current_price"),
     output_keys=("current_peg", "fair_pe", "fair_price"),
     formula=PEG_FORMULA,
     calculator=_peg,
-    parameter_defaults={"target_peg": 1.0},
 )
 
 
@@ -141,13 +152,6 @@ def _positive(inputs: ModelInputs, key: str) -> float:
     if value <= 0:
         raise ValueError(f"{key} must be positive")
     return value
-
-
-def _positive_parameter(inputs: ModelInputs, key: str) -> float:
-    value = inputs.parameters.get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise ValueError(f"{key} parameter must be positive")
-    return float(value)
 
 
 def _ref(inputs: ModelInputs, key: str) -> str:

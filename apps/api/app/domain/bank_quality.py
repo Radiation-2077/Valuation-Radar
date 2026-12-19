@@ -221,8 +221,7 @@ def score_bank_quality(packet: dict[str, Any]) -> dict[str, Any]:
         "dimensions": dimensions,
         "missing_inputs": missing,
         "formula_version": BANK_QUALITY_VERSION,
-        "gate_pass": score >= 60,
-        "gate_reason": (
+        "summary": (
             "银行五维均按已披露银行指标完成评分。"
             + (
                 " 待补：" + "、".join(missing)

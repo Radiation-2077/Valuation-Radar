@@ -87,6 +87,15 @@ export interface ValuationDetail {
   code: string;
   currency: string;
   asset_type: string;
+  assessment_status?: "valued" | "low_confidence" | "insufficient_data";
+  risk_assessment?: {
+    level: "low" | "medium" | "high" | "critical";
+    flags: Array<{
+      code: string;
+      label: string;
+      severity: "low" | "medium" | "high" | "critical";
+    }>;
+  };
   path: string;
   industry: string;
   analysis_date: string;
@@ -98,8 +107,7 @@ export interface ValuationDetail {
     label: string;
     score: number | null;
     moat: string;
-    gate_pass: boolean;
-    gate_reason: string;
+    summary: string;
   };
   cycle: {
     stage: string;

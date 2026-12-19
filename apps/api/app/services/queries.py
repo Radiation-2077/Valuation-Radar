@@ -364,6 +364,12 @@ def get_valuation_detail(
         code=market.listing.code,
         currency=market.listing.currency,
         asset_type=instrument.asset_type,
+        assessment_status=str(
+            report.raw_card.get("assessment_status") or "valued"
+        ),
+        risk_assessment=formatter.payload(
+            report.raw_card.get("risk_assessment") or {}
+        ),
         path=instrument.path,
         industry=formatter.text(instrument.industry),
         analysis_date=report.analysis_date,
@@ -431,8 +437,7 @@ def _quality_payload(report: ValuationReport, instrument: Instrument) -> dict[st
                     "label": "待评级",
                     "score": None,
                     "moat": instrument.moat,
-                    "gate_pass": False,
-                    "gate_reason": str(block.get("summary") or "质量数据待补"),
+                    "summary": str(block.get("summary") or "质量数据待补"),
                 }
             score = block.get("score")
             return {
@@ -440,20 +445,14 @@ def _quality_payload(report: ValuationReport, instrument: Instrument) -> dict[st
                 "label": str(block.get("label") or instrument.quality_label),
                 "score": float(score) if isinstance(score, (int, float)) else None,
                 "moat": instrument.moat,
-                "gate_pass": bool(block.get("gate_pass")),
-                "gate_reason": str(
-                    block.get("gate_reason")
-                    or block.get("summary")
-                    or instrument.gate_reason
-                ),
+                "summary": str(block.get("summary") or ""),
             }
     return {
         "rating": instrument.quality_rating,
         "label": instrument.quality_label,
         "score": instrument.quality_score,
         "moat": instrument.moat,
-        "gate_pass": instrument.gate_pass,
-        "gate_reason": instrument.gate_reason,
+        "summary": instrument.quality_summary,
     }
 
 

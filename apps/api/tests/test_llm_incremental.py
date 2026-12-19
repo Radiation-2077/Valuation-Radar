@@ -266,14 +266,23 @@ def test_analysis_model_validation_rejects_late_failure_inputs() -> None:
     judgment["model_selection"] = [
         {"model_id": "peg", "reason": "test"}
     ]
-    judgment["assumptions"].append(
-        {
-            "key": "growth_pct",
-            "value": 0.0,
-            "unit": "%/年",
-            "reason": "test",
-            "evidence_refs": ["fact:628"],
-        }
+    judgment["assumptions"].extend(
+        [
+            {
+                "key": "growth_pct",
+                "value": 0.0,
+                "unit": "%/年",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+            {
+                "key": "target_peg",
+                "value": 1.0,
+                "unit": "x",
+                "reason": "test",
+                "evidence_refs": ["fact:628"],
+            },
+        ]
     )
     with pytest.raises(
         JudgmentValidationError,
@@ -536,6 +545,7 @@ def test_prompt_requires_dividend_anchor_before_using_gordon() -> None:
     assert "股息锚" in context.prompt
     assert "分红率过低" in context.prompt
     assert "growth_pct" in context.prompt
+    assert "target_peg" in context.prompt
     assert "consensus.eps_cagr_3y" in context.prompt
 
 

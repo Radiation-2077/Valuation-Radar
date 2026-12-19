@@ -80,7 +80,24 @@ def test_general_financial_path_is_not_assumed_to_be_bank() -> None:
     assert quality_profile_for("financial", "银行") == "bank"
 
 
-def test_failed_quality_gate_explains_lowest_dimensions() -> None:
+def test_quality_profile_uses_frozen_company_name() -> None:
+    packet = _packet()
+    packet["instrument"] = {
+        "name": "中国平安",
+        "industry": "综合金融",
+    }
+
+    result = score_quality_profile(
+        packet,
+        path="financial",
+        industry="综合金融",
+    )
+
+    assert result["profile"] == "insurance"
+    assert result["profile_label"] == "保险"
+
+
+def test_low_quality_score_explains_lowest_dimensions_without_blocking() -> None:
     packet = _packet()
     next(
         fact
@@ -94,9 +111,10 @@ def test_failed_quality_gate_explains_lowest_dimensions() -> None:
         industry="纺织制造",
     )
 
-    assert result["gate_pass"] is False
-    assert "低于 60 分质量门槛" in result["gate_reason"]
-    assert "盈利质量" in result["gate_reason"]
+    assert "gate_pass" not in result
+    assert result["score"] is not None
+    assert result["score"] < 60
+    assert "盈利质量" in result["summary"]
 
 
 def test_insurance_quality_uses_disclosed_operating_metrics() -> None:

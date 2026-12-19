@@ -73,8 +73,6 @@ class SecurityContext:
     analysis_date: date
     rating: float
     quality_score: float
-    gate_pass: bool
-    gate_reason: str
     cycle_position: float | None
     price: float
     fair_mid: float
@@ -182,10 +180,6 @@ def score_context(context: SecurityContext, current_price: float | None = None) 
     score_stability = _clamp(score_stability, 0, 100)
 
     excluded: list[str] = []
-    if not context.gate_pass:
-        excluded.append(context.gate_reason or "未通过质地门槛")
-    if context.rating < 2:
-        excluded.append(f"质地 {context.rating:g}★ 不达标")
     if margin is None:
         excluded.append("安全边际缺失")
     if total is None:
@@ -298,9 +292,7 @@ def context_from_card(
         industry=str(card.get("industry") or ""),
         analysis_date=analysis_date,
         rating=_number(quality.get("rating"), 0.0) or 0.0,
-        quality_score=_number(quality.get("score"), 60.0) or 60.0,
-        gate_pass=bool(quality.get("gate_pass", True)),
-        gate_reason=str(quality.get("gate_reason") or ""),
+        quality_score=_number(quality.get("score"), 0.0) or 0.0,
         cycle_position=_number(card.get("cycle_position")),
         price=_number(market.get("price"), 0.0) or 0.0,
         fair_mid=_number(market.get("fair_mid"), 0.0) or 0.0,

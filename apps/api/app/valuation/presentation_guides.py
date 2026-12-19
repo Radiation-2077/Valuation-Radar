@@ -127,7 +127,8 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
             "适合成熟稳定的分红企业。"
         ),
         input_labels={
-            "dividend_next": "下一期每股股息",
+            "dividend_current": "当期每股股息",
+            "dividend_tax_rate": "股息税率",
             "required_return": "必要回报率",
             "growth": "长期增长",
             "current_price": "当前股价",
@@ -138,7 +139,8 @@ MODEL_GUIDES: dict[str, ModelGuide] = {
         },
         formula_legend={
             "V": "合理价值",
-            "D_1": "下一期每股股息",
+            "D_0": "当期每股股息",
+            "t": "股息税率",
             "r": "必要回报率",
             "g": "长期增长率",
             "g_{implied}": "当前价格隐含增长率",

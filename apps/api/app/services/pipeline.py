@@ -26,6 +26,7 @@ from app.llm.judgment import (
     carry_forward_judgment,
     normalize_required_return_assumptions,
     validate_analysis_model_selection,
+    validate_assessment_model_fit,
 )
 from app.llm.service import (
     JudgmentExecutionError,
@@ -580,6 +581,10 @@ def _run_judgment_and_models(
                 packet_summary=packet_result.summary,
             )
             validate_analysis_model_selection(judgment)
+            validate_assessment_model_fit(
+                judgment,
+                packet_summary=packet_result.summary,
+            )
             judgment_status = "carried_forward"
             _append_progress(
                 session,

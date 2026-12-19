@@ -51,7 +51,6 @@
     "rating": 3,
     "score": 86,
     "moat": "中高",
-    "gate_pass": true,
     "dimensions": [
       {
         "key": "profit_cash_quality",

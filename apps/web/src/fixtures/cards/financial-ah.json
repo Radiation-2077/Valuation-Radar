@@ -20,8 +20,7 @@
     "label": "有瑕疵但可接受",
     "score": 79,
     "moat": "中强",
-    "gate_pass": true,
-    "gate_reason": ""
+    "summary": "质量分为独立信息，不参与估值准入"
   },
   "conclusion": {
     "verdict": {
@@ -1085,5 +1084,10 @@
         ]
       }
     ]
+  },
+  "assessment_status": "valued",
+  "risk_assessment": {
+    "level": "low",
+    "flags": []
   }
 }

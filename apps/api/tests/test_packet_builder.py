@@ -476,12 +476,18 @@ def test_path_requirements_are_explicit() -> None:
     etf = Instrument(name="ETF", asset_type="etf", industry="")
     explicit_bank = Instrument(name="招商银行", asset_type="stock", industry="")
     explicit_insurer = Instrument(name="中国平安", asset_type="stock", industry="")
+    non_insurer_with_pingan_name = Instrument(
+        name="平安电工",
+        asset_type="stock",
+        industry="电工机械",
+    )
     assert classify_path(bank) == "financial"
-    assert classify_path(broker) == "cyclical"
+    assert classify_path(broker) == "financial"
     assert classify_path(coal) == "cyclical"
     assert classify_path(etf) == "etf"
     assert classify_path(explicit_bank) == "financial"
     assert classify_path(explicit_insurer) == "financial"
+    assert classify_path(non_insurer_with_pingan_name) == "stable"
     financial_codes = {
         requirement.metric_code for requirement in requirements_for("financial")
     }
