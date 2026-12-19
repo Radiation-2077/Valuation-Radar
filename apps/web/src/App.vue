@@ -63,6 +63,10 @@ const activeTheme = computed(() => (isDark.value ? darkTheme : lightTheme));
 const activeThemeOverrides = computed(() =>
   isDark.value ? darkThemeOverrides : lightThemeOverrides,
 );
+const staticDemo = window.__VALUATION_RADAR_DEMO__ === true;
+const connectionLabel = computed(() =>
+  staticDemo ? "静态演示模式" : "服务已连接",
+);
 const connectionTooltipVisible = ref(false);
 const mobileNavOpen = ref(false);
 const menuOptions = [
@@ -166,7 +170,7 @@ function navigateFromMenu(key: string) {
                       class="header-status"
                       role="img"
                       tabindex="0"
-                      aria-label="服务已连接"
+                      :aria-label="connectionLabel"
                       @mouseenter="connectionTooltipVisible = true"
                       @mouseleave="connectionTooltipVisible = false"
                       @focus="connectionTooltipVisible = true"
@@ -175,7 +179,7 @@ function navigateFromMenu(key: string) {
                       <NIcon :component="LinkOutline" :size="20" aria-hidden="true" />
                     </span>
                   </template>
-                  <span role="tooltip">服务已连接</span>
+                  <span role="tooltip">{{ connectionLabel }}</span>
                 </NTooltip>
                 <NButton
                   quaternary

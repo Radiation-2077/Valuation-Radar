@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/vue-query";
 import {
   NAlert,
   NCard,
-  NCode,
   NEmpty,
   NInput,
   NList,
@@ -218,7 +217,7 @@ function runStateText(status: string, stage: string): string {
                   </NSpace>
                   <MathFormula :latex="formula.latex" display-mode />
                   <NText depth="2">{{ formula.description }}</NText>
-                  <NCode :code="formula.substitution" :word-wrap="true" />
+                  <pre class="formula-substitution">{{ formula.substitution }}</pre>
                   <NText depth="3">
                     输入：{{ Object.keys(formula.inputs).join("、") || "参数型模型" }}
                   </NText>
@@ -275,5 +274,20 @@ function runStateText(status: string, stage: string): string {
   gap: 12px;
   align-items: center;
   padding: 40px 0;
+}
+
+.formula-substitution {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  color: var(--ui-text-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--ui-table-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-xs);
 }
 </style>

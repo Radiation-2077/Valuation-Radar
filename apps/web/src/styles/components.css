@@ -1864,6 +1864,13 @@
   overflow: hidden;
 }
 
+.ask-demo-prompts {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 14px 4px;
+}
+
 .ask-message-stage {
   position: relative;
   height: 100%;

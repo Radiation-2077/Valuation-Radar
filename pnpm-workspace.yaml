@@ -1,5 +1,6 @@
 packages:
   - apps/web
+  - static_demo
 
 onlyBuiltDependencies:
   - esbuild

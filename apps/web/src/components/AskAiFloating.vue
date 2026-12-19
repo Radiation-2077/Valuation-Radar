@@ -119,6 +119,12 @@ const streamingQuestion = ref("");
 const streamingStatus = ref("");
 const streamingBlocks = ref<Record<string, unknown>[]>([]);
 const streamingDraft = ref("");
+const staticDemo = window.__VALUATION_RADAR_DEMO__ === true;
+const demoQuestions = [
+  "合理区间怎么得出？",
+  "主要风险是什么？",
+  "A 股和 H 股有什么差异？",
+];
 const showTrigger = computed(() => !expanded.value);
 const panelStyle = computed(() => ({
   left: `${geometry.x}px`,
@@ -367,6 +373,12 @@ function submitQuestion() {
     text,
     retryFromMessageId: editTarget.value?.id,
   });
+}
+
+function askDemoQuestion(value: string) {
+  if (sendMutation.isPending.value) return;
+  question.value = value;
+  submitQuestion();
 }
 
 function handleComposerKeydown(event: KeyboardEvent) {
@@ -1008,6 +1020,27 @@ function hasTokenUsage(item: AskAiMessage): boolean {
                         </span>
                       </NTooltip>
                     </div>
+                  </div>
+                  <div
+                    v-if="
+                      staticDemo
+                      && !conversationsQuery.data.value?.length
+                      && !sendMutation.isPending.value
+                    "
+                    class="ask-demo-prompts"
+                  >
+                    <NText depth="3">试试这些问题</NText>
+                    <NSpace :size="6" :wrap="true">
+                      <NButton
+                        v-for="item in demoQuestions"
+                        :key="item"
+                        size="small"
+                        secondary
+                        @click="askDemoQuestion(item)"
+                      >
+                        {{ item }}
+                      </NButton>
+                    </NSpace>
                   </div>
                 </div>
 

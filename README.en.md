@@ -12,6 +12,23 @@ You do not need to reorganize every financial statement by hand, and the system 
 
 > **AI forms evidence-based judgments; deterministic programs perform auditable calculations. Every result that enters a ranking answers where the numbers came from, why they were calculated that way, and what changed since the previous run.**
 
+## Investment philosophy and intended audience
+
+Valuation Radar advocates **buying good companies at reasonable prices and holding them for the long term**. It helps users understand business quality, earnings power, and valuation levels to identify long-term opportunities with a margin of safety, rather than predicting short-term price moves or chasing market themes.
+
+It is intended for:
+
+- individual investors who follow long-term value investing and want a systematic way to study company quality, fair value, and buy prices;
+- independent researchers who want AI to reduce data organization and preliminary analysis work while keeping sources, assumptions, formulas, and calculations visible;
+- users willing to run a local tool, configure a DeepSeek API token, and follow a research process that validates evidence before reaching a conclusion;
+- small research teams that track a limited set of companies, compare valuations across markets, and preserve the basis of historical decisions.
+
+It is not intended for:
+
+- short-term trading, frequent market timing, theme speculation, or expectations of fast, guaranteed returns;
+- users who only want a black-box target price, buy/sell signal, or investment instruction without examining evidence and risk;
+- production systems requiring multi-user accounts, permission isolation, and public-internet deployment.
+
 ## Four core advantages
 
 | Advantage | What you get | How the system provides it |
@@ -66,6 +83,7 @@ Open <http://127.0.0.1:5173>, save your token in **Update Center → DeepSeek AP
 
 | Document | Intended for | Contents |
 |---|---|---|
+| [Static Demo](static_demo/README.md) | Readers who want to explore the interface before deploying | Frontend-only GitHub Pages demo with no backend or external API |
 | [Deployment Guide](docs/en/deployment.md) | First-time users and operators | Environment setup, one-command installation, DeepSeek configuration, first valuation, backups, upgrades, and troubleshooting |
 | [System Architecture](docs/en/architecture.md) | Readers who want to understand how the product works | Boundary between AI and deterministic software, end-to-end chain, traceability, token efficiency, and consistency |
 | [Decision Tree: From Calibration to Valuation Framework](docs/en/valuation-decision-tree.md) | Readers who want to know why a model is selected | Asset classification, quality profiles, model selection, default assumptions, and blocking rules |
